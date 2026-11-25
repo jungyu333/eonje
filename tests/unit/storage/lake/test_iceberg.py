@@ -6,6 +6,7 @@ from eonje.storage.lake.iceberg import (
     DEFAULT_PROPERTIES,
     DIM_CHARGER,
     DIM_STATION,
+    EVT_TRANSITION,
     OBS_STATUS,
     TABLES,
     Column,
@@ -431,3 +432,69 @@ def test_obs_status_create_sql_partitions_by_observed_date() -> None:
 
     # THEN the CREATE statement carries exactly that partition clause
     assert "\nPARTITIONED BY (`observed_date`)\n" in sql
+
+
+# --- EVT_TRANSITION ---------------------------------------------------------
+
+
+def test_evt_transition_full_name_is_lake_core_evt_transition() -> None:
+    # GIVEN the transition table definition
+    # WHEN its full name is read
+    name = EVT_TRANSITION.full_name
+
+    # THEN it is addressed through the lake catalog in the core namespace
+    assert name == "lake.core.evt_transition"
+
+
+@pytest.mark.parametrize("column", ["stat_id", "charger_id", "at", "run_key"])
+def test_evt_transition_key_column_is_not_null(column: str) -> None:
+    # GIVEN the transition table columns by name
+    by_name = {c.name: c for c in EVT_TRANSITION.columns}
+
+    # WHEN a key column from docs/design.md is looked up
+    definition = by_name[column]
+
+    # THEN it is declared NOT NULL, so the ignore-on-conflict MERGE key is always complete
+    assert definition.nullable is False
+
+
+@pytest.mark.parametrize("column", ["at_date", "detected_at", "source"])
+def test_evt_transition_required_non_key_column_is_not_null(column: str) -> None:
+    # GIVEN the transition table columns by name
+    by_name = {c.name: c for c in EVT_TRANSITION.columns}
+
+    # WHEN a required non-key column is looked up
+    definition = by_name[column]
+
+    # THEN it is declared NOT NULL
+    assert definition.nullable is False
+
+
+@pytest.mark.parametrize("column", ["from_status", "to_status"])
+def test_evt_transition_status_column_allows_null(column: str) -> None:
+    # GIVEN the transition table columns by name
+    by_name = {c.name: c for c in EVT_TRANSITION.columns}
+
+    # WHEN a status column is looked up
+    definition = by_name[column]
+
+    # THEN it allows NULL, so a transition from or to an empty status is stored
+    assert definition.nullable is True
+
+
+def test_evt_transition_is_partitioned_by_at_date_only() -> None:
+    # GIVEN the transition table definition
+    # WHEN its partition columns are read
+    partitions = EVT_TRANSITION.partitioned_by
+
+    # THEN at_date is the single partition column
+    assert partitions == ("at_date",)
+
+
+def test_evt_transition_create_sql_partitions_by_at_date() -> None:
+    # GIVEN the transition table definition
+    # WHEN its DDL is rendered
+    sql = create_table_sql(EVT_TRANSITION)
+
+    # THEN the CREATE statement carries exactly that partition clause
+    assert "\nPARTITIONED BY (`at_date`)\n" in sql
