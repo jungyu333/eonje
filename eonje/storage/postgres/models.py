@@ -49,3 +49,24 @@ class TransformWatermark(Base):
     collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     run_key: Mapped[str] = mapped_column(String(250, collation="C"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ChargerState(Base):
+    """충전기별로 마지막에 반영한 관측의 상태. 전이 계산에서 직전 상태로 쓴다 (design.md 7장).
+
+    derive_transitions만 쓴다. 전이를 Iceberg에 커밋한 뒤에 이 테이블과 워터마크를 한 트랜잭션으로
+    갱신한다. 전이 이력에서 다시 만들 수 있는 파생 캐시다.
+
+    (observed_at, run_key)가 이 값보다 뒤인 관측만 반영한다. 그래서 늦게 도착한 옛 관측(마스터)이
+    새 상태를 덮어쓰지 않는다. run_key는 워터마크와 같은 순서로 비교하려고 C collation을 쓴다.
+    """
+
+    __tablename__ = "charger_state"
+
+    # 응답에서 온 값이라 길이를 제한하지 않는다. 예상보다 긴 값 때문에 적재가 실패하지 않게 한다
+    stat_id: Mapped[str] = mapped_column(String(collation="C"), primary_key=True)
+    charger_id: Mapped[str] = mapped_column(String(collation="C"), primary_key=True)
+    status_code: Mapped[str | None] = mapped_column(String)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    run_key: Mapped[str] = mapped_column(String(250, collation="C"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

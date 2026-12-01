@@ -27,11 +27,13 @@ _TIMEZONE = "Asia/Seoul"
 _DEFAULT_PG_PORT = 5432
 
 
-def jdbc_url(database_url: str) -> tuple[str, str, str]:
+def jdbc_url(database_url: str, *, schema: str | None = CATALOG_SCHEMA) -> tuple[str, str, str]:
     """SQLAlchemy URL → (JDBC URL, 사용자, 비밀번호).
 
     드라이버 표기(+psycopg)는 버리고, 비밀번호는 URL에 넣지 않는다
     (Spark UI Environment 탭에 설정값이 보이므로 jdbc.password로 따로 넘긴다).
+    schema는 이름에 스키마를 붙이지 않았을 때 찾을 곳이다. 기본값은 Iceberg 카탈로그 스키마이고,
+    None이면 DB 기본값(search_path)을 따른다.
     """
     url = make_url(database_url)
     if url.get_backend_name() != "postgresql":
@@ -39,7 +41,9 @@ def jdbc_url(database_url: str) -> tuple[str, str, str]:
     if not url.host or not url.database or not url.username or url.password is None:
         raise ValueError("database URL must include host, database, user and password")
     port = url.port or _DEFAULT_PG_PORT
-    jdbc = f"jdbc:postgresql://{url.host}:{port}/{url.database}?currentSchema={CATALOG_SCHEMA}"
+    jdbc = f"jdbc:postgresql://{url.host}:{port}/{url.database}"
+    if schema is not None:
+        jdbc += f"?currentSchema={schema}"
     return jdbc, url.username, str(url.password)
 
 

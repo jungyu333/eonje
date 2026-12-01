@@ -210,4 +210,27 @@ OBS_STATUS = IcebergTable(
     partitioned_by=("observed_date",),
 )
 
-TABLES: tuple[IcebergTable, ...] = (DIM_STATION, DIM_CHARGER, DIM_DATE, OBS_STATUS)
+# 충전기 1대의 상태 변화 1회. 관측을 그 충전기의 직전 상태와 비교해 만든다 (derive_transitions)
+EVT_TRANSITION = IcebergTable(
+    namespace="core",
+    name="evt_transition",
+    columns=(
+        Column("stat_id", "STRING", nullable=False),
+        Column("charger_id", "STRING", nullable=False),
+        Column(
+            "at",
+            "TIMESTAMP",
+            nullable=False,
+            comment="바뀐 상태가 보고된 시각. 관측의 statUpdDt, 쓸 수 없으면 수집 시각",
+        ),
+        Column("at_date", "DATE", nullable=False, comment="at의 KST 날짜"),
+        Column("run_key", "STRING", nullable=False, comment="이 전이를 발견한 관측의 run"),
+        Column("from_status", "STRING", comment="직전 상태. 빈 값이었으면 NULL"),
+        Column("to_status", "STRING", comment="바뀐 상태. 빈 값이면 NULL"),
+        Column("detected_at", "TIMESTAMP", nullable=False, comment="발견한 관측의 수집 시각"),
+        Column("source", "STRING", nullable=False, comment="observed | reconciled(마스터에서)"),
+    ),
+    partitioned_by=("at_date",),
+)
+
+TABLES: tuple[IcebergTable, ...] = (DIM_STATION, DIM_CHARGER, DIM_DATE, OBS_STATUS, EVT_TRANSITION)

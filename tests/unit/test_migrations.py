@@ -10,6 +10,7 @@ from alembic.script import ScriptDirectory
 
 # The autouse fixture in conftest.py chdirs into tmp_path, so resolve paths from the repo root.
 REPO_ROOT = Path(__file__).resolve().parents[2]
+CHARGER_STATE_REVISION = "cccd01ba3d26"
 
 
 @pytest.fixture
@@ -30,6 +31,13 @@ def alembic_cfg(database_url_env: str, monkeypatch: pytest.MonkeyPatch) -> Confi
 def _upgrade_sql(cfg: Config, capsys: pytest.CaptureFixture[str]) -> str:
     command.upgrade(cfg, "head", sql=True)
     return capsys.readouterr().out
+
+
+def _down_revision(cfg: Config, revision: str) -> str:
+    script = ScriptDirectory.from_config(cfg).get_revision(revision)
+    assert script is not None
+    assert isinstance(script.down_revision, str)
+    return script.down_revision
 
 
 def test_migration_history_has_a_single_head(alembic_cfg: Config) -> None:
@@ -91,6 +99,34 @@ def test_offline_downgrade_sql_drops_api_call_log(
     # THEN the index and table are dropped
     assert "DROP INDEX ix_api_call_log_called_at" in out
     assert "DROP TABLE api_call_log" in out
+
+
+def test_offline_upgrade_sql_of_charger_state_revision_creates_charger_state(
+    alembic_cfg: Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # GIVEN the charger_state revision and the revision it follows
+    down = _down_revision(alembic_cfg, CHARGER_STATE_REVISION)
+
+    # WHEN only that upgrade step is rendered as SQL
+    command.upgrade(alembic_cfg, f"{down}:{CHARGER_STATE_REVISION}", sql=True)
+    out = capsys.readouterr().out
+
+    # THEN it creates the charger_state table
+    assert "CREATE TABLE charger_state" in out
+
+
+def test_offline_downgrade_sql_of_charger_state_revision_drops_charger_state(
+    alembic_cfg: Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # GIVEN the charger_state revision and the revision it follows
+    down = _down_revision(alembic_cfg, CHARGER_STATE_REVISION)
+
+    # WHEN only that downgrade step is rendered as SQL
+    command.downgrade(alembic_cfg, f"{CHARGER_STATE_REVISION}:{down}", sql=True)
+    out = capsys.readouterr().out
+
+    # THEN it drops the charger_state table
+    assert "DROP TABLE charger_state" in out
 
 
 def test_offline_upgrade_sql_is_deterministic(

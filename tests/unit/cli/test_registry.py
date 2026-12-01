@@ -1,7 +1,7 @@
 import subprocess
 import sys
 
-from eonje.cli.jobs import dedupe_load_obs
+from eonje.cli.jobs import dedupe_load_obs, derive_transitions
 from eonje.cli.registry import JOBS
 
 
@@ -23,6 +23,14 @@ def test_dedupe_load_obs_is_registered_and_dispatches_to_its_job() -> None:
     job = JOBS["dedupe-load-obs"]
     # THEN it is the dedupe_load_obs job's entrypoint
     assert job is dedupe_load_obs.run
+
+
+def test_derive_transitions_is_registered_and_dispatches_to_its_job() -> None:
+    # GIVEN the job registry
+    # WHEN the CLI name derive-transitions is looked up
+    job = JOBS["derive-transitions"]
+    # THEN it is the derive_transitions job's entrypoint
+    assert job is derive_transitions.run
 
 
 def test_registry_imports_in_an_interpreter_without_pyspark() -> None:
