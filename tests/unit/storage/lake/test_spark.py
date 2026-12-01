@@ -43,6 +43,24 @@ def test_jdbc_url_defaults_port_and_decodes_password() -> None:
     assert password == "p@ss"
 
 
+def test_jdbc_url_without_a_schema_has_no_query_string() -> None:
+    # GIVEN a SQLAlchemy URL, converted with no schema so the DB's search_path applies
+    # WHEN it is converted
+    url, _, _ = jdbc_url(DB_URL, schema=None)
+
+    # THEN the JDBC URL ends at the database name, with no currentSchema
+    assert url == "jdbc:postgresql://postgres:5432/eonje"
+
+
+def test_jdbc_url_with_a_schema_targets_that_schema() -> None:
+    # GIVEN a SQLAlchemy URL, converted with a schema other than the catalog's
+    # WHEN it is converted
+    url, _, _ = jdbc_url(DB_URL, schema="x")
+
+    # THEN the JDBC URL points at the given schema
+    assert url == "jdbc:postgresql://postgres:5432/eonje?currentSchema=x"
+
+
 @pytest.mark.parametrize(
     "database_url",
     [
