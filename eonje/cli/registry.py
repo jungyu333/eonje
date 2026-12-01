@@ -5,6 +5,7 @@ from collections.abc import Callable
 from eonje.cli.context import JobContext
 from eonje.cli.jobs import (
     dedupe_load_obs,
+    derive_transitions,
     ensure_iceberg_tables,
     fetch_delta,
     fetch_master,
@@ -23,4 +24,5 @@ JOBS: dict[str, Job] = {
     "load-dims": load_dims.run,
     "load-dim-date": load_dim_date.run,
     "dedupe-load-obs": dedupe_load_obs.run,
+    "derive-transitions": derive_transitions.run,
 }
