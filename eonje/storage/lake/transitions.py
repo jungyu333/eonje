@@ -1,14 +1,21 @@
-"""전이 계산의 Iceberg 쪽 읽기·쓰기. 계산은 transform/transitions.py가 한다."""
+"""전이 계산이 Spark로 하는 읽기·쓰기. 계산은 transform/transitions.py가 한다.
+
+관측과 전이는 Iceberg에, 충전기 상태는 Postgres에 있다. 상태 쓰기는 Spark를 거치지 않고
+storage/postgres/charger_state.py가 한다.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from eonje.storage.lake.iceberg import EVT_TRANSITION, OBS_STATUS
 from eonje.storage.lake.merge import insert_missing
+from eonje.storage.lake.spark import jdbc_url
+from eonje.storage.postgres.charger_state import StateRow
+from eonje.storage.postgres.models import ChargerState
 from eonje.storage.postgres.watermark import Watermark
 from eonje.storage.raw.paths import partition_date
 
@@ -16,6 +23,8 @@ if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_PG_DRIVER = "org.postgresql.Driver"
+_FETCH_SIZE = "10000"
 
 
 @dataclass(frozen=True)
@@ -37,6 +46,23 @@ class DayMarks:
 
 def read_observations(spark: SparkSession) -> DataFrame:
     return spark.table(OBS_STATUS.full_name)
+
+
+def read_state(spark: SparkSession, database_url: str) -> DataFrame:
+    """Postgres의 charger_state를 읽는다. 컬럼은 StateRow와 같다.
+
+    부를 때가 아니라 Spark가 실제로 계산할 때 읽는다. 그래서 하루치 묶음마다 새로 불러야
+    앞 묶음이 반영한 상태가 보인다.
+    """
+    url, user, password = jdbc_url(database_url, schema=None)
+    properties = {
+        "user": user,
+        "password": password,
+        "driver": _PG_DRIVER,
+        "fetchsize": _FETCH_SIZE,
+    }
+    state = spark.read.jdbc(url, ChargerState.__tablename__, properties=properties)
+    return state.select(*StateRow._fields)
 
 
 def select_pending(obs: DataFrame, ranges: Sequence[ObsRange]) -> DataFrame:
@@ -93,6 +119,26 @@ def day_marks(pending: DataFrame) -> list[DayMarks]:
         at = _EPOCH + timedelta(microseconds=row["micros"])
         by_day.setdefault(row["observed_date"], {})[row["source"]] = Watermark(at, row["run_key"])
     return [DayMarks(day, by_day[day]) for day in sorted(by_day)]
+
+
+def state_rows(state: DataFrame) -> Iterator[StateRow]:
+    """새 상태(컬럼은 StateRow와 같다)를 드라이버로 가져와 한 행씩 내놓는다.
+
+    toLocalIterator는 파티션 하나씩 가져오므로 전체를 한꺼번에 메모리에 올리지 않는다.
+    """
+    from pyspark.sql import functions as F
+
+    # day_marks와 같은 이유로 시각은 마이크로초 정수로 꺼낸다
+    picked = state.select(
+        "stat_id",
+        "charger_id",
+        "status_code",
+        F.unix_micros("observed_at").alias("micros"),
+        "run_key",
+    )
+    for row in picked.toLocalIterator():
+        at = _EPOCH + timedelta(microseconds=row["micros"])
+        yield StateRow(row["stat_id"], row["charger_id"], row["status_code"], at, row["run_key"])
 
 
 def merge_transitions(spark: SparkSession, rows: DataFrame, key: tuple[str, ...]) -> int:

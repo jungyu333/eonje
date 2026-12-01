@@ -1,14 +1,17 @@
 """Spark tests for eonje.storage.lake.transitions: select_pending keeps the stg.obs_status rows
 inside the range of their source (after its after mark, up to and including its upto mark, in
 (observed_at, run_key) order), day_marks splits those rows into one batch per KST date with the
-last run of each source in that batch, and merge_transitions inserts transition rows into
-core.evt_transition, ignoring keys that are already there.
+last run of each source in that batch, state_rows takes the new charger state to the driver as
+StateRow values, and merge_transitions inserts transition rows into core.evt_transition, ignoring
+keys that are already there.
 
 Observation rows are stg.obs_status rows (schema taken from OBS_STATUS) of real chargers of the
-getChargerStatus page in tests/fixtures/evcharger. Transition rows are derived from them with
-transform.transitions, as the transition derivation does. core.evt_transition is created empty
-with create_table_sql in the throwaway `lake` catalog of tests/spark/conftest.py and dropped when
-the test ends.
+getChargerStatus page in tests/fixtures/evcharger. State rows are charger_state rows (STATE_SCHEMA)
+of the same chargers. Transition rows are derived from them with transform.transitions, as the
+transition derivation does. core.evt_transition is created empty with create_table_sql in the
+throwaway `lake` catalog of tests/spark/conftest.py and dropped when the test ends.
+
+read_state needs Postgres and Spark together and is checked by a dev run, not here.
 """
 
 from __future__ import annotations
@@ -34,7 +37,9 @@ from eonje.storage.lake.transitions import (
     day_marks,
     merge_transitions,
     select_pending,
+    state_rows,
 )
+from eonje.storage.postgres.charger_state import StateRow
 from eonje.storage.postgres.watermark import Watermark
 from eonje.storage.raw.paths import run_key_from_run_id
 from eonje.transform.transitions import steps, transitions
@@ -166,7 +171,7 @@ def _seen(runs: Sequence[Run], items: Sequence[Item] = (CHARGER, OTHER)) -> list
     return [_obs(run, item) for run in runs for item in items]
 
 
-def _known(run: Run, status_code: str, item: Item) -> Row:
+def _known(run: Run, status_code: str | None, item: Item) -> Row:
     """The charger_state row of `item`, last seen with `status_code` in `run`."""
     return {
         "stat_id": item["statId"],
@@ -198,6 +203,15 @@ def _select(
 
 def _marks(spark: SparkSession, obs: Sequence[Row]) -> list[DayMarks]:
     return day_marks(_obs_df(spark, obs))
+
+
+def _state_rows(spark: SparkSession, state: Sequence[Row]) -> list[StateRow]:
+    return list(state_rows(_frame(spark, STATE_SCHEMA, state)))
+
+
+def _by_charger(rows: Iterable[StateRow]) -> list[StateRow]:
+    """State rows sorted by charger, so comparisons ignore Spark's output order."""
+    return sorted(rows, key=lambda r: (r.stat_id, r.charger_id))
 
 
 def _rows(df: DataFrame) -> list[Row]:
@@ -421,6 +435,75 @@ def test_no_observations_give_an_empty_list(spark: SparkSession) -> None:
 
     # THEN there are no batches
     assert batches == []
+
+
+# --- state_rows -------------------------------------------------------------
+
+
+def test_state_frame_comes_out_as_one_state_row_per_charger_with_its_values(
+    spark: SparkSession,
+) -> None:
+    # GIVEN the new state of every real charger with its real status, the first five last seen
+    # in the 18:00 run and the rest in the 18:10 run
+    state = [_known(D_1800, item["stat"], item) for item in STATUS_ITEMS[:5]] + [
+        _known(D_1810, item["stat"], item) for item in STATUS_ITEMS[5:]
+    ]
+
+    # WHEN it is taken to the driver
+    got = _state_rows(spark, state)
+
+    # THEN each charger comes out as a StateRow holding its id, status, time and run
+    assert all(isinstance(r, StateRow) for r in got)
+    assert _by_charger(got) == _by_charger(StateRow(**r) for r in state)
+
+
+@pytest.mark.usefixtures("process_time_zone")
+def test_state_time_is_utc_and_the_same_instant_in_any_process_time_zone(
+    spark: SparkSession,
+) -> None:
+    # GIVEN the state of a charger last seen in the run at 00:10 KST on 10-26 (15:10 UTC on
+    # 10-25), with the Python process in a given local time zone
+    state = [_known(D_0010, CHARGER["stat"], CHARGER)]
+
+    # WHEN it is taken to the driver
+    (row,) = _state_rows(spark, state)
+
+    # THEN its time carries the UTC time zone and is the run's collection instant
+    assert row.observed_at.utcoffset() == timedelta(0)
+    assert row.observed_at == D_0010.collected_at
+
+
+def test_null_status_code_comes_out_as_none(spark: SparkSession) -> None:
+    # GIVEN the state of a charger whose last observation had no status code
+    state = [_known(D_1810, None, CHARGER)]
+
+    # WHEN it is taken to the driver
+    (row,) = _state_rows(spark, state)
+
+    # THEN its status code is None
+    assert row.status_code is None
+
+
+def test_unknown_status_code_comes_out_unchanged(spark: SparkSession) -> None:
+    # GIVEN the state of a charger last seen with "7", a status code the API does not document
+    state = [_known(D_1810, "7", CHARGER)]
+
+    # WHEN it is taken to the driver
+    (row,) = _state_rows(spark, state)
+
+    # THEN the code is kept as it is
+    assert row.status_code == "7"
+
+
+def test_empty_state_frame_gives_no_state_rows(spark: SparkSession) -> None:
+    # GIVEN no new state
+    state: list[Row] = []
+
+    # WHEN it is taken to the driver
+    got = _state_rows(spark, state)
+
+    # THEN nothing comes out
+    assert got == []
 
 
 # --- merge_transitions ------------------------------------------------------
