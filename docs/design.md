@@ -112,31 +112,35 @@ eonje/
       dates.py            # dim_date 채우기: 공휴일 조회 → 날짜 행 → 지금 테이블과 다를 때만 전체 덮어쓰기
       pending.py          # 처리할 run 고르기: 워터마크 뒤이고 완료가 확정된 run을 날짜(dt)별 묶음으로. 순수 함수
       observations.py     # 원본 run(delta·full) → stg.obs_status. 묶음마다 변환 → MERGE → 워터마크
+      transitions.py      # stg.obs_status → core.evt_transition, charger_state. 날짜 묶음마다 전이 MERGE → 상태·워터마크 반영
     storage/              # 저장소마다 하위 패키지 하나 (2026.11.05 정리)
       postgres/
         models.py         # SQLAlchemy ORM 모델 (Postgres 스키마 mart·ops의 단일 출처. Alembic autogenerate 대상)
-        db.py             # 엔진·세션, 스테이징 → INSERT ... ON CONFLICT 반영
+        db.py             # 엔진·세션
         call_log.py       # api_call_log 기록·조회 (예산 관리자가 읽음)
         watermark.py      # 변환 워터마크 읽기·올리기 (뒤로 가지 않는다)
+        charger_state.py  # charger_state 반영: 임시 테이블에 COPY → 더 새로운 관측만 INSERT ... ON CONFLICT
+        lock.py           # advisory lock (같은 잡의 동시 실행 방지)
       raw/                # 원본 (SeaweedFS Parquet) — pyarrow + s3fs
         fs.py             # S3 파일시스템, 접속 키 확인
         paths.py          # 원본 경로 규칙 (run 단위 prefix, 페이지·manifest 경로)
         writer.py         # 페이지 Parquet 쓰기 (수집)
         run.py            # run 쓰기와 manifest (완료 표시), 완료된 run 나열 (시작 날짜 지정 가능)
       lake/               # DW (Iceberg) — Spark
-        spark.py          # SparkSession 생성(설정·Iceberg 카탈로그 주입), s3a 읽기, JDBC 스테이징 쓰기
+        spark.py          # SparkSession 생성(설정·Iceberg 카탈로그 주입), JDBC URL
         iceberg.py        # Iceberg 테이블 정의(스키마·파티션)의 단일 출처. 멱등한 생성·컬럼 추가로 적용 (3단계)
         dims.py           # 차원 적재의 읽기·쓰기: 원본 run 읽기(s3a), 현재 버전 수, 변경분 MERGE
         dates.py          # dim_date 읽기와 전체 덮어쓰기
         observations.py   # 관측 적재의 읽기·쓰기: run 여러 개 읽기(행마다 run_key·source), 없는 키만 넣는 MERGE
+        merge.py          # 추가만 하는 테이블에 '없는 키만 넣기' (관측·전이가 같이 쓴다)
+        transitions.py    # 전이 계산의 읽기·쓰기: 구간의 관측 고르기, 날짜별 워터마크, charger_state 읽기(JDBC), 전이 MERGE
     transform/            # 순수 함수. Spark DataFrame in → DataFrame out. I/O 없음
       dims.py             # 마스터 필드 → 차원 행(충전소·충전기: 내부 어휘, 타입, row_hash), SCD2 비교·갱신 행 생성
       dates.py            # 기간 + 공휴일 → dim_date 행 (요일·주말·공휴일). Spark를 쓰지 않는 순수 파이썬
       text.py             # 원본 문자열 값 정리 (앞뒤 공백 제거, 빈 값은 NULL). dims·observations가 같이 쓴다
       observations.py     # API 어휘 → 내부 어휘, 타입 변환, run 안 중복 제거 (observed_at = run의 collected_at)
-      transitions.py      # charger_state와 비교 → 전이 이벤트
+      transitions.py      # charger_state보다 새로운 관측을 시간순으로 비교 → 전이 행, 새 상태 (마스터에서 찾은 전이는 reconciled)
       sessions.py         # last_ts/last_te/now_ts → 세션 upsert 행
-      reconcile.py        # 전체 스냅샷 vs 추적 상태 불일치 → 보정 전이
       aggregate.py        # 점유·비정상·품질 지표
     codes/                # 코드표 (버전별 YAML) + 로더
   api/                    # FastAPI. 집계·예측 테이블 read-only. eonje.storage.models를 그대로 조회
@@ -176,7 +180,7 @@ eonje/
 - 설정값은 `config.py`에서만 읽는다. DAG 스케줄 간격도 거기서 가져온다 (DAG 파일은 환경변수를 직접 읽음 — eonje import 불가).
 - **`__init__.py`에는 로직을 두지 않는다.** 전부 빈 파일. re-export도 하지 않아 import는 항상 모듈까지 적는다 (`from eonje.cli.app import main`). `__main__.py`는 위임 두 줄만.
 - **스키마의 단일 출처는 저장소마다 하나.** Postgres(`mart`·`ops`)는 `models.py` — 파이프라인 적재와 API 조회가 같은 모델을 쓰고, Alembic이 여기서 만든다. Iceberg(`stg`·`core`)는 `storage/lake/iceberg.py` — Alembic 대상이 아니므로 정의를 코드로 두고 멱등한 생성(`CREATE TABLE IF NOT EXISTS`)·컬럼 추가 잡(`ensure-iceberg-tables`)으로 적용한다. 두 스키마 모두 CD가 배포 때 적용한다 (8.3).
-- 대량 적재: Postgres는 Spark → JDBC 스테이징 테이블 → `INSERT ... ON CONFLICT`, Iceberg는 Spark `MERGE INTO`(키가 있는 테이블은 전부. 단순 `append`는 고유 제약이 없어 재실행 시 중복을 만든다). 행 단위 `session.add`는 금지.
+- 대량 적재: Postgres는 Spark → JDBC 스테이징 테이블 → `INSERT ... ON CONFLICT`, Iceberg는 Spark `MERGE INTO`(키가 있는 테이블은 전부. 단순 `append`는 고유 제약이 없어 재실행 시 중복을 만든다). 행 단위 `session.add`는 금지. `charger_state`만 JDBC 스테이징을 쓰지 않는다: 워터마크와 한 트랜잭션이어야 해서 드라이버가 연결 하나로 임시 테이블에 `COPY`한 뒤 `INSERT ... ON CONFLICT`한다 (7장 "전이 계산"). JDBC 스테이징은 마트(6단계)에서 쓴다.
 - **Spark 규칙 (처음부터 지킨다):** 데이터는 `s3a://`(SeaweedFS), Iceberg 카탈로그, JDBC로만 읽고 쓴다 — 로컬 경로 금지(다른 노드의 executor가 못 읽음). **Iceberg 테이블은 카탈로그 이름으로만** 읽고 쓴다 (경로로 Parquet을 직접 쓰면 테이블 메타데이터에 안 잡힌다). jar·패키지는 전부 이미지에 넣는다. 큰 데이터에 `collect()`·`toPandas()` 금지. `spark.sql.session.timeZone=Asia/Seoul`을 명시한다.
 
 ### 2.5 런타임 토폴로지
@@ -232,7 +236,7 @@ flowchart TB
             변환: 워터마크 뒤의 확정된 run을 수집 시각 순으로 (관측 적재는 delta·full 워터마크를 따로 둔다)
             → 타입 변환·run 안 중복 제거 → stg.obs_status                         (DW)
             → ops.charger_state와 비교 → core.evt_transition, charger_state 갱신   (DW → 서빙)
-              (full run이면 불일치를 보정 전이 source=reconciled로)
+              (마스터 관측에서 찾은 변화는 source=reconciled)
             → last_ts/last_te/now_ts → core.fact_session MERGE                     (DW)
 
 [1일 1회]   53페이지 수집 → raw 저장 (위 변환 흐름이 순서대로 처리)
@@ -311,7 +315,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 
 ### 필드에서 확인된 사실
 
-- `statUpdDt`는 운영기관마다 의미가 다르다. 환경부(ME) 충전기는 상태 변화 없이도 15분쯤마다 갱신됨(주기 보고). 전체 2.6%만 10분 내 갱신이므로 다른 기관은 변경 시만 올리는 것으로 보임. → **전이 시각으로 쓰지 않는다.** 관측으로 저장하고 전이는 직전 상태와 비교해 계산.
+- `statUpdDt`는 운영기관마다 의미가 다르다. 환경부(ME) 충전기는 상태 변화 없이도 15분쯤마다 갱신됨(주기 보고). 전체 2.6%만 10분 내 갱신이므로 다른 기관은 변경 시만 올리는 것으로 보임. → **`statUpdDt`만 보고 전이라고 판단하지 않는다.** 관측으로 저장하고 전이는 직전 상태와 비교해 계산한다. 상태가 바뀐 것으로 판정된 관측에서는 `statUpdDt`를 전이 시각으로 쓴다 (2026.11.22 운영 데이터로 확인, 7장 "전이 계산").
 - 실제 전이도 잡힌다: `stat=3`이 되며 `nowTsdt`와 `statUpdDt`가 1초 차이로 기록됨.
 - `lastTsdt`/`lastTedt`(마지막 충전 시작·종료)가 충실히 채워짐. 전이를 놓쳐도 충전기별 마지막 세션은 복원 가능. 50kW 급속 세션은 대략 20~40분.
 - `nowTsdt`는 충전 중일 때만 값이 있음.
@@ -412,7 +416,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 | 테이블 | 한 행 (grain) | 키 | 쓰기 방식 | 파티션 | 주요 컬럼 |
 |---|---|---|---|---|---|
 | `stg.obs_status` | 충전기 1대가 한 run에서 관측된 1회 (`observed_at` = run의 `collected_at`) | `stat_id, charger_id, run_key` | 추가만. 키가 이미 있으면 무시 (`MERGE ... WHEN NOT MATCHED INSERT`). 적재 전 run 안 중복(페이징 드리프트)은 키당 하나로 줄이고, 고르는 기준은 결정적이어야 한다: `stat_upd_dt`가 늦은 행 → `page_no`가 큰 행(나중에 받은 페이지) → 그래도 같으면 나머지 컬럼 값의 사전순. 원본에서 다시 만들어도 같은 행이 남는다. run이 달라 같은 보고가 다시 보이면 별개의 관측으로 남긴다. 키에 `observed_at`이 아니라 `run_key`를 쓰는 이유: `collected_at`은 Airflow 논리 시각(`run_after`)이라 delta run과 full run이 같은 시각을 가질 수 있다 | `observed_date` | `status_code`, `stat_upd_dt`, `last_ts`, `last_te`, `now_ts`, `source`(delta/full), `run_key` |
-| `core.evt_transition` | 충전기 1대의 상태 변화 1회 (그것을 발견한 run 하나에 속함) | `stat_id, charger_id, at, run_key` | 추가만. 키가 이미 있으면 무시 (`MERGE ... WHEN NOT MATCHED INSERT`). 놓친 전이는 `source=reconciled` 새 행으로 | `at_date` | `from_status`, `to_status`, `at`(전이 추정 시각), `detected_at`, `source`(observed/reconciled) |
+| `core.evt_transition` | 충전기 1대의 상태 변화 1회 (그것을 발견한 run 하나에 속함) | `stat_id, charger_id, at, run_key` | 추가만. 키가 이미 있으면 무시 (`MERGE ... WHEN NOT MATCHED INSERT`). 마스터 관측에서 찾은 전이는 `source=reconciled` | `at_date` | `from_status`, `to_status`, `at`(바뀐 상태가 보고된 시각. 정확한 전이 시각이 아니다, 7장), `detected_at`(발견한 관측의 `observed_at`), `source`(observed/reconciled) |
 | `core.fact_session` | 충전 세션 1회 | `stat_id, charger_id, started_at` | `MERGE` (진행 중 세션이 끝나면 갱신) | `started_date` | `ended_at`, `duration_min`, `source`(last_ts/now_ts) |
 | `core.dim_station` | 충전소 1곳의 한 버전 | `stat_id, valid_from` | SCD2, 하루 1번 (`MERGE`: 바뀐 행은 현재 버전을 닫고 새 버전 추가) | 없음 | 이름·주소·좌표·시설 유형·지역·운영기관·이용시간·주차료·이용제한·교통약자 표시, `valid_to`, `is_current`, `row_hash`(속성 해시, 바뀐 행 판단), `source_run_key`(이 버전을 만든 full run) |
 | `core.dim_charger` | 충전기 1대의 한 버전 | `stat_id, charger_id, valid_from` | SCD2, 하루 1번 (`MERGE`) | 없음 | 타입·출력·방식·전원 유형·제조사·설치년도·층·삭제 여부, `valid_to`, `is_current`, `row_hash`, `source_run_key` |
@@ -446,9 +450,9 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 
 | 테이블 | 키 | 쓰기 방식 | 내용 |
 |---|---|---|---|
-| `ops.charger_state` | `stat_id, charger_id` | 10분마다 갱신 | 충전기별 마지막으로 알려진 상태 (전이 계산용 현재 상태). 갱신이 잦아 DW가 아니라 Postgres |
-| `ops.api_call_log` | `id` (PK), 인덱스 `called_at` | 추가만 | EvCharger API HTTP 시도 1회 = 1행 (재시도 포함, 일일 한도 계산 기준). `called_at`, `job`, `run_id`(Airflow 원문), `operation`, `page_no`, `attempt`, `params`(JSONB, serviceKey 제외), `http_status`, `result_code`, `total_count`, `elapsed_ms`. 지금은 기본 스키마에 있고 `ops`로 옮기는 건 4단계 첫 마이그레이션에서 |
-| `ops.transform_watermark` | `task` | 태스크가 자기 쓰기를 커밋한 뒤 갱신 | 변환 태스크별로 처리한 마지막 원본 run (`collected_at`, `run_key`). 더 뒤의 run으로만 갱신된다(뒤로 가지 않는다). `run_key`는 `"C"` 콜레이션이라 DB의 비교 순서가 Python·Spark의 코드포인트 순서와 같다. 지금은 기본 스키마에 있고(`transform_watermark`, `storage/postgres/watermark.py`) `ops`로 옮기는 건 4단계 첫 마이그레이션에서. 7장 |
+| `ops.charger_state` | `stat_id, charger_id` | 10분마다 갱신 | 충전기별 마지막으로 알려진 상태 (전이 계산용 현재 상태). `status_code`와, 그 상태를 알려 준 관측의 `observed_at`·`run_key`. 더 새로운 관측으로만 바뀐다. `run_key`는 `"C"` 콜레이션. 갱신이 잦아 DW가 아니라 Postgres. 지금은 기본 스키마에 있다 (`charger_state`, `storage/postgres/charger_state.py`) |
+| `ops.api_call_log` | `id` (PK), 인덱스 `called_at` | 추가만 | EvCharger API HTTP 시도 1회 = 1행 (재시도 포함, 일일 한도 계산 기준). `called_at`, `job`, `run_id`(Airflow 원문), `operation`, `page_no`, `attempt`, `params`(JSONB, serviceKey 제외), `http_status`, `result_code`, `total_count`, `elapsed_ms`. 지금은 기본 스키마에 있다 (아래) |
+| `ops.transform_watermark` | `task` | 태스크가 자기 쓰기를 커밋한 뒤 갱신 | 변환 태스크별로 처리한 마지막 원본 run (`collected_at`, `run_key`). 더 뒤의 run으로만 갱신된다(뒤로 가지 않는다). `run_key`는 `"C"` 콜레이션이라 DB의 비교 순서가 Python·Spark의 코드포인트 순서와 같다. 지금은 기본 스키마에 있다 (`transform_watermark`, `storage/postgres/watermark.py`, 아래). 7장 |
 | `ops.quality_metrics` | `metric, at` | 추가만 | 결측 구간, 불일치 비율, 미지 코드 수, 페이징 드리프트 |
 | `mart.agg_occupancy_hourly` | `stat_id, charger_id, dow, hour` | 구간 삭제 후 재계산 | 점유율(충전중 비율), 관측 수, 세션 수, 평균 세션 길이 |
 | `mart.agg_station_hourly` | `stat_id, dow, hour` | 구간 삭제 후 재계산 | 충전소 단위 (충전기 합산) |
@@ -456,6 +460,8 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 | `mart.pred_*` | 대상별 | 매시 재계산 | 배치 추론 결과. API는 이 테이블만 읽음 (9단계) |
 | `ops.ml_model` | `name, version` | 추가 | 모델 파일 경로(SeaweedFS), 학습 구간, 정확도, 운영 버전 여부 (9단계) |
 | `ref_code_*` | 코드, 버전 | 버전 추가 | 상태·충전기타입·지역·시설·기관 코드표. Spark는 JDBC로 읽는다 |
+
+**Postgres는 아직 스키마를 나누지 않았다** (2026.12.01 결정). 표의 `ops.`·`mart.`는 목표 이름이고, 지금 있는 테이블(`api_call_log`, `transform_watermark`, `charger_state`)은 기본 스키마에 있다. DB 테스트가 세션마다 임시 스키마를 만들고 `search_path`로 그곳을 보게 하는 방식이라, 모델에 스키마 이름을 적으면 테스트 하네스를 함께 고쳐야 한다. 마트 테이블을 만드는 6단계에서 나눈다.
 
 규칙:
 - 시각: 저장은 UTC, 날짜 파티션과 요일·시간대 계산은 KST
@@ -491,20 +497,33 @@ KST 03:11 (cron `11 18 * * *`, UTC). 한도가 리셋된 직후라 예산이 넉
 
 ### `ev_transform_10min` (4단계. 매시 5·15·25…분)
 1. `dedupe_load_obs` (S, pool `spark`) — 미처리 원본 run(delta·full)을 타입 변환, run 안 중복 제거 후 `stg.obs_status` 적재 (`source=delta|full`). **구현 완료(2026.11.23)**, 세부는 아래 "관측 적재"
-2. `derive_transitions` (S) — `stg.obs_status`를 run 순서대로 `ops.charger_state`와 비교해 `core.evt_transition` 추가, `charger_state` 갱신. full run이면 불일치가 보정 전이(`source=reconciled`)
+2. `derive_transitions` (S, pool `spark`) — `stg.obs_status`를 관측 순서대로 `ops.charger_state`와 비교해 `core.evt_transition` 추가, `charger_state` 갱신. 마스터 관측에서 찾은 변화는 보정 전이(`source=reconciled`). **구현 완료(2026.12.01)**, 세부는 아래 "전이 계산"
 3. `upsert_sessions` (S) — `last_ts`/`last_te`/`now_ts`로 `core.fact_session` `MERGE`
 
 **관측 적재 (`dedupe_load_obs`, 2026.11.23 확정).** 잡 `dedupe-load-obs`, 흐름 `load/observations.py`.
-- **워터마크는 데이터셋마다 따로 둔다** (`dedupe_load_obs:charger_status`, `dedupe_load_obs:charger_info`). 초안은 delta와 full을 한 줄로 세워 워터마크 하나로 처리했는데, 그러면 늦게 끝난 마스터 run을 놓친다. 마스터 run의 `collected_at`은 03:11이지만 타임아웃 뒤 재시도하면 03:40을 넘겨 끝날 수 있고, 그 사이 상태 변경분이 워터마크를 03:11 뒤로 넘긴다. 관측은 키에 `run_key`가 있어 run끼리 순서가 상관없으므로 따로 두어도 결과가 같다. 순서가 필요한 것은 전이 계산이고, 두 워터마크를 어떻게 합쳐 볼지는 그때 정한다 (12장)
+- **워터마크는 데이터셋마다 따로 둔다** (`dedupe_load_obs:charger_status`, `dedupe_load_obs:charger_info`). 초안은 delta와 full을 한 줄로 세워 워터마크 하나로 처리했는데, 그러면 늦게 끝난 마스터 run을 놓친다. 마스터 run의 `collected_at`은 03:11이지만 타임아웃 뒤 재시도하면 03:40을 넘겨 끝날 수 있고, 그 사이 상태 변경분이 워터마크를 03:11 뒤로 넘긴다. 관측은 키에 `run_key`가 있어 run끼리 순서가 상관없으므로 따로 두어도 결과가 같다. 순서가 필요한 것은 전이 계산이고, 거기서는 "더 새로운 관측만" 규칙으로 푼다 (아래 "전이 계산")
 - **완료가 확정된 run만 처리한다.** 확정 시간은 데이터셋마다 다르다: 상태 변경분은 `EONJE_FETCH_MAX_LAG_MIN` + `EONJE_COLLECT_TIMEOUT_MIN`(기본 10 + 5 = 15분), 마스터는 `EONJE_MASTER_MAX_LAG_MIN` + `EONJE_MASTER_TIMEOUT_MIN`(기본 60 + 20 = 80분). 타임아웃 값은 수집 DAG의 `execution_timeout`과 같은 환경 변수에서 읽는다 (`config.py`의 `status_settle`·`master_settle`. 고르는 함수는 `load/pending.py`)
 - **날짜(`dt`)별로 묶어 처리한다.** 묶음 하나가 `MERGE` 한 번이고 `observed_date` 파티션 하나다. `MERGE` 뒤에 워터마크를 그 묶음의 마지막 run으로 올린다. 평소에는 run 1개짜리 묶음이고, 밀렸을 때만 하루치(run 144개)가 한 묶음이 된다. run마다 커밋하면 밀린 만큼 스냅샷이 쌓인다
 - 원본은 묶음의 run 폴더를 한 번에 읽는다. `run_key`는 원본 행에 없어 파일 경로의 `run=...`에서 꺼낸다 (`storage/lake/observations.py`). manifest는 워터마크의 날짜부터만 나열한다
 - **스케줄은 매시 5·15·25…분** (`5-59/10 * * * *`). 수집은 정각 10분 단위이고 그 run은 15분 뒤에 확정되므로, 10:00 run을 10:15에 집는다. 수집 직후에 Asset으로 깨우면 그때는 아직 확정 전이라 한 회차 늦어진다. `execution_timeout` 30분, 재시도 1회 1분 간격, 드라이버 `mem_limit` 2g
 - 실측(2026.11.23, 개발 PC): run 18개(상태 변경분 12, 마스터 6) → 1,079,612행, Spark 기동을 포함해 26초. 62만 행 묶음이 약 6초. 다시 돌리면 아무것도 하지 않는다. 하루치 묶음(run 144개, 원본 203만 행)은 개발 환경에 데이터가 없어 힙 1g·코어 2개의 로컬 Spark로 따로 쟀다: 약 62초(`MERGE` 대신 Parquet 쓰기로 잰 근사치), 메모리 문제 없음. 운영 첫 실행은 밀린 날짜 수만큼 분 단위로 걸리고, 도중에 끊겨도 날짜별 워터마크부터 이어서 한다
+- 운영 첫 실행(2026.11.23 20:58~21:15 KST, eonje-a): 11/1부터 밀린 run을 16분 32초에 처리했다. 상태 변경분은 날짜 묶음 24개(run 3,334개, 46,813,211행), 마스터는 묶음 14개(7,411,993행), 합쳐 54,225,204행. 상태 변경분 하루치 묶음이 약 33초, 마스터 run 하나가 약 10초였다. 11/1~11/22 사이에 빠진 수집 run은 없었다. 그 뒤로는 회차마다 30초쯤 걸린다
 
-**워터마크는 태스크마다 따로 둔다** (`ops.transform_watermark`: 태스크 → 처리한 마지막 run. `dedupe_load_obs`만 데이터셋마다 하나씩이다, 위). 각 태스크는 자기 쓰기를 커밋한 뒤 자기 워터마크를 올린다. 앞 태스크의 워터마크가 뒤 태스크가 처리할 수 있는 상한이다 (`derive_transitions`는 `dedupe_load_obs`가 끝낸 run까지만). 그래서 3번만 실패해 3번만 재시도해도 자기 워터마크부터 이어서 처리한다. 1~3을 한 Spark 앱으로 묶어도 워터마크는 태스크별로 같은 규칙을 따른다. run 순서는 `collected_at` 오름차순(같으면 `run_key`). 단, 아직 완료될 수 있는 run을 지나치지 않도록 `collected_at`이 지금보다 수집 지연 허용치(`EONJE_FETCH_MAX_LAG_MIN`)와 수집 태스크 최대 실행 시간(`EONJE_COLLECT_TIMEOUT_MIN`, 수집 태스크의 Airflow `execution_timeout`과 같은 값) 이상 지난 run까지만 처리한다 (마스터 run은 `EONJE_MASTER_MAX_LAG_MIN`과 `EONJE_MASTER_TIMEOUT_MIN`). 그렇지 않으면 실패 후 재시도로 늦게 완료된 이른 run이 워터마크 뒤에 남아 영영 처리되지 않는다.
+**전이 계산 (`derive_transitions`, 2026.12.01 확정).** 잡 `derive-transitions`, 흐름 `load/transitions.py`, 계산 `transform/transitions.py`. 규칙은 2026.11.22 하루치 운영 관측을 들여다보고 정했다.
+- **전이 판정.** 충전기마다 관측을 `(observed_at, run_key)` 순서로 놓고, 직전 상태와 `status_code`가 다르면 전이다. 첫 비교 대상은 `charger_state`다. 같은 상태가 다시 보고된 관측은 전이가 아니다 (상태 변경분 관측 2,027,230건 중 58%가 그랬고, 상태가 바뀐 것은 843,274건)
+- **`at`은 "바뀐 상태가 보고된 시각"이다.** 그 관측의 `stat_upd_dt`가 직전 관측의 `observed_at`보다 뒤이고 자기 `observed_at`을 넘지 않으면 `stat_upd_dt`, 아니면 `observed_at`을 쓴다. 상태가 바뀐 관측의 99.2%가 앞 조건에 들었고, `stat_upd_dt`는 99.5% 이상이 수집 0~10분 전이었다. 정확한 전이 시각은 아니다: 충전 시작(`now_ts`)과 5초 안으로 맞는 비율이 환경부 18%, 그 밖 44%였다. `detected_at`은 발견한 관측의 `observed_at`이다. `at_date`가 `observed_date`보다 하루 앞일 수 있다 (자정 직후에 본 전날 23시대의 변화)
+- **더 새로운 관측만 반영한다.** `charger_state`는 상태와 함께 그 상태를 알려 준 관측의 `(observed_at, run_key)`를 갖고, 그보다 뒤의 관측만 비교에 쓴다. 상태 변경분과 마스터의 워터마크가 따로 움직여도 이 규칙 하나로 순서가 정해진다. 마스터는 80분 뒤에야 확정되므로, 그 사이 상태 변경분으로 이미 갱신된 충전기에는 그 마스터 관측이 쓰이지 않는다. 잘린 마스터 run도 그대로 쓴다. 행 하나하나가 유효한 관측이기 때문이다
+- **마스터 관측(`source=full`)에서 찾은 전이는 `source=reconciled`**, 상태 변경분에서 찾은 것은 `observed`다. 하루에 마스터가 먼저 알려 준 변화는 19,359건(약 2%)이었다
+- **알려진 손실.** 상태 변경분이 놓친 변화가, 마스터가 확정되기 전(80분 안)에 원래 상태로 돌아오고 그 뒤의 변경분이 먼저 반영되면 그 왕복은 전이로 남지 않는다. 크기는 4단계 검증에서 잰다 (12장)
+- **워터마크는 데이터셋마다 따로 둔다** (`derive_transitions:charger_status`, `derive_transitions:charger_info`). 종류별 처리 구간은 자기 워터마크 초과, 관측 적재의 같은 데이터셋 워터마크 이하다. 워터마크 값은 관측의 `(observed_at, run_key)`이고 이는 원본 run의 `(collected_at, run_key)`와 같다. 행이 없는 run은 관측이 없어서 이 워터마크가 관측 적재보다 한 run 뒤에 머물 수 있다 (정상)
+- **날짜(`observed_date`)별로 묶고, 두 종류를 한 묶음에서 함께 본다.** 묶음마다 ① 전이와 새 상태를 계산하고 ② 전이를 `MERGE`한 뒤 ③ 새 상태와 그 날짜의 종류별 워터마크를 Postgres 트랜잭션 하나로 반영한다 (아래 "저장소를 넘는 쓰기"). 전이와 새 상태는 같은 계산 결과에서 나와야 해서 그 결과를 `persist`해 둔다
+- **상태는 드라이버가 반영한다.** 읽기는 Spark JDBC(`spark.read.jdbc`), 쓰기는 드라이버가 새 상태 행을 가져와(`toLocalIterator`) 연결 하나로 임시 테이블에 `COPY`한 뒤 `INSERT ... ON CONFLICT ... WHERE (기존 observed_at, run_key) < (새 값)`으로 넣는다. executor가 쓰는 JDBC 스테이징은 파티션마다 트랜잭션이 따로라 워터마크와 묶을 수 없다. 새 상태는 많아야 충전기 수(약 53만 행)다. Spark가 드라이버로 넘기는 시각은 시간대가 없어 마이크로초 정수로 꺼내 UTC로 되살린다
+- 할 일이 없으면 Spark를 띄우지 않고 끝난다. 스케줄·타임아웃·재시도·메모리 상한은 관측 적재 태스크와 같다
+- 실측(2026.12.01, 개발 PC): 관측이 있는 5일을 날짜순으로 처리, Spark 기동 포함 77초, 날짜 묶음 하나에 약 13초. 마스터 전체 run이 있는 날은 상태 529,300행을 갱신했고 그 묶음도 13초 안이었다. 전이는 합쳐 80,292건. 다시 돌리면 아무것도 하지 않는다. `COPY` + `ON CONFLICT`만 따로 재면 53만 행에 약 7초다. 운영 수치는 처음 켠 뒤에 적는다
 
-**`ops.charger_state`를 쓰는 건 `derive_transitions` 하나뿐이고, 동시에 두 개가 돌지 않게 한다.** 변환 DAG `max_active_runs=1`과 pool `spark` 슬롯 수와 무관하게, 태스크가 Postgres advisory lock(`pg_advisory_lock`)을 잡고 돈다. 수동 CLI 실행도 같은 lock에 걸린다.
+**워터마크는 태스크마다 따로 둔다** (`ops.transform_watermark`: 태스크 → 처리한 마지막 run. `dedupe_load_obs`와 `derive_transitions`는 데이터셋마다 하나씩이다, 위). 각 태스크는 자기 쓰기를 커밋한 뒤 자기 워터마크를 올린다. 앞 태스크의 워터마크가 뒤 태스크가 처리할 수 있는 상한이다 (`derive_transitions`는 `dedupe_load_obs`가 끝낸 run까지만). 그래서 3번만 실패해 3번만 재시도해도 자기 워터마크부터 이어서 처리한다. 1~3을 한 Spark 앱으로 묶어도 워터마크는 태스크별로 같은 규칙을 따른다. run 순서는 `collected_at` 오름차순(같으면 `run_key`). 단, 아직 완료될 수 있는 run을 지나치지 않도록 `collected_at`이 지금보다 수집 지연 허용치(`EONJE_FETCH_MAX_LAG_MIN`)와 수집 태스크 최대 실행 시간(`EONJE_COLLECT_TIMEOUT_MIN`, 수집 태스크의 Airflow `execution_timeout`과 같은 값) 이상 지난 run까지만 처리한다 (마스터 run은 `EONJE_MASTER_MAX_LAG_MIN`과 `EONJE_MASTER_TIMEOUT_MIN`). 그렇지 않으면 실패 후 재시도로 늦게 완료된 이른 run이 워터마크 뒤에 남아 영영 처리되지 않는다.
+
+**`ops.charger_state`를 쓰는 건 `derive_transitions` 하나뿐이고, 동시에 두 개가 돌지 않게 한다.** 변환 DAG `max_active_runs=1`과 pool `spark` 슬롯 수와 무관하게, 태스크가 Postgres advisory lock을 잡고 돈다 (`storage/postgres/lock.py`, `pg_try_advisory_lock`). 수동 CLI 실행도 같은 lock에 걸린다. 이미 잡혀 있으면 기다리지 않고 건너뛴다(종료 코드 99, Airflow에서는 skipped). 못 한 일은 다음 회차가 워터마크부터 이어서 한다. 잡은 프로세스가 죽으면 연결이 끊기면서 Postgres가 잠금을 푼다.
 
 **저장소를 넘는 쓰기 — 전이 계산 (`derive_transitions`).** 입력 비교는 `ops.charger_state`(Postgres), 결과는 `core.evt_transition`(Iceberg)이라 한 트랜잭션으로 묶을 수 없다. 그래서 순서와 복구 규칙으로 멱등을 지킨다.
 - **Iceberg 먼저, Postgres 나중.** `core.evt_transition`을 `MERGE`(키 충돌 무시)로 커밋한 뒤에, `ops.charger_state` 갱신과 이 태스크의 워터마크 기록을 **하나의 Postgres 트랜잭션**으로 한다. 다른 태스크도 같은 순서(Iceberg 커밋 → 워터마크)를 따른다
@@ -678,7 +697,7 @@ FastAPI. 집계·예측 테이블만 읽는다. `/v1/` 접두. 충전소 상세�
 | 1 | 레포 골격 (패키지, cli, config, Makefile, pre-commit) → 이미지·CI (`docker/tasks/collector`, ci.yml, `.env.example`) | — | 개발 PC |
 | 2 | 수집기 배포: API 클라이언트, 원본 저장(SeaweedFS), `api_call_log` + 첫 Alembic 마이그레이션 + 예산 관리자(첫 버전), `fetch_delta`, CD(GHCR, Tailscale 배포, GitDagBundle). **A에서 돌리기 시작** (수집은 멈추면 복구 불가라 가장 먼저) | Python | A |
 | 3 | ~~첫 작업: 호환성 확인~~ **완료(2026.11.03, 11/11, 8.2)**. ~~Spark 도입(A에 master·worker, `storage/lake/spark.py`, `iceberg` 스키마, `spark-check`)~~ **완료(2026.11.05, 8.2)**. ~~`storage/lake/iceberg.py` + `ensure-iceberg-tables`(`core.dim_station`·`dim_charger`·`dim_date` 생성, 배포 단계)~~ **완료(2026.11.09)**. ~~`fetch-master` + `ev_master_daily`(수집), 수집 잡 직렬화(pool `evcharger_api`)~~ **완료(2026.11.09)**. ~~`load_dims`(`core.dim_station`·`dim_charger` SCD2, `transform_watermark`, `ev_master_daily`의 두 번째 태스크, pool `spark`)~~ **완료(2026.11.15)**. ~~`dim_date`(공휴일은 특일 정보 API, 잡 `load-dim-date`, `ev_master_daily`의 독립 태스크)~~ **완료(2026.11.15)** | fetch Python, load Spark | A |
-| 4 | ~~관측 (`stg.obs_status`, 잡 `dedupe-load-obs`, DAG `ev_transform_10min`)~~ **완료(2026.11.23)**. 이어서 전이 → 세션 (같은 DAG의 뒤 태스크), `ops.charger_state`, `lake_maintenance_daily`, 품질 지표. 며칠치 데이터로 검증 (전이 누락률, 세션 복원률) | Spark | A |
+| 4 | ~~관측 (`stg.obs_status`, 잡 `dedupe-load-obs`, DAG `ev_transform_10min`)~~ **완료(2026.11.23)**. ~~전이 (`core.evt_transition`, `charger_state`, 잡 `derive-transitions`, 같은 DAG의 두 번째 태스크)~~ **완료(2026.12.01)**. 이어서 세션 (같은 DAG의 뒤 태스크), `lake_maintenance_daily`, 품질 지표. 며칠치 데이터로 검증 (전이 누락률, 세션 복원률) | Spark | A |
 | 5 | 예산 관리자 고도화, 스냅샷 보정, 백필 | Spark | A → 신호가 보이면 B 추가 |
 | 6 | 집계 + API (`eonje-api`) | Spark / FastAPI | A (+B worker) |
 | 7 | 프론트 (개발 PC와 Tailscale 안에서 API에 붙여 확인) | — | A |
@@ -702,10 +721,10 @@ FastAPI. 집계·예측 테이블만 읽는다. `/v1/` 접두. 충전소 상세�
 - B 추가 후 A의 Spark worker 유지(2워커) 여부
 - B의 Docker 데몬 접근 방식 (SSH vs TLS)
 - 변환 태스크를 한 Spark 앱으로 묶을지 (전이·세션을 만든 뒤 소요 시간 측정, 7장)
-- 전이 계산이 delta와 full 두 워터마크를 어떻게 합쳐 run 순서를 정할지. 늦게 끝난 full run은 이미 지나간 시점의 스냅샷이라 보정에 그대로 쓸 수 없다 (7장 "관측 적재")
-- 잘린 full run을 보정(`reconciled`)에서 빼는 방법. 관측에는 `source=full`로 들어가 있어, run이 온전했는지는 manifest를 봐야 안다
-- `api_call_log`·`transform_watermark`를 `ops` 스키마로 옮기기 (`ops.charger_state`를 만들기 전에)
-- `ops.charger_state`를 Postgres에 두는 게 맞는지 (10분 갱신 비용을 4단계에서 측정). Iceberg로 옮기면 전이 계산이 한 저장소 안에서 끝나 위 쓰기 순서 규칙이 필요 없어진다 (7장)
+- 전이 누락 크기: 상태 변경분이 놓친 변화가 마스터 확정 전(80분 안)에 원래대로 돌아온 경우는 전이로 남지 않는다 (7장 "전이 계산"). 며칠치 운영 전이로 잰다
+- `last_te`(마지막 충전 종료)가 낡은 값인 경우가 많다 (2026.11.22: 환경부 밖 기관은 42%가 수집 10분보다 더 전). 세션 종료 시각을 나중에 고쳐야 할 수 있다. 세션 설계 때 정한다
+- Postgres 스키마 나누기(`ops`·`mart`): 6단계에서. DB 테스트 하네스(임시 스키마 + `search_path`)를 함께 고쳐야 한다 (6장)
+- `ops.charger_state`를 Postgres에 두는 게 맞는지. 개발 PC에서는 53만 행 갱신이 든 날짜 묶음이 13초였다 (7장). 운영의 10분 갱신 비용을 보고 닫는다. Iceberg로 옮기면 전이 계산이 한 저장소 안에서 끝나 위 쓰기 순서 규칙이 필요 없어진다 (7장)
 - Spark 앱별 자원(`spark.executor.memory`, `spark.cores.max`): 지금은 지정하지 않아 기본값으로 돈다(executor 1g, worker의 코어 전부). 차원 적재(52만 행)는 이대로 충분했다. 관측 적재도 하루치 묶음(원본 203만 행)까지 힙 1g로 돌았다 (로컬 측정, 7장). 8.2의 3g 요청은 전이·세션 변환에서 측정하고 정한다
 - 대화형 SQL 조회 엔진(Trino·ClickHouse)을 B에 붙일지
 - Iceberg 시간 여행 보존 기간 (`expire_snapshots` 기준)

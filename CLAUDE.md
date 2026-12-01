@@ -25,13 +25,18 @@ eonje/        # Pure Python package. Never imports airflow.
               #   dates.py rebuilds dim_date (holiday fetch -> date rows) and overwrites it only when it changed.
               #   pending.py picks the runs to process (after the watermark, settled, one batch per day);
               #   observations.py loads them into stg.obs_status, one watermark per dataset.
+              #   transitions.py derives core.evt_transition from stg.obs_status and advances charger_state, one
+              #   batch per day; the state read and the Postgres commit are injected.
   storage/    # One subpackage per store:
-              #   postgres/ models.py (SQLAlchemy ORM), db.py (engine, staging -> ON CONFLICT), call_log.py, watermark.py
+              #   postgres/ models.py (SQLAlchemy ORM), db.py (engine, session), call_log.py, watermark.py,
+              #             charger_state.py (COPY into a temp table, newer-only upsert), lock.py (advisory lock)
               #   raw/      fs.py (S3 filesystem), paths.py, writer.py (Parquet write, collector), run.py (run + manifest)
-              #   lake/     spark.py (SparkSession + Iceberg catalog, s3a read, JDBC staging write),
+              #   lake/     spark.py (SparkSession + Iceberg catalog, JDBC URL),
               #             iceberg.py (Iceberg table definitions), dims.py (dimension load I/O: raw run read, MERGE),
               #             dates.py (dim_date read, whole-table overwrite),
-              #             observations.py (multi-run raw read tagged with run_key/source, insert-missing MERGE)
+              #             observations.py (multi-run raw read tagged with run_key/source, insert-missing MERGE),
+              #             merge.py (insert-missing MERGE shared by observations and transitions),
+              #             transitions.py (pending observations, per-day watermarks, charger_state JDBC read)
   transform/  # Pure functions. Spark DataFrame in -> DataFrame out. No I/O. (dates.py is plain Python, no Spark.)
               #   text.py holds the raw-string cleanup shared by dims.py and observations.py.
   codes/      # Versioned code tables (YAML) + loader
@@ -81,19 +86,28 @@ docs/         # design.md, requirements.md
   `core.fact_session`: `MERGE`. Aggregates: delete the window, recompute.
 - **Transforms keep one watermark per task** (`ops.transform_watermark`). Each task commits its own writes, then its
   own watermark; an upstream task's watermark caps what the downstream task may process.
-  Observation loading (`dedupe_load_obs`) is the exception: one watermark per dataset (delta, full), because a master
-  run can finish late and a shared watermark would move past it. It processes only settled runs (max lag + collect
-  timeout after `collected_at`), one batch per day. Run order across datasets matters from transition derivation on;
-  how that task combines the two watermarks is still open (design.md section 12).
+  Observation loading (`dedupe_load_obs`) and transition derivation (`derive_transitions`) are the exception: one
+  watermark per dataset (delta, full), because a master run can finish late and a shared watermark would move past
+  it. Observation loading processes only settled runs (max lag + collect timeout after `collected_at`), one batch
+  per day. Transition derivation orders observations by `(observed_at, run_key)` and applies only observations
+  newer than the one that set `charger_state`, so the two watermarks need no merging (design.md section 7).
   `load_dims` skips a master run that must not be applied (empty, truncated, row count dropped) without advancing its
   watermark; a later applied run moves the watermark past it.
 - **Cross-store writes go Iceberg first, Postgres last.** Transition derivation commits `core.evt_transition` (MERGE),
-  then updates `ops.charger_state` and its watermark in one Postgres transaction. Only that task writes
-  `charger_state`, under a Postgres advisory lock. Never the reverse: a failed
+  then updates `ops.charger_state` and its watermarks in one Postgres transaction. The driver does that write over
+  one connection (temp table + COPY + `ON CONFLICT`), not executor-side JDBC, which cannot share a transaction with
+  the watermark. Only that task writes `charger_state`, under a Postgres advisory lock; if the lock is taken the job
+  exits with the skip code instead of waiting. Never the reverse order: a failed
   Iceberg commit after a state update loses transitions for good. `charger_state` is a derived cache rebuildable from
   `core.evt_transition` plus `stg.obs_status` (a charger's first observation sets state without a transition).
-- `statUpdDt` is **not** a transition time (operator-dependent heartbeat). Transitions are derived by comparing against
-  `charger_state`.
+- `statUpdDt` alone never makes a transition (operator-dependent heartbeat). Transitions are derived by comparing
+  against `charger_state`. Once an observation is a transition, its `at` is `stat_upd_dt` when that lies after the
+  previous observation and not after `observed_at`, else `observed_at`: the time the new status was reported, not
+  the exact transition time.
+- Postgres tables are not split into schemas yet (`ops.`/`mart.` in the docs are target names). Keep table names
+  unqualified in models and SQL: DB tests run in a temporary schema through `search_path`.
+- Timestamps collected from Spark to the driver are naive in the Python process's timezone. Select
+  `unix_micros(...)` and rebuild a UTC datetime (see `storage/lake/transitions.py`).
 - All timestamps are timezone-aware. Naive datetimes are rejected at the storage boundary; stored values are UTC.
 - Unknown status codes are stored, never rejected. Do not hardcode status enums; map at aggregation time via `codes/`.
 - Missing observation windows are "unknown", not "available". They never enter an occupancy denominator.
@@ -122,10 +136,12 @@ docs/         # design.md, requirements.md
 - A `MERGE` source must not reference the target table. Materialize it first (`localCheckpoint`, see
   `storage/lake/dims.py`): a temp view over a DataFrame that reads the target fails to plan on Spark 4.1.
 - Modules that import pyspark at import time (`transform/dims.py`, `transform/observations.py`, `transform/text.py`,
-  and the flows that import them: `load/dims.py`, `load/observations.py`) are imported inside a job's `run()`, never
+  `transform/transitions.py`, and the flows that import them: `load/dims.py`, `load/observations.py`,
+  `load/transitions.py`) are imported inside a job's `run()`, never
   at the top of a job module: the registry imports every job and the collector image has no pyspark.
   Modules that are plain Python or import pyspark only inside functions (`transform/dates.py`, `load/dates.py`,
-  `load/pending.py`, `storage/lake/`) are imported at the top, as `cli/jobs/load_dim_date.py` does.
+  `load/pending.py`, `storage/lake/`) are imported at the top, as `cli/jobs/load_dim_date.py` does. So nothing under
+  `storage/` may import from `transform/` (except `transform/dates.py`).
 
 ## Runtime & Deployment
 
