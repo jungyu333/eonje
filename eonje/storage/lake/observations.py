@@ -15,7 +15,6 @@ if TYPE_CHECKING:
 
     from eonje.storage.raw.run import RunManifest
 
-_ROWS_VIEW = "eonje_obs_rows"
 # 원본 데이터셋 → 관측의 source 값
 _SOURCE = {Dataset.CHARGER_STATUS: "delta", Dataset.CHARGER_INFO: "full"}
 # .../run=<run_key>/page=001.parquet 에서 run_key를 꺼낸다. run_key는 경로에 안전한 문자만 쓴다
