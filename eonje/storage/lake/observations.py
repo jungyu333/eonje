@@ -7,6 +7,7 @@ from datetime import date
 from typing import TYPE_CHECKING
 
 from eonje.storage.lake.iceberg import OBS_STATUS
+from eonje.storage.lake.merge import insert_missing
 from eonje.storage.raw.paths import Dataset, RawRun, run_prefix
 
 if TYPE_CHECKING:
@@ -59,23 +60,4 @@ def merge_observations(spark: SparkSession, rows: DataFrame, key: tuple[str, ...
     collected_at에서 나오므로, 키가 같은 기존 행은 반드시 같은 파티션에 있다.
     돌려주는 값은 넘긴 행 수다. 이미 있어서 무시된 행도 센다.
     """
-    per_date = rows.groupBy("observed_date").count().collect()
-    if not per_date:
-        return 0
-
-    rows.createOrReplaceTempView(_ROWS_VIEW)
-    days = sorted(r["observed_date"] for r in per_date)
-    dates = ", ".join(f"DATE'{day:%Y-%m-%d}'" for day in days)
-    same_key = " AND ".join(f"t.{column} = s.{column}" for column in key)
-    names = [column.name for column in OBS_STATUS.columns]
-    spark.sql(
-        f"""
-        MERGE INTO {OBS_STATUS.full_name} t
-        USING {_ROWS_VIEW} s
-        ON t.observed_date IN ({dates}) AND {same_key}
-        WHEN NOT MATCHED THEN
-          INSERT ({", ".join(names)})
-          VALUES ({", ".join(f"s.{name}" for name in names)})
-        """
-    )
-    return sum(r["count"] for r in per_date)
+    return insert_missing(spark, OBS_STATUS, key, rows)
