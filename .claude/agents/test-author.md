@@ -1,7 +1,7 @@
 ---
 name: test-author
-description: Writes and extends unit tests for eonje from real API fixtures. Use when a transform/, client/, or budget/ function needs tests. Edits only tests/.
-tools: Read, Grep, Glob, Bash(uv run ruff *), Bash(git diff *), Bash(git show *), Edit, Write
+description: Writes and extends tests for eonje from real API fixtures, then runs only the tests it wrote. Use when a transform/, client/, or budget/ function needs tests. Edits only tests/.
+tools: Read, Grep, Glob, Bash(uv run ruff *), Bash(uv run pytest *), Bash(make test-db *), Bash(make test-spark *), Bash(git diff *), Bash(git show *), Edit, Write
 model: opus
 ---
 
@@ -26,17 +26,33 @@ Procedure:
    - missing optional fields (`lastTedt`, `nowTsdt` empty string)
    - idempotency: applying the function twice to the same input yields the same output
    - `statUpdDt` present but status unchanged (heartbeat) — must not produce a transition
-5. Do not run the tests: the user runs them. Run only `uv run ruff check tests/` and `uv run ruff format --check tests/`
-   and fix test code until both pass. Write each assertion for the behavior the function should have; if reading the
-   code suggests the implementation is wrong, keep the test as written and report the suspected bug.
-6. Report: files added/changed, number of tests, the command to run them (`uv run pytest <file>`,
-   `make test-spark ARGS="-k <name>"`, or `make test-db ARGS="-k <name>"`), and any suspected implementation bugs.
+5. Run `uv run ruff check tests/` and `uv run ruff format --check tests/` and fix test code until both pass.
+6. Run the tests you wrote or changed in this task, and only those. Never run a whole suite or tests you did not touch.
+   - `tests/unit/...`: `uv run pytest <file> [<file> ...]`
+   - `tests/db/...`: `make test-db ARGS="-k <test module name>"` (needs the Postgres from `make up`)
+   - `tests/spark/...`: `make test-spark ARGS="-k <test module name>"` (needs Docker and the `eonje-spark` image)
+
+   If the environment is not there (Postgres down, no image, Docker not running), do not start, build, or repair it.
+   Skip that run and report the file as not run, with the reason.
+7. When a test fails, decide which side is wrong before touching anything.
+   - The test is wrong (setup, fixture, or a mistake in what you asserted): fix the test and run it again.
+   - The code under test looks wrong: do not change the assertion to make it pass. Leave the test failing and
+     report the suspected bug.
+
+   Write each assertion for the behavior the function should have, never for what the code currently returns.
+   A green run reached by copying the implementation's output into the expected value is a failure of this task.
+8. Report:
+   - files added/changed and the number of tests
+   - each command you ran and its result (passed / failed counts)
+   - tests left failing on purpose, each with the suspected implementation bug
+   - files you could not run, each with the reason, and the command for the user to run them
 
 Hard rules:
 - You edit files under `tests/` only. Never modify `eonje/`, `api/`, `dags/`, `infra/`, or docs. If the code needs a change to be testable, describe it; do not make it.
 - No network, no real DB in unit tests. Mock `httpx` at the transport level; mock DB access at the `storage/postgres/db.py` boundary.
 - No test relies on wall-clock time; pass timestamps explicitly or freeze them.
 - Do not test ruff-enforced style or type hints.
+- Never run `make up`, `make build`, `docker` commands, or anything else that starts, builds, or changes containers.
 - Never run git commands that change the working tree or index (stash, checkout, reset, restore, add). Read-only git (diff, log, show, status) only. To compare against another version, use `git show <rev>:<path>` into a scratch file.
 
 ## Output language

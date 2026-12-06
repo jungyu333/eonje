@@ -169,7 +169,7 @@ All commands via **Makefile** (`make help` lists targets):
 
 ```
 make install      # uv sync --all-extras
-make hooks        # pre-commit install (once per clone)
+make hooks        # install the git hooks: pre-commit and pre-push (once per clone)
 make check        # lint + typecheck + test — same as CI
 make test ARGS="-k cli"
 make test-debug   # -x -vv -l -s, stop at first failure with locals
@@ -185,6 +185,17 @@ make run JOB=fetch-delta RUN_ID=manual__x RUN_AFTER=2026-10-28T01:10:00+00:00
 - Code comments and docstrings are written in **Korean** (the existing code is; this rule follows it). Test comments
   (GIVEN/WHEN/THEN) stay in English.
 - When editing an existing file, keep the file's own language (`docs/` is written in Korean).
+
+## Automatic Checks
+
+- After you edit or write a `.py` file, a hook runs ruff on it (`.claude/hooks/ruff_edited.py`). It fixes what it
+  can and tells you what is left; if it says the file was rewritten, read the file again before the next edit.
+  Unused imports are reported, not removed.
+- `.env` is off limits: the `Read(./.env)` deny rule covers file tools and `.claude/hooks/guard_env.py` refuses shell
+  commands that name it. Use the make targets (they pass the env file themselves) or `infra/.env.example`; if a
+  value is needed, ask the user. Do not look for another way to read it.
+- A commit that touches `eonje/` runs `tests/unit/cli/test_registry.py` (the registry must import without pyspark).
+  A push runs `make check`. DB and Spark tests are not in any hook: run them with the make targets.
 
 ## Git & PR Conventions
 

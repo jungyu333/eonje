@@ -10,8 +10,8 @@ help:            ## 타깃 목록
 install:         ## 의존성 설치 (dev, api 포함)
 	uv sync --all-extras
 
-hooks:           ## pre-commit 훅 설치 (clone 후 1회)
-	uv run pre-commit install
+hooks:           ## git 훅 설치: 커밋 시 ruff 등, push 시 make check (clone 후 1회)
+	uv run pre-commit install --hook-type pre-commit --hook-type pre-push
 
 lint:            ## ruff 검사 + 포맷 확인
 	uv run ruff check .

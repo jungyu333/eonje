@@ -1,3 +1,6 @@
+# Hooks run at commit unless a hook names another stage. `make hooks` installs both stages.
+default_stages: [pre-commit]
+
 repos:
   # ruff runs from the project venv (uv.lock) so hook and `make lint` always use the same version
   - repo: local
@@ -14,6 +17,24 @@ repos:
         language: system
         types_or: [python, pyi]
         require_serial: true
+      # Only on commits that touch eonje/. The registry imports every job module and must load
+      # without pyspark (the collector image has none): a top-level pyspark or transform/ import
+      # in storage/ or cli/ fails here in a few seconds instead of in CI.
+      - id: import-rules
+        name: import rules (registry loads without pyspark)
+        entry: uv run pytest -q -p no:cacheprovider tests/unit/cli/test_registry.py
+        language: system
+        files: ^eonje/
+        pass_filenames: false
+      # Before a push: the same checks as the CI `check` job (ruff, mypy, unit tests).
+      # DB and Spark tests stay in CI and the make targets; they need Docker and take minutes.
+      - id: make-check
+        name: make check (ruff, mypy, unit tests)
+        entry: make check
+        language: system
+        stages: [pre-push]
+        pass_filenames: false
+        always_run: true
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:
