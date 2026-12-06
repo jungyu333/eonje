@@ -27,6 +27,8 @@ eonje/        # Pure Python package. Never imports airflow.
               #   observations.py loads them into stg.obs_status, one watermark per dataset.
               #   transitions.py derives core.evt_transition from stg.obs_status and advances charger_state, one
               #   batch per day; the state read and the Postgres commit are injected.
+              #   sessions.py builds core.fact_session from core.evt_transition, one batch per detected day;
+              #   the watermark advance is injected.
   storage/    # One subpackage per store:
               #   postgres/ models.py (SQLAlchemy ORM), db.py (engine, session), call_log.py, watermark.py,
               #             charger_state.py (COPY into a temp table, newer-only upsert), lock.py (advisory lock)
@@ -35,8 +37,9 @@ eonje/        # Pure Python package. Never imports airflow.
               #             iceberg.py (Iceberg table definitions), dims.py (dimension load I/O: raw run read, MERGE),
               #             dates.py (dim_date read, whole-table overwrite),
               #             observations.py (multi-run raw read tagged with run_key/source, insert-missing MERGE),
-              #             merge.py (insert-missing MERGE shared by observations and transitions),
-              #             transitions.py (pending observations, per-day watermarks, charger_state JDBC read)
+              #             merge.py (insert_missing for append-only tables, upsert for rows that change),
+              #             transitions.py (pending observations, per-day watermarks, charger_state JDBC read),
+              #             sessions.py (new transitions, open sessions, session MERGE)
   transform/  # Pure functions. Spark DataFrame in -> DataFrame out. No I/O. (dates.py is plain Python, no Spark.)
               #   text.py holds the raw-string cleanup shared by dims.py and observations.py.
   codes/      # Versioned code tables (YAML) + loader
@@ -83,14 +86,22 @@ docs/         # design.md, requirements.md
 - Every task is **idempotent per `run_id`**: rerunning the same run produces the same tables. Raw: a completed run (manifest
   present) is never fetched again, because the API only serves the last N minutes and a refetch would relabel new data
   and delete the original; only an incomplete run is cleared and fetched again. `stg.obs_status` and `core.evt_transition`: ignore on conflict (facts are append-only; corrections are new rows).
-  `core.fact_session`: `MERGE`. Aggregates: delete the window, recompute.
+  `core.fact_session`: `MERGE` that inserts missing sessions and closes open ones only (a closed session is never
+  touched again). Aggregates: delete the window, recompute.
 - **Transforms keep one watermark per task** (`ops.transform_watermark`). Each task commits its own writes, then its
   own watermark; an upstream task's watermark caps what the downstream task may process.
-  Observation loading (`dedupe_load_obs`) and transition derivation (`derive_transitions`) are the exception: one
+  Observation loading (`dedupe_load_obs`), transition derivation (`derive_transitions`) and session building
+  (`upsert_sessions`) are the exception: one
   watermark per dataset (delta, full), because a master run can finish late and a shared watermark would move past
   it. Observation loading processes only settled runs (max lag + collect timeout after `collected_at`), one batch
   per day. Transition derivation orders observations by `(observed_at, run_key)` and applies only observations
   newer than the one that set `charger_state`, so the two watermarks need no merging (design.md section 7).
+- **A session is a span of status 3 built from transitions**, not from `last_ts`/`last_te`/`now_ts`: those fields
+  mean different things per operator. It opens at a transition into 3 and closes at that charger's next transition.
+  It measures occupancy, not charging. Do not add field-based session logic without reading design.md section 7
+  ("세션") and section 12.
+- Filters meant to prune Iceberg files must be top-level conjuncts on plain columns. A struct comparison or an OR
+  across sources is not pushed down; select per source and union (see `storage/lake/sessions.py`).
   `load_dims` skips a master run that must not be applied (empty, truncated, row count dropped) without advancing its
   watermark; a later applied run moves the watermark past it.
 - **Cross-store writes go Iceberg first, Postgres last.** Transition derivation commits `core.evt_transition` (MERGE),
@@ -136,8 +147,8 @@ docs/         # design.md, requirements.md
 - A `MERGE` source must not reference the target table. Materialize it first (`localCheckpoint`, see
   `storage/lake/dims.py`): a temp view over a DataFrame that reads the target fails to plan on Spark 4.1.
 - Modules that import pyspark at import time (`transform/dims.py`, `transform/observations.py`, `transform/text.py`,
-  `transform/transitions.py`, and the flows that import them: `load/dims.py`, `load/observations.py`,
-  `load/transitions.py`) are imported inside a job's `run()`, never
+  `transform/transitions.py`, `transform/sessions.py`, and the flows that import them: `load/dims.py`,
+  `load/observations.py`, `load/transitions.py`, `load/sessions.py`) are imported inside a job's `run()`, never
   at the top of a job module: the registry imports every job and the collector image has no pyspark.
   Modules that are plain Python or import pyspark only inside functions (`transform/dates.py`, `load/dates.py`,
   `load/pending.py`, `storage/lake/`) are imported at the top, as `cli/jobs/load_dim_date.py` does. So nothing under
