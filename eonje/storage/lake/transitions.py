@@ -96,28 +96,34 @@ def select_pending(obs: DataFrame, ranges: Sequence[ObsRange]) -> DataFrame:
     return obs.where(wanted)
 
 
-def day_marks(pending: DataFrame) -> list[DayMarks]:
-    """골라낸 관측을 날짜별 묶음으로 나누고, 묶음마다 종류별 마지막 run을 구한다. 날짜 오름차순."""
+def day_marks(
+    pending: DataFrame, *, at: str = "observed_at", day: str = "observed_date"
+) -> list[DayMarks]:
+    """골라낸 행을 날짜별 묶음으로 나누고, 묶음마다 종류별 마지막 run을 구한다. 날짜 오름차순.
+
+    at은 순서를 정하는 시각 컬럼, day는 묶음을 나누는 날짜 컬럼이다. 기본값은 관측의 것이고,
+    전이를 나눌 때는 detected_at과 그 날짜를 넘긴다 (storage/lake/sessions.py).
+    """
     from pyspark.sql import functions as F
 
-    last = F.max(F.struct("observed_at", "run_key")).alias("last")
+    last = F.max(F.struct(F.col(at).alias("at"), "run_key")).alias("last")
     rows = (
-        pending.groupBy("observed_date", "source")
+        pending.groupBy(F.col(day).alias("day"), "source")
         .agg(last)
         .select(
-            "observed_date",
+            "day",
             "source",
             # 시각은 마이크로초 정수로 꺼낸다. collect()가 주는 datetime은 시간대가 없어서
             # 파이썬 프로세스의 시간대에 따라 다른 시각이 된다
-            F.unix_micros(F.col("last.observed_at")).alias("micros"),
+            F.unix_micros(F.col("last.at")).alias("micros"),
             F.col("last.run_key").alias("run_key"),
         )
         .collect()
     )
     by_day: dict[date, dict[str, Watermark]] = {}
     for row in rows:
-        at = _EPOCH + timedelta(microseconds=row["micros"])
-        by_day.setdefault(row["observed_date"], {})[row["source"]] = Watermark(at, row["run_key"])
+        moment = _EPOCH + timedelta(microseconds=row["micros"])
+        by_day.setdefault(row["day"], {})[row["source"]] = Watermark(moment, row["run_key"])
     return [DayMarks(day, by_day[day]) for day in sorted(by_day)]
 
 

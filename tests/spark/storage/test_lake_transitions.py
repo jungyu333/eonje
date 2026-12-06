@@ -1,7 +1,8 @@
 """Spark tests for eonje.storage.lake.transitions: select_pending keeps the stg.obs_status rows
 inside the range of their source (after its after mark, up to and including its upto mark, in
 (observed_at, run_key) order), day_marks splits those rows into one batch per KST date with the
-last run of each source in that batch, state_rows takes the new charger state to the driver as
+last run of each source in that batch (by observed_at and observed_date unless other columns are
+named), state_rows takes the new charger state to the driver as
 StateRow values, and merge_transitions inserts transition rows into core.evt_transition, ignoring
 keys that are already there.
 
@@ -435,6 +436,25 @@ def test_no_observations_give_an_empty_list(spark: SparkSession) -> None:
 
     # THEN there are no batches
     assert batches == []
+
+
+def test_other_time_and_date_column_names_passed_in_give_the_same_batches(
+    spark: SparkSession,
+) -> None:
+    # GIVEN observations on three KST dates of delta runs and of the master runs, and the same
+    # observations with observed_at and observed_date renamed
+    obs = _seen([MASTER_25, *NIGHT, D_0300, MASTER_26, D_0320, D_27_0010])
+    renamed = (
+        _obs_df(spark, obs)
+        .withColumnRenamed("observed_at", "seen_at")
+        .withColumnRenamed("observed_date", "seen_on")
+    )
+
+    # WHEN the renamed ones are split into batches, naming the renamed columns as at and day
+    batches = day_marks(renamed, at="seen_at", day="seen_on")
+
+    # THEN the batches are the same as those of the original observations with the default names
+    assert batches == _marks(spark, obs)
 
 
 # --- state_rows -------------------------------------------------------------

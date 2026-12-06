@@ -12,6 +12,7 @@ from eonje.cli.jobs import (
     load_dim_date,
     load_dims,
     spark_check,
+    upsert_sessions,
 )
 
 Job = Callable[[JobContext], int]
@@ -25,4 +26,5 @@ JOBS: dict[str, Job] = {
     "load-dim-date": load_dim_date.run,
     "dedupe-load-obs": dedupe_load_obs.run,
     "derive-transitions": derive_transitions.run,
+    "upsert-sessions": upsert_sessions.run,
 }

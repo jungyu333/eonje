@@ -113,6 +113,7 @@ eonje/
       pending.py          # 처리할 run 고르기: 워터마크 뒤이고 완료가 확정된 run을 날짜(dt)별 묶음으로. 순수 함수
       observations.py     # 원본 run(delta·full) → stg.obs_status. 묶음마다 변환 → MERGE → 워터마크
       transitions.py      # stg.obs_status → core.evt_transition, charger_state. 날짜 묶음마다 전이 MERGE → 상태·워터마크 반영
+      sessions.py         # core.evt_transition → core.fact_session. 날짜 묶음마다 열린 세션 읽기 → 세션 MERGE → 워터마크
     storage/              # 저장소마다 하위 패키지 하나 (2026.11.05 정리)
       postgres/
         models.py         # SQLAlchemy ORM 모델 (Postgres 스키마 mart·ops의 단일 출처. Alembic autogenerate 대상)
@@ -132,15 +133,16 @@ eonje/
         dims.py           # 차원 적재의 읽기·쓰기: 원본 run 읽기(s3a), 현재 버전 수, 변경분 MERGE
         dates.py          # dim_date 읽기와 전체 덮어쓰기
         observations.py   # 관측 적재의 읽기·쓰기: run 여러 개 읽기(행마다 run_key·source), 없는 키만 넣는 MERGE
-        merge.py          # 추가만 하는 테이블에 '없는 키만 넣기' (관측·전이가 같이 쓴다)
+        merge.py          # MERGE 두 가지: 없는 키만 넣기(관측·전이), 없는 키는 넣고 조건이 맞는 행은 고치기(세션)
         transitions.py    # 전이 계산의 읽기·쓰기: 구간의 관측 고르기, 날짜별 워터마크, charger_state 읽기(JDBC), 전이 MERGE
+        sessions.py       # 세션 적재의 읽기·쓰기: 구간의 전이 고르기, 열린 세션 읽기, 세션 MERGE
     transform/            # 순수 함수. Spark DataFrame in → DataFrame out. I/O 없음
       dims.py             # 마스터 필드 → 차원 행(충전소·충전기: 내부 어휘, 타입, row_hash), SCD2 비교·갱신 행 생성
       dates.py            # 기간 + 공휴일 → dim_date 행 (요일·주말·공휴일). Spark를 쓰지 않는 순수 파이썬
       text.py             # 원본 문자열 값 정리 (앞뒤 공백 제거, 빈 값은 NULL). dims·observations가 같이 쓴다
       observations.py     # API 어휘 → 내부 어휘, 타입 변환, run 안 중복 제거 (observed_at = run의 collected_at)
       transitions.py      # charger_state보다 새로운 관측을 시간순으로 비교 → 전이 행, 새 상태 (마스터에서 찾은 전이는 reconciled)
-      sessions.py         # last_ts/last_te/now_ts → 세션 upsert 행
+      sessions.py         # 열린 세션 + 새 전이 → 세션 행 (3으로 들어오면 열고 나가면 닫는다)
       aggregate.py        # 점유·비정상·품질 지표
     codes/                # 코드표 (버전별 YAML) + 로더
   api/                    # FastAPI. 집계·예측 테이블 read-only. eonje.storage.models를 그대로 조회
@@ -237,7 +239,7 @@ flowchart TB
             → 타입 변환·run 안 중복 제거 → stg.obs_status                         (DW)
             → ops.charger_state와 비교 → core.evt_transition, charger_state 갱신   (DW → 서빙)
               (마스터 관측에서 찾은 변화는 source=reconciled)
-            → last_ts/last_te/now_ts → core.fact_session MERGE                     (DW)
+            → 전이에서 상태 3이 이어진 구간을 묶어 core.fact_session MERGE         (DW)
 
 [1일 1회]   53페이지 수집 → raw 저장 (위 변환 흐름이 순서대로 처리)
             → core.dim_station·dim_charger SCD2
@@ -317,8 +319,11 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 
 - `statUpdDt`는 운영기관마다 의미가 다르다. 환경부(ME) 충전기는 상태 변화 없이도 15분쯤마다 갱신됨(주기 보고). 전체 2.6%만 10분 내 갱신이므로 다른 기관은 변경 시만 올리는 것으로 보임. → **`statUpdDt`만 보고 전이라고 판단하지 않는다.** 관측으로 저장하고 전이는 직전 상태와 비교해 계산한다. 상태가 바뀐 것으로 판정된 관측에서는 `statUpdDt`를 전이 시각으로 쓴다 (2026.11.22 운영 데이터로 확인, 7장 "전이 계산").
 - 실제 전이도 잡힌다: `stat=3`이 되며 `nowTsdt`와 `statUpdDt`가 1초 차이로 기록됨.
-- `lastTsdt`/`lastTedt`(마지막 충전 시작·종료)가 충실히 채워짐. 전이를 놓쳐도 충전기별 마지막 세션은 복원 가능. 50kW 급속 세션은 대략 20~40분.
-- `nowTsdt`는 충전 중일 때만 값이 있음.
+- `lastTsdt`/`lastTedt`(마지막 충전 시작·종료)와 `nowTsdt`(지금 충전 시작)는 **운영기관마다 뜻이 다르다** (2026.11.22 운영 데이터로 확인. 기관은 충전소 ID 앞 두 글자로 나눴다). 초안은 "충실히 채워져 있어 세션을 복원할 수 있다"고 봤다. 채워져 있는 것은 맞지만 뜻이 하나가 아니다
+  - 환경부(ME): 충전 중일 때 `nowTsdt`가 지금 충전의 시작이고 `lastTsdt`/`lastTedt`는 직전 충전이다(99.7%). 끝나면 `lastTsdt`가 앞서 본 `nowTsdt`와 같아진다(95%). 끝난 충전이 필드에 나타나기까지 중간값 7분. 급속이라 충전 길이는 중간값 32분
+  - 그 밖의 기관: 충전 중에 `lastTsdt`가 직전 충전을 가리키는 곳, 지금 충전을 가리키는 곳, `nowTsdt`보다 뒤의 값인 곳이 섞여 있다. 한 기관 안에서는 대체로 일관된다. 끝난 뒤 `lastTsdt`가 `nowTsdt`와 이어지는 비율(60초 오차 허용)이 95% 이상인 기관은 충전기 기준 36%, 50% 미만인 기관이 19%다. 충전기가 가장 많은 기관은 같은 값으로 이어지는 경우가 없다. 끝난 충전이 필드에 나타나기까지 중간값 10분이지만 상위 25%는 104분 이상이다
+  - → **세션의 뼈대로 쓰지 않는다.** 세션은 전이로 만든다 (7장 "세션"). 필드는 기관별 보정값으로 남겨 둔다 (12장)
+- `nowTsdt`는 충전 중(상태 3)인 관측의 99.7% 이상에 값이 있고, 다른 상태에서는 대부분 비어 있다.
 - `statId`는 숫자 8자리가 아니라 `ME174013`처럼 기관 코드 접두 문자열.
 - `maker`(제조사) 필드가 문서에 없는데 옴. `powerType`은 빈 값. → 원본은 가공 없이 저장.
 - 상태 코드가 문서 두 곳에서 다름. 필드 설명: 0 알수없음 / 1 통신이상 / 2 사용가능 / 3 충전중 / 4 운영중지 / 5 점검중. 공통코드표: 2 충전대기, 6 예약중, 9 상태미확인 추가. → enum 고정 금지. 미지 코드도 저장, 집계 시 매핑.
@@ -357,7 +362,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 | 여유 | | ~500 | 재시도, 수동 조회, (3단계) 알림용 집중 폴링 |
 
 - 초기값 10분 간격. 며칠 `totalCount` 분포(특히 저녁 피크)를 쌓은 뒤 간격 조정. 5분 간격은 최대 917회로 한도에 붙어 보류.
-- `period=10`에 10분 간격이면 겹침이 없다. 호출 실패 시 그 10분의 전이는 잃지만 `lastTsdt`/`lastTedt`로 세션은 다음 관측에서 복원됨. 겹침(5분 간격)으로 가면 같은 보고(`statUpdDt`가 같음)가 두 run에 보인다. 관측은 run마다 남기고(그 시각에도 그 상태였다는 사실이라 결측 판단에 쓰임), 전이는 상태가 같으면 생기지 않으므로 중복이 생기지 않는다 (6장).
+- `period=10`에 10분 간격이면 겹침이 없다. 호출 실패 시 그 사이에 갔다가 돌아온 변화는 잃는다. `lastTsdt`/`lastTedt`로 메우는 것은 기관마다 필드의 뜻이 달라 보류했다 (4장, 12장). 겹침(5분 간격)으로 가면 같은 보고(`statUpdDt`가 같음)가 두 run에 보인다. 관측은 run마다 남기고(그 시각에도 그 상태였다는 사실이라 결측 판단에 쓰임), 전이는 상태가 같으면 생기지 않으므로 중복이 생기지 않는다 (6장).
 - **예산 관리자** (`budget/policy.py`, 순수 함수):
   - 모든 HTTP 시도(재시도 포함)를 시도마다 독립 트랜잭션으로 `api_call_log`에 기록한다. 태스크가 롤백돼도 기록은 남는다 (기록이 사라지면 사용량을 적게 센다)
   - "오늘"은 KST 자정 기준 하루 `[00:00, 다음 날 00:00)`
@@ -368,7 +373,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 - 페이지 사이 상태 변화: 한 수집 안에서 페이지가 다른 시각에 조회되므로, 관측 시각은 페이지 응답 시각이 아니라 **수집 시작 시각(버킷)**으로 통일. 원본에는 페이지 응답 시각도 남김.
 - 페이징 드리프트 (2026.10.29 첫 실수집에서 확인): 페이지를 받는 사이에 최근 N분 창이 움직여 `totalCount`가 바뀐다. 실측 1페이지 13,297 → 0.9초 뒤 2페이지 13,290, 받은 행 13,290 (모두 고유, 중복 없음). 응답이 `statUpdDt` 순으로 정렬돼 있지 않아서, 행이 빠지면 페이지 경계의 행이 어느 페이지에도 안 들어갈 수 있다 (누락).
   - manifest에 `page_size`, `expected_pages`를 남긴다. 받은 페이지 < `expected_pages`면 **예산 잘림**, 다 받았는데 `row_count ≠ total_count`면 **드리프트** (`drift = total_count − row_count`, 양수는 누락, 음수는 중복 가능성)로 구분해 경고한다
-  - 드리프트 크기를 4단계 품질 지표(`ops.quality_metrics`)로 쌓는다. 누락은 다음 관측의 `lastTsdt`/`lastTedt`(세션 복원)와 마스터 대조(스냅샷 보정)로 메운다
+  - 드리프트 크기를 4단계 품질 지표(`ops.quality_metrics`)로 쌓는다. 누락은 마스터 대조(스냅샷 보정)로 메운다. `lastTsdt`/`lastTedt`로 세션을 복원하는 것은 보류했다 (12장)
   - 간격 재검토 (2단계 `ev_status_10min` DAG 작업 때): 10분 간격 + `period=10`은 겹침이 0이라 스케줄 지연만큼 창 사이에 틈이 생긴다. 피크 `totalCount` 실측 후 5분~8분 간격(겹침)을 예산과 함께 결정
 - 스냅샷 보정: 마스터 전체 조회의 `stat`를 기준점으로 삼아, 변경분으로 추적 중인 상태와 불일치하는 충전기를 찾아 보정 이벤트를 만든다 (놓친 전이의 사후 기록). 불일치 비율을 지표로 남긴다. full run도 delta run과 같은 변환 흐름에서 수집 시각 순서대로 처리해, 보정이 밀린 delta보다 먼저 일어나지 않게 한다 (7장).
 
@@ -417,7 +422,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 |---|---|---|---|---|---|
 | `stg.obs_status` | 충전기 1대가 한 run에서 관측된 1회 (`observed_at` = run의 `collected_at`) | `stat_id, charger_id, run_key` | 추가만. 키가 이미 있으면 무시 (`MERGE ... WHEN NOT MATCHED INSERT`). 적재 전 run 안 중복(페이징 드리프트)은 키당 하나로 줄이고, 고르는 기준은 결정적이어야 한다: `stat_upd_dt`가 늦은 행 → `page_no`가 큰 행(나중에 받은 페이지) → 그래도 같으면 나머지 컬럼 값의 사전순. 원본에서 다시 만들어도 같은 행이 남는다. run이 달라 같은 보고가 다시 보이면 별개의 관측으로 남긴다. 키에 `observed_at`이 아니라 `run_key`를 쓰는 이유: `collected_at`은 Airflow 논리 시각(`run_after`)이라 delta run과 full run이 같은 시각을 가질 수 있다 | `observed_date` | `status_code`, `stat_upd_dt`, `last_ts`, `last_te`, `now_ts`, `source`(delta/full), `run_key` |
 | `core.evt_transition` | 충전기 1대의 상태 변화 1회 (그것을 발견한 run 하나에 속함) | `stat_id, charger_id, at, run_key` | 추가만. 키가 이미 있으면 무시 (`MERGE ... WHEN NOT MATCHED INSERT`). 마스터 관측에서 찾은 전이는 `source=reconciled` | `at_date` | `from_status`, `to_status`, `at`(바뀐 상태가 보고된 시각. 정확한 전이 시각이 아니다, 7장), `detected_at`(발견한 관측의 `observed_at`), `source`(observed/reconciled) |
-| `core.fact_session` | 충전 세션 1회 | `stat_id, charger_id, started_at` | `MERGE` (진행 중 세션이 끝나면 갱신) | `started_date` | `ended_at`, `duration_min`, `source`(last_ts/now_ts) |
+| `core.fact_session` | 충전기 1대의 점유 1회 (상태 3이 이어진 구간, 7장 "세션") | `stat_id, charger_id, started_at` | `MERGE`: 없는 키는 넣고, 진행 중인 행(`ended_at`이 NULL)은 닫는 전이가 오면 갱신 | `started_date` | `ended_at`(진행 중이면 NULL), `start_from_status`·`end_to_status`(어디서 들어왔고 어디로 나갔나), `start_source`·`end_source`(observed/reconciled), `start_run_key`·`end_run_key`(경계가 된 전이의 run). 길이는 저장하지 않는다 (`ended_at - started_at`) |
 | `core.dim_station` | 충전소 1곳의 한 버전 | `stat_id, valid_from` | SCD2, 하루 1번 (`MERGE`: 바뀐 행은 현재 버전을 닫고 새 버전 추가) | 없음 | 이름·주소·좌표·시설 유형·지역·운영기관·이용시간·주차료·이용제한·교통약자 표시, `valid_to`, `is_current`, `row_hash`(속성 해시, 바뀐 행 판단), `source_run_key`(이 버전을 만든 full run) |
 | `core.dim_charger` | 충전기 1대의 한 버전 | `stat_id, charger_id, valid_from` | SCD2, 하루 1번 (`MERGE`) | 없음 | 타입·출력·방식·전원 유형·제조사·설치년도·층·삭제 여부, `valid_to`, `is_current`, `row_hash`, `source_run_key` |
 | `core.dim_date` | 날짜 1일 | `date` | 하루 1번 다시 만들어 지금 테이블과 다를 때만 전체 덮어쓰기 (작은 테이블이라 `MERGE` 규칙의 예외) | 없음 | `year`·`month`·`day`, `day_of_week`(ISO, 1=월), `is_weekend`, `is_holiday`, `holiday_name` |
@@ -498,7 +503,7 @@ KST 03:11 (cron `11 18 * * *`, UTC). 한도가 리셋된 직후라 예산이 넉
 ### `ev_transform_10min` (4단계. 매시 5·15·25…분)
 1. `dedupe_load_obs` (S, pool `spark`) — 미처리 원본 run(delta·full)을 타입 변환, run 안 중복 제거 후 `stg.obs_status` 적재 (`source=delta|full`). **구현 완료(2026.11.23)**, 세부는 아래 "관측 적재"
 2. `derive_transitions` (S, pool `spark`) — `stg.obs_status`를 관측 순서대로 `ops.charger_state`와 비교해 `core.evt_transition` 추가, `charger_state` 갱신. 마스터 관측에서 찾은 변화는 보정 전이(`source=reconciled`). **구현 완료(2026.12.01)**, 세부는 아래 "전이 계산"
-3. `upsert_sessions` (S) — `last_ts`/`last_te`/`now_ts`로 `core.fact_session` `MERGE`
+3. `upsert_sessions` (S, pool `spark`) — `core.evt_transition`에서 상태 3이 이어진 구간을 `core.fact_session`으로 `MERGE`. **구현 완료(2026.12.06)**, 세부는 아래 "세션"
 
 **관측 적재 (`dedupe_load_obs`, 2026.11.23 확정).** 잡 `dedupe-load-obs`, 흐름 `load/observations.py`.
 - **워터마크는 데이터셋마다 따로 둔다** (`dedupe_load_obs:charger_status`, `dedupe_load_obs:charger_info`). 초안은 delta와 full을 한 줄로 세워 워터마크 하나로 처리했는데, 그러면 늦게 끝난 마스터 run을 놓친다. 마스터 run의 `collected_at`은 03:11이지만 타임아웃 뒤 재시도하면 03:40을 넘겨 끝날 수 있고, 그 사이 상태 변경분이 워터마크를 03:11 뒤로 넘긴다. 관측은 키에 `run_key`가 있어 run끼리 순서가 상관없으므로 따로 두어도 결과가 같다. 순서가 필요한 것은 전이 계산이고, 거기서는 "더 새로운 관측만" 규칙으로 푼다 (아래 "전이 계산")
@@ -524,7 +529,29 @@ KST 03:11 (cron `11 18 * * *`, UTC). 한도가 리셋된 직후라 예산이 넉
 - **규칙을 정할 때 손으로 센 값과 같다.** 2026.11.22의 전이는 862,633건으로, 탐색 쿼리로 센 상태 변경분 843,274건 + 마스터가 먼저 알려 준 19,359건과 정확히 맞는다
 - 운영 평소 회차(2026.12.02 20:45 KST): Spark 기동 포함 55초. 10분 동안 상태 14,760행을 갱신했고 그중 전이가 6,399건이었다. 셔플 단계가 기본값인 200조각으로 돈다. 10분치(약 1만 5천 행)에는 지나치게 많아 줄일 여지가 있다 (12장)
 
-**워터마크는 태스크마다 따로 둔다** (`ops.transform_watermark`: 태스크 → 처리한 마지막 run. `dedupe_load_obs`와 `derive_transitions`는 데이터셋마다 하나씩이다, 위). 각 태스크는 자기 쓰기를 커밋한 뒤 자기 워터마크를 올린다. 앞 태스크의 워터마크가 뒤 태스크가 처리할 수 있는 상한이다 (`derive_transitions`는 `dedupe_load_obs`가 끝낸 run까지만). 그래서 3번만 실패해 3번만 재시도해도 자기 워터마크부터 이어서 처리한다. 1~3을 한 Spark 앱으로 묶어도 워터마크는 태스크별로 같은 규칙을 따른다. run 순서는 `collected_at` 오름차순(같으면 `run_key`). 단, 아직 완료될 수 있는 run을 지나치지 않도록 `collected_at`이 지금보다 수집 지연 허용치(`EONJE_FETCH_MAX_LAG_MIN`)와 수집 태스크 최대 실행 시간(`EONJE_COLLECT_TIMEOUT_MIN`, 수집 태스크의 Airflow `execution_timeout`과 같은 값) 이상 지난 run까지만 처리한다 (마스터 run은 `EONJE_MASTER_MAX_LAG_MIN`과 `EONJE_MASTER_TIMEOUT_MIN`). 그렇지 않으면 실패 후 재시도로 늦게 완료된 이른 run이 워터마크 뒤에 남아 영영 처리되지 않는다.
+**세션 (`upsert_sessions`, 2026.12.06 확정).** 잡 `upsert-sessions`, 흐름 `load/sessions.py`, 계산 `transform/sessions.py`. 초안은 관측의 `last_ts`/`last_te`/`now_ts`로 세션을 만들었다. 2026.11.22 하루치 운영 데이터를 세 번 들여다보고 전이로 바꿨다.
+- **세션은 "상태 3(충전중)이 이어진 구간"이다.** 3으로 들어오는 전이에서 열고(`started_at` = 그 전이의 `at`), 3에서 나가는 전이에서 닫는다(`ended_at`). 그래서 세션이 재는 것은 충전이 아니라 **점유**다. "언제 비나"에 답하는 데는 이쪽이 맞다
+- **필드를 뼈대로 쓰지 않는 이유.** 기관마다 필드의 뜻이 달라(4장) 기관별 규칙표가 있어야 하고, 그 표는 기관이 시스템을 바꾸면 조용히 틀린다. 전이는 상태 코드 하나에서 나와 모든 기관에 같은 규칙이 통한다
+- **전이 세션은 거의 다 실제 세션이다.** 필드로 복원한 세션과 대조하면(전이의 시작이 필드의 시작 −2분 ~ +20분 안이면 같은 세션) 전이 세션의 환경부 99.5%, 그 밖 97.2%가 겹친다. 시작 시각 차이는 중간값 환경부 4.1분·그 밖 0.0분, 95% 값이 8.8분·5.5분이다
+- **알려진 손실.**
+  - 연달아 꽂은 세션을 하나로 센다. 필드 세션 중 전이 세션과 겹치지 않는 것이 환경부 15.7%, 그 밖 18.8%이고, 환경부에서는 대부분 10~60분짜리다. 충전이 끝나자마자 다음 충전이 시작돼 상태가 3인 채로 넘어간 것으로 본다(추정). 점유 시간은 그대로이고 세션 수와 평균 길이가 영향을 받는다
+  - 관측 간격(10분) 안에 시작해서 끝난 점유는 잡히지 않는다
+  - 경계 시각은 전이의 `at`(바뀐 상태가 보고된 시각)이라 분 단위로 정확하지 않다. 마스터에서 찾은 경계(`reconciled`)는 훨씬 거칠다. 그래서 `start_source`·`end_source`를 남긴다
+- **점유와 충전은 끝이 다를 수 있다.** 겹친 세션에서 전이의 끝 − 필드의 끝은 중간값 환경부 2.3분·그 밖 4.0분으로 잘 맞지만, 그 밖 기관의 95% 값은 735분이다. 길이의 중간값도 그 밖 기관에서 필드 153분, 전이 282분으로 갈린다. 완속 충전기에서 충전이 끝난 뒤에도 차가 꽂혀 있는 것으로 해석한다. 보고가 늦은 것일 가능성은 아직 배제하지 못했다
+- **3에서 나가면 어디로 가든 닫는다.** 나가는 곳은 2(대기) 96.2%, 9(상태 미확인) 2.9%, 1(통신 이상) 0.6%, 5(점검) 0.2%다
+  - 2를 거쳐 3으로 돌아오면 `now_ts`가 96~99% 다르다. 10분 안에 돌아와도 그렇다. 새 세션이 맞다
+  - 9를 거쳐 돌아오면 `now_ts`가 80~94% 같다 (60분 넘게 머물러도 79%). 같은 충전이 이어진 것이다. 그래도 지금은 끊는다. 이어도 세션 수가 1% 줄 뿐이고(369,422 → 365,869), 이으려면 닫은 세션을 다시 여는 처리가 필요하다
+  - 대신 `start_from_status`·`end_to_status`를 남긴다. "9로 끝난 세션 바로 뒤에 9에서 시작한 세션"을 테이블에서 바로 찾을 수 있어 나중에 다시 계산하지 않고 이을 수 있다 (12장)
+- 3에서 나가는 전이가 왔는데 그 충전기에 열린 세션이 없으면 세션을 만들지 않는다. 충전 중인 상태로 처음 관측된 충전기가 그렇다 (시작을 모른다)
+- 진행 중인 세션은 `ended_at`이 NULL인 행이다. 닫는 전이가 오면 그 행을 갱신한다. DW에서 기존 행을 바꾸는 두 가지 예외 중 하나다 (6장). 그날 시작한 세션의 98%가 다음 날 끝까지 닫혔다
+- **계산은 한 가지다.** 열린 세션을 "3으로 들어온 전이" 모양으로 되돌려 새 전이와 함께 충전기마다 `(at, run_key)` 순으로 세우고, 3으로 들어온 줄마다 바로 다음 줄을 끝으로 붙인다(`lead`). 그러면 새 세션 만들기와 열린 세션 닫기가 같은 계산이 된다. 전이는 앞뒤가 이어지므로(운영 하루치에서 어긋난 것 0건) 다음 줄은 3에서 나가는 전이다. 새 전이가 있는 충전기의 열린 세션만 읽어 세우고, 그대로 열려 있는 세션은 결과에 넣지 않는다
+- **쓰기는 조건이 붙은 `MERGE`다** (`storage/lake/merge.py`의 `upsert`). 키가 없는 세션은 넣고, 키가 있으면 "테이블의 행이 열려 있고 새 행이 닫혀 있을 때만" 끝 쪽 네 컬럼을 고친다. 이미 닫힌 세션은 건드리지 않는다. 그래서 같은 묶음을 다시 돌려도 테이블이 같고, 닫힌 세션이 열린 행으로 되돌아가지 않는다. 세션 행은 대상 테이블(열린 세션)을 읽어 만든 것이라 `MERGE` 전에 계산을 끝내 고정한다 (`localCheckpoint`, 차원 적재와 같은 이유)
+- **워터마크는 데이터셋마다 따로 둔다** (`upsert_sessions:charger_status`, `upsert_sessions:charger_info`). 전이의 `source`가 `observed`면 앞의 것, `reconciled`면 뒤의 것이다. 마스터에서 찾은 전이는 80분쯤 늦게 써지므로 하나로 두면 그 사이 지나가 버린다. 처리 구간은 자기 워터마크 초과, 전이 계산의 같은 데이터셋 워터마크 이하이고, 순서는 전이의 `(detected_at, run_key)`다. 마지막 관측이 전이를 만들지 않았으면 이 워터마크가 전이 계산보다 한 run 뒤에 머문다 (정상. 그 구간을 다시 보지만 전이가 없다)
+- **새 전이는 종류마다 따로 골라 합친다.** 전이는 `at_date`로 파티션돼 있어 `detected_at` 조건으로는 파티션을 고르지 못하고 파일의 최솟값·최댓값으로 걸러야 한다. 두 종류의 조건을 한 `where`에서 OR로 묶으면 그 조건이 스캔까지 내려가지 않아 테이블 전체를 읽는다
+- **발견한 날짜(`detected_at`의 KST 날짜)별로 묶는다.** 묶음마다 열린 세션을 새로 읽고 → 세션을 `MERGE`하고 → 워터마크를 올린다. 앞 묶음이 연 세션을 뒤 묶음이 닫는다. Postgres에 쓰는 것은 워터마크뿐이라 전이 계산 같은 저장소 간 순서 규칙은 없다. advisory lock은 같은 방식으로 잡는다
+- 실측(2026.12.06, 개발 PC): 전이가 있는 5일을 Spark 기동 포함 16초에 처리, 날짜 묶음 하나에 약 1.5초, 세션 행 39,050건. 다시 돌리면 테이블과 워터마크가 그대로다. 운영 수치는 처음 켠 뒤에 적는다. 세션은 기존 행을 고치는 쓰기라 닫히는 세션이 있는 날짜의 파일을 다시 쓴다. 평소 회차에서 그 비용이 얼마인지를 운영에서 본다 (12장)
+
+**워터마크는 태스크마다 따로 둔다** (`ops.transform_watermark`: 태스크 → 처리한 마지막 run. `dedupe_load_obs`·`derive_transitions`·`upsert_sessions`는 데이터셋마다 하나씩이다, 위). 각 태스크는 자기 쓰기를 커밋한 뒤 자기 워터마크를 올린다. 앞 태스크의 워터마크가 뒤 태스크가 처리할 수 있는 상한이다 (`derive_transitions`는 `dedupe_load_obs`가 끝낸 run까지만). 그래서 3번만 실패해 3번만 재시도해도 자기 워터마크부터 이어서 처리한다. 1~3을 한 Spark 앱으로 묶어도 워터마크는 태스크별로 같은 규칙을 따른다. run 순서는 `collected_at` 오름차순(같으면 `run_key`). 단, 아직 완료될 수 있는 run을 지나치지 않도록 `collected_at`이 지금보다 수집 지연 허용치(`EONJE_FETCH_MAX_LAG_MIN`)와 수집 태스크 최대 실행 시간(`EONJE_COLLECT_TIMEOUT_MIN`, 수집 태스크의 Airflow `execution_timeout`과 같은 값) 이상 지난 run까지만 처리한다 (마스터 run은 `EONJE_MASTER_MAX_LAG_MIN`과 `EONJE_MASTER_TIMEOUT_MIN`). 그렇지 않으면 실패 후 재시도로 늦게 완료된 이른 run이 워터마크 뒤에 남아 영영 처리되지 않는다.
 
 **`charger_state`는 Postgres에 둔다** (2026.12.02 운영 수치로 확정). 초안은 10분 갱신 비용이 크면 Iceberg로 옮기는 것을 열어 뒀다. 운영에서 53만 행 갱신이 묶음당 5초쯤이고 평소 회차 전체가 55초라, 옮길 이유가 없다. Iceberg에 두면 전이 계산이 한 저장소 안에서 끝나 아래 쓰기 순서 규칙이 필요 없어지지만, 10분마다 행 단위로 고치는 테이블은 Iceberg에 맞지 않는다 (갱신할 때마다 파일을 다시 쓴다).
 
@@ -702,7 +729,7 @@ FastAPI. 집계·예측 테이블만 읽는다. `/v1/` 접두. 충전소 상세�
 | 1 | 레포 골격 (패키지, cli, config, Makefile, pre-commit) → 이미지·CI (`docker/tasks/collector`, ci.yml, `.env.example`) | — | 개발 PC |
 | 2 | 수집기 배포: API 클라이언트, 원본 저장(SeaweedFS), `api_call_log` + 첫 Alembic 마이그레이션 + 예산 관리자(첫 버전), `fetch_delta`, CD(GHCR, Tailscale 배포, GitDagBundle). **A에서 돌리기 시작** (수집은 멈추면 복구 불가라 가장 먼저) | Python | A |
 | 3 | ~~첫 작업: 호환성 확인~~ **완료(2026.11.03, 11/11, 8.2)**. ~~Spark 도입(A에 master·worker, `storage/lake/spark.py`, `iceberg` 스키마, `spark-check`)~~ **완료(2026.11.05, 8.2)**. ~~`storage/lake/iceberg.py` + `ensure-iceberg-tables`(`core.dim_station`·`dim_charger`·`dim_date` 생성, 배포 단계)~~ **완료(2026.11.09)**. ~~`fetch-master` + `ev_master_daily`(수집), 수집 잡 직렬화(pool `evcharger_api`)~~ **완료(2026.11.09)**. ~~`load_dims`(`core.dim_station`·`dim_charger` SCD2, `transform_watermark`, `ev_master_daily`의 두 번째 태스크, pool `spark`)~~ **완료(2026.11.15)**. ~~`dim_date`(공휴일은 특일 정보 API, 잡 `load-dim-date`, `ev_master_daily`의 독립 태스크)~~ **완료(2026.11.15)** | fetch Python, load Spark | A |
-| 4 | ~~관측 (`stg.obs_status`, 잡 `dedupe-load-obs`, DAG `ev_transform_10min`)~~ **완료(2026.11.23)**. ~~전이 (`core.evt_transition`, `charger_state`, 잡 `derive-transitions`, 같은 DAG의 두 번째 태스크)~~ **완료(2026.12.01)**. 이어서 세션 (같은 DAG의 뒤 태스크), `lake_maintenance_daily`, 품질 지표. 며칠치 데이터로 검증 (전이 누락률, 세션 복원률) | Spark | A |
+| 4 | ~~관측 (`stg.obs_status`, 잡 `dedupe-load-obs`, DAG `ev_transform_10min`)~~ **완료(2026.11.23)**. ~~전이 (`core.evt_transition`, `charger_state`, 잡 `derive-transitions`, 같은 DAG의 두 번째 태스크)~~ **완료(2026.12.01)**. ~~세션 (`core.fact_session`, 잡 `upsert-sessions`, 같은 DAG의 세 번째 태스크)~~ **완료(2026.12.06)**. 이어서 `lake_maintenance_daily`, 품질 지표. 며칠치 데이터로 검증 (전이 누락률, 세션의 손실 크기) | Spark | A |
 | 5 | 예산 관리자 고도화, 스냅샷 보정, 백필 | Spark | A → 신호가 보이면 B 추가 |
 | 6 | 집계 + API (`eonje-api`) | Spark / FastAPI | A (+B worker) |
 | 7 | 프론트 (개발 PC와 Tailscale 안에서 API에 붙여 확인) | — | A |
@@ -727,8 +754,11 @@ FastAPI. 집계·예측 테이블만 읽는다. `/v1/` 접두. 충전소 상세�
 - B의 Docker 데몬 접근 방식 (SSH vs TLS)
 - 변환 태스크를 한 Spark 앱으로 묶을지 (전이·세션을 만든 뒤 소요 시간 측정, 7장)
 - 전이 누락 크기: 상태 변경분이 놓친 변화가 마스터 확정 전(80분 안)에 원래대로 돌아온 경우는 전이로 남지 않는다 (7장 "전이 계산"). 며칠치 운영 전이로 잰다
-- `last_te`(마지막 충전 종료)가 낡은 값인 경우가 많다 (2026.11.22: 환경부 밖 기관은 42%가 수집 10분보다 더 전). 세션 종료 시각을 나중에 고쳐야 할 수 있다. 세션 설계 때 정한다
+- `now_ts`로 세션 나누고 잇기: 상태가 3인 채로 `now_ts`가 바뀌면 나누고(연달아 꽂은 세션, 필드 세션의 16~19%), 9를 거쳐 돌아왔는데 `now_ts`가 같으면 잇는다(세션의 1%). 두 문제의 답이 같다. 필드를 믿을 수 있는 기관부터 적용한다 (7장 "세션")
+- 충전 시각 컬럼(`now_ts`·`last_te`에서 온 충전 시작·종료): 점유와 충전의 차이를 보려면 필요하다 (완충 후 방치, FR-47). `last_te`가 낡아 보였던 것은 끝난 충전이 필드에 늦게 나타나는 기관이 많아서다 (4장). 기관별로 필드의 뜻을 분류한 뒤에 한다
+- 점유의 끝이 충전의 끝보다 한참 늦은 것(그 밖 기관 95% 값 735분)이 방치인지 보고 지연인지. 충전기 종류(완속·급속)별로 나눠 보면 가려진다
 - Postgres 스키마 나누기(`ops`·`mart`): 6단계에서. DB 테스트 하네스(임시 스키마 + `search_path`)를 함께 고쳐야 한다 (6장)
+- 세션 쓰기 비용: 열린 세션을 닫을 때마다 그 세션이 시작한 날짜의 파일을 다시 쓴다(copy-on-write). 평소 회차 시간과 파일 수를 운영에서 보고, 크면 `merge-on-read`나 유지보수 주기로 조정한다 (`lake_maintenance_daily`와 함께)
 - 셔플 조각 수(`spark.sql.shuffle.partitions`, 기본 200): 전이 계산의 평소 회차와 Spark 테스트에서 작은 데이터를 200조각으로 나눠 돈다. 줄였을 때 평소 회차와 하루치 묶음(약 250만 행)이 각각 어떻게 되는지 재고 정한다 (7장 "전이 계산")
 - Spark 앱별 자원(`spark.executor.memory`, `spark.cores.max`): 지금은 지정하지 않아 기본값으로 돈다(executor 1g, worker의 코어 전부). 차원 적재(52만 행)는 이대로 충분했다. 관측 적재도 하루치 묶음(원본 203만 행)까지 힙 1g로 돌았다 (로컬 측정, 7장). 8.2의 3g 요청은 전이·세션 변환에서 측정하고 정한다
 - 대화형 SQL 조회 엔진(Trino·ClickHouse)을 B에 붙일지
