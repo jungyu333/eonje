@@ -1,12 +1,21 @@
-"""Spark tests for eonje.storage.lake.merge: insert_missing inserts the rows whose key is not yet in
-an append-only Iceberg table partitioned by one date column, leaves rows already there as they are,
-and rejects a table that is not partitioned by exactly one column.
+"""Spark tests for eonje.storage.lake.merge on Iceberg tables partitioned by one date column.
 
-The table under test is core.evt_transition, created empty with create_table_sql in the throwaway
-`lake` catalog of tests/spark/conftest.py and dropped when the test ends. Transition rows are built
-for the real chargers of the getChargerStatus page in tests/fixtures/evcharger: each charger moved
-from 3 to its real status at its real statUpdDt (around 2026-10-25 18:04 KST), found by the run
-collected at 18:10 KST.
+insert_missing inserts the rows whose key is not yet in an append-only table and leaves rows already
+there as they are. upsert also inserts the rows whose key is missing, and for a key already there
+changes only the `update` columns when the `when` condition holds. Both reject a table that is not
+partitioned by exactly one column.
+
+insert_missing is tested on core.evt_transition, created empty with create_table_sql in the
+throwaway `lake` catalog of tests/spark/conftest.py and dropped when the test ends. Transition rows
+are built for the real chargers of the getChargerStatus page in tests/fixtures/evcharger: each
+charger moved from 3 to its real status at its real statUpdDt (around 2026-10-25 18:04 KST), found
+by the run collected at 18:10 KST.
+
+upsert is tested on a small probe table (id, event_date, value, note) created and dropped the same
+way, with update=("value",) and when="t.value IS NULL AND s.value IS NOT NULL": a row's value is
+filled once and kept after that. The probe is keyed by id alone, so a row with the same id in
+another date partition is kept apart only by upsert's partition filter. Rows already in the probe
+are put there with a plain append, so the setup does not go through the function under test.
 """
 
 from __future__ import annotations
@@ -23,8 +32,8 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import DateType, StringType, StructField, StructType, TimestampType
 
-from eonje.storage.lake.iceberg import EVT_TRANSITION, create_table_sql
-from eonje.storage.lake.merge import insert_missing
+from eonje.storage.lake.iceberg import EVT_TRANSITION, Column, IcebergTable, create_table_sql
+from eonje.storage.lake.merge import insert_missing, upsert
 from eonje.storage.lake.spark import CATALOG
 from eonje.storage.raw.paths import run_key_from_run_id
 
@@ -248,3 +257,285 @@ def test_table_not_partitioned_by_exactly_one_column_is_rejected(
     # WHEN / THEN inserting into it raises ValueError
     with pytest.raises(ValueError, match="exactly one partition column"):
         insert_missing(spark, table, TRANSITION_KEY, rows)
+
+
+# --- upsert -----------------------------------------------------------------
+
+# Keyed by id alone (not id and event_date), so a same-id row in another date partition is a
+# different row only because upsert limits the match to the dates in rows.
+PROBE = IcebergTable(
+    namespace="test",
+    name="upsert_probe",
+    columns=(
+        Column("id", "STRING", nullable=False),
+        Column("event_date", "DATE", nullable=False),
+        Column("value", "STRING"),
+        Column("note", "STRING"),
+    ),
+    partitioned_by=("event_date",),
+)
+PROBE_KEY = ("id",)
+PROBE_SCHEMA = StructType(
+    [StructField(c.name, _SPARK_TYPES[c.type], c.nullable) for c in PROBE.columns]
+)
+# value is filled once and kept after that: the "not changed yet" condition upsert's docstring
+# names as the way to make a rerun leave the table as it is
+UPDATE = ("value",)
+FILL_ONCE = "t.value IS NULL AND s.value IS NOT NULL"
+DAY_1 = date(2026, 11, 22)
+DAY_2 = date(2026, 11, 23)
+
+
+def _probe(key: str, day: date, value: str | None, note: str) -> Row:
+    """A probe table row."""
+    return {"id": key, "event_date": day, "value": value, "note": note}
+
+
+def _by_date_and_id(rows: Sequence[Row]) -> list[Row]:
+    return sorted(rows, key=lambda r: (r["event_date"], r["id"]))
+
+
+def _probe_frame(spark: SparkSession, rows: Sequence[Row]) -> DataFrame:
+    data = [tuple(r[c] for c in PROBE_SCHEMA.fieldNames()) for r in rows]
+    return spark.createDataFrame(data, PROBE_SCHEMA)
+
+
+def _seed(spark: SparkSession, rows: Sequence[Row]) -> None:
+    """Put rows into the probe table with a plain append (one commit), not through upsert."""
+    _probe_frame(spark, rows).writeTo(PROBE.full_name).append()
+
+
+def _upsert(spark: SparkSession, rows: Sequence[Row]) -> int:
+    frame = _probe_frame(spark, rows)
+    return upsert(spark, PROBE, PROBE_KEY, frame, update=UPDATE, when=FILL_ONCE)
+
+
+def _probe_rows(spark: SparkSession) -> list[Row]:
+    """The probe table's rows, sorted so comparisons ignore Spark's output order."""
+    return _by_date_and_id([r.asDict() for r in spark.table(PROBE.full_name).collect()])
+
+
+def _probe_commits(spark: SparkSession) -> int:
+    return spark.table(f"{PROBE.full_name}.snapshots").count()
+
+
+@pytest.fixture
+def probe(spark: SparkSession) -> Iterator[None]:
+    """The probe table, created empty with create_table_sql and dropped when the test ends."""
+    spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {CATALOG}.{PROBE.namespace}")
+    spark.sql(create_table_sql(PROBE))
+    yield
+    spark.sql(f"DROP TABLE IF EXISTS {PROBE.full_name}")
+
+
+@pytest.mark.usefixtures("probe")
+def test_upsert_inserts_a_row_whose_key_is_not_in_the_table(spark: SparkSession) -> None:
+    # GIVEN a table holding one row, and a row with another key
+    existing = _probe("a", DAY_1, None, "first")
+    _seed(spark, [existing])
+    new = _probe("b", DAY_1, "filled", "new")
+
+    # WHEN the new row is upserted
+    _upsert(spark, [new])
+
+    # THEN it is added with every column as passed, next to the existing row
+    assert _probe_rows(spark) == _by_date_and_id([existing, new])
+
+
+@pytest.mark.usefixtures("probe")
+def test_upsert_changes_only_the_update_columns_of_a_row_the_condition_holds_for(
+    spark: SparkSession,
+) -> None:
+    # GIVEN a row whose value is not filled yet
+    _seed(spark, [_probe("a", DAY_1, None, "first")])
+
+    # WHEN a row with the same key, a value and a different note is upserted
+    _upsert(spark, [_probe("a", DAY_1, "filled", "other note")])
+
+    # THEN value is taken from the passed row, and note stays as it was
+    assert _probe_rows(spark) == [_probe("a", DAY_1, "filled", "first")]
+
+
+@pytest.mark.usefixtures("probe")
+def test_upsert_leaves_a_row_the_condition_does_not_hold_for_as_it_was(
+    spark: SparkSession,
+) -> None:
+    # GIVEN a row whose value is already filled
+    existing = _probe("a", DAY_1, "old", "first")
+    _seed(spark, [existing])
+
+    # WHEN a row with the same key, another value and another note is upserted
+    _upsert(spark, [_probe("a", DAY_1, "new", "other note")])
+
+    # THEN the row keeps every column
+    assert _probe_rows(spark) == [existing]
+
+
+@pytest.mark.usefixtures("probe")
+def test_upserting_the_same_rows_twice_leaves_the_table_as_after_the_first_upsert(
+    spark: SparkSession,
+) -> None:
+    # GIVEN a row not filled yet, and rows that fill it and add another key, upserted once
+    _seed(spark, [_probe("a", DAY_1, None, "first")])
+    rows = [_probe("a", DAY_1, "filled", "other note"), _probe("b", DAY_1, "filled", "new")]
+    _upsert(spark, rows)
+    after_first = _probe_rows(spark)
+
+    # WHEN the same rows are upserted again
+    _upsert(spark, rows)
+
+    # THEN the table has the same rows as after the first upsert
+    assert _probe_rows(spark) == after_first
+
+
+@pytest.mark.usefixtures("probe")
+def test_one_upsert_both_inserts_a_new_key_and_updates_an_existing_row(
+    spark: SparkSession,
+) -> None:
+    # GIVEN a row not filled yet
+    _seed(spark, [_probe("a", DAY_1, None, "first")])
+
+    # WHEN one call passes a row that fills it and a row with a new key
+    _upsert(spark, [_probe("a", DAY_1, "filled", "other note"), _probe("b", DAY_1, "v", "new")])
+
+    # THEN the existing row is filled and the new row is added
+    assert _probe_rows(spark) == [
+        _probe("a", DAY_1, "filled", "first"),
+        _probe("b", DAY_1, "v", "new"),
+    ]
+
+
+@pytest.mark.usefixtures("probe")
+def test_upsert_does_not_touch_a_row_with_the_same_key_in_another_date_partition(
+    spark: SparkSession,
+) -> None:
+    # GIVEN a row not filled yet on the first day
+    existing = _probe("a", DAY_1, None, "first")
+    _seed(spark, [existing])
+
+    # WHEN a row with the same key on the second day is upserted, with a value that would fill it
+    _upsert(spark, [_probe("a", DAY_2, "filled", "other note")])
+
+    # THEN the first day's row is as it was
+    assert [r for r in _probe_rows(spark) if r["event_date"] == DAY_1] == [existing]
+
+
+@pytest.mark.usefixtures("probe")
+def test_rows_of_several_dates_in_one_upsert_update_the_row_of_each_date(
+    spark: SparkSession,
+) -> None:
+    # GIVEN rows not filled yet on two days
+    _seed(spark, [_probe("a", DAY_1, None, "first"), _probe("b", DAY_2, None, "second")])
+
+    # WHEN one call passes rows filling both
+    _upsert(spark, [_probe("a", DAY_1, "filled 1", "x"), _probe("b", DAY_2, "filled 2", "y")])
+
+    # THEN the row of each day is filled
+    assert _probe_rows(spark) == [
+        _probe("a", DAY_1, "filled 1", "first"),
+        _probe("b", DAY_2, "filled 2", "second"),
+    ]
+
+
+@pytest.mark.usefixtures("probe")
+def test_upserting_no_rows_returns_zero_and_leaves_the_table_as_it_was(
+    spark: SparkSession,
+) -> None:
+    # GIVEN a table holding rows, and no rows to upsert
+    _seed(spark, [_probe("a", DAY_1, None, "first"), _probe("b", DAY_2, "filled", "second")])
+    before = (_probe_rows(spark), _probe_commits(spark))
+
+    # WHEN the empty rows are upserted
+    count = _upsert(spark, [])
+
+    # THEN nothing is counted, and the table has the same rows and no new commit
+    assert (count, (_probe_rows(spark), _probe_commits(spark))) == (0, before)
+
+
+@pytest.mark.usefixtures("probe")
+def test_upsert_returns_the_number_of_rows_passed_including_rows_left_unchanged(
+    spark: SparkSession,
+) -> None:
+    # GIVEN a row not filled yet and a row already filled
+    _seed(spark, [_probe("a", DAY_1, None, "first"), _probe("b", DAY_1, "old", "second")])
+    rows = [
+        _probe("a", DAY_1, "filled", "x"),  # updated
+        _probe("b", DAY_1, "new", "y"),  # condition false: left unchanged
+        _probe("c", DAY_2, "filled", "z"),  # inserted
+    ]
+
+    # WHEN they are upserted in one call
+    count = _upsert(spark, rows)
+
+    # THEN the count is the number of rows passed
+    assert count == 3
+
+
+@pytest.mark.usefixtures("probe")
+def test_rows_built_by_reading_the_target_table_are_upserted_without_failing(
+    spark: SparkSession,
+) -> None:
+    # GIVEN rows not filled yet, and rows to upsert built by reading the table itself and filling
+    # its unfilled rows
+    _seed(
+        spark,
+        [
+            _probe("a", DAY_1, None, "first"),
+            _probe("b", DAY_2, None, "second"),
+            _probe("c", DAY_2, "kept", "third"),
+        ],
+    )
+    rows = (
+        spark.table(PROBE.full_name)
+        .where(F.col("value").isNull())
+        .withColumn("value", F.lit("filled"))
+    )
+
+    # WHEN they are upserted
+    upsert(spark, PROBE, PROBE_KEY, rows, update=UPDATE, when=FILL_ONCE)
+
+    # THEN the call goes through and the rows read are filled
+    assert _probe_rows(spark) == [
+        _probe("a", DAY_1, "filled", "first"),
+        _probe("b", DAY_2, "filled", "second"),
+        _probe("c", DAY_2, "kept", "third"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "partitioned_by",
+    [
+        pytest.param((), id="no_partition_column"),
+        pytest.param(("event_date", "id"), id="two_partition_columns"),
+    ],
+)
+def test_upsert_rejects_a_table_not_partitioned_by_exactly_one_column(
+    spark: SparkSession, partitioned_by: tuple[str, ...]
+) -> None:
+    # GIVEN the probe table definition partitioned by no column or by two, and rows
+    table = replace(PROBE, partitioned_by=partitioned_by)
+    rows = _probe_frame(spark, [_probe("a", DAY_1, "filled", "first")])
+
+    # WHEN / THEN upserting into it raises ValueError
+    with pytest.raises(ValueError, match="exactly one partition column"):
+        upsert(spark, table, PROBE_KEY, rows, update=UPDATE, when=FILL_ONCE)
+
+
+@pytest.mark.usefixtures("probe")
+def test_one_upsert_adds_exactly_one_snapshot(spark: SparkSession) -> None:
+    # GIVEN a table holding rows on two days
+    _seed(spark, [_probe("a", DAY_1, None, "first"), _probe("b", DAY_2, None, "second")])
+    before = _probe_commits(spark)
+
+    # WHEN one call fills a row on each day and adds a new row
+    _upsert(
+        spark,
+        [
+            _probe("a", DAY_1, "filled", "x"),
+            _probe("b", DAY_2, "filled", "y"),
+            _probe("c", DAY_2, "new", "z"),
+        ],
+    )
+
+    # THEN the table has one more snapshot
+    assert _probe_commits(spark) == before + 1

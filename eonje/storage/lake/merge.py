@@ -1,4 +1,8 @@
-"""추가만 하는 Iceberg 테이블에 '없는 키만 넣기'. 관측과 전이가 같이 쓴다 (design.md 6장)."""
+"""날짜로 파티션한 Iceberg 테이블에 쓰는 MERGE 두 가지 (design.md 6장).
+
+- insert_missing: 없는 키만 넣는다. 추가만 하는 테이블(관측, 전이)
+- upsert: 없는 키는 넣고, 있는 행은 조건이 맞을 때 일부 컬럼만 바꾼다 (세션)
+"""
 
 from __future__ import annotations
 
@@ -39,6 +43,53 @@ def insert_missing(
         MERGE INTO {table.full_name} t
         USING {view} s
         ON t.{partition} IN ({dates}) AND {same_key}
+        WHEN NOT MATCHED THEN
+          INSERT ({", ".join(names)})
+          VALUES ({", ".join(f"s.{name}" for name in names)})
+        """
+    )
+    return sum(r["count"] for r in per_date)
+
+
+def upsert(
+    spark: SparkSession,
+    table: IcebergTable,
+    key: tuple[str, ...],
+    rows: DataFrame,
+    *,
+    update: tuple[str, ...],
+    when: str,
+) -> int:
+    """rows 중 키가 없는 행은 넣고, 있는 행은 when이 참일 때 update 컬럼만 바꾼다. 한 번의 커밋이다.
+
+    when은 테이블의 행을 t, rows의 행을 s로 부르는 SQL 조건이다. 조건을 "아직 안 바뀐 행만"으로
+    잡으면 같은 rows를 다시 넣어도 결과가 같다. rows 안에서 키는 하나씩이어야 한다.
+    테이블은 날짜 컬럼 하나로 파티션돼 있어야 하고, 고칠 행의 날짜도 rows에 들어 있어야 한다.
+    돌려주는 값은 넘긴 행 수다. 바뀌지 않은 행도 센다.
+    """
+    if len(table.partitioned_by) != 1:
+        raise ValueError(f"{table.full_name}: expected exactly one partition column")
+    (partition,) = table.partitioned_by
+
+    # rows는 대상 테이블을 읽어 만든 것일 수 있다. 그대로 뷰로 등록하면 MERGE 소스가 대상을 다시
+    # 참조해 Spark 4.1에서 계획 수립이 실패한다 (dims.py와 같은 이유). 먼저 계산해 고정한다
+    frozen = rows.localCheckpoint()
+    per_date = frozen.groupBy(partition).count().collect()
+    if not per_date:
+        return 0
+
+    view = f"eonje_upsert_{table.name}"
+    frozen.createOrReplaceTempView(view)
+    dates = ", ".join(f"DATE'{day:%Y-%m-%d}'" for day in sorted(r[partition] for r in per_date))
+    same_key = " AND ".join(f"t.{column} = s.{column}" for column in key)
+    names = [column.name for column in table.columns]
+    spark.sql(
+        f"""
+        MERGE INTO {table.full_name} t
+        USING {view} s
+        ON t.{partition} IN ({dates}) AND {same_key}
+        WHEN MATCHED AND {when} THEN
+          UPDATE SET {", ".join(f"t.{column} = s.{column}" for column in update)}
         WHEN NOT MATCHED THEN
           INSERT ({", ".join(names)})
           VALUES ({", ".join(f"s.{name}" for name in names)})
