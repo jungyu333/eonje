@@ -60,5 +60,7 @@ with DAG(
     # 관측 적재가 끝낸 run까지만 전이로 만든다. 앞이 실패하면 돌지 않고, 다음 회차에
     # 자기 워터마크부터 이어서 한다
     derive_transitions = spark_task("derive_transitions", "derive-transitions")
+    # 전이 계산이 끝낸 전이까지만 세션으로 만든다. 열린 세션을 닫는 것도 여기서 한다
+    upsert_sessions = spark_task("upsert_sessions", "upsert-sessions")
 
-    dedupe_load_obs >> derive_transitions
+    dedupe_load_obs >> derive_transitions >> upsert_sessions
