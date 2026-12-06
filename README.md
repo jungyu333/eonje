@@ -33,6 +33,7 @@
 
 ```bash
 make install
+make hooks     # git 훅 설치 (아래 "자동 검사")
 cp infra/.env.example .env
 ```
 
@@ -82,6 +83,21 @@ DB 테스트는 `make up` 상태에서 `make test-db`로 돈다 (세션마다 �
 
 Spark 테스트는 `make build` 뒤 `make test-spark`로 돈다. `eonje-spark` 이미지 안에서 돌아 Java를 설치하지 않아도 된다.
 일부만 돌리려면 `make test-spark ARGS="-k load_dims"`.
+
+### 자동 검사
+
+빠른 검사는 손으로 돌리지 않아도 되게 걸어 두었다. 느린 검사(DB·Spark 테스트, DAG 검사)는 CI와 make 타깃에 둔다.
+
+| 언제 | 무엇 | 어디에 |
+|---|---|---|
+| Claude Code 에이전트가 `.py`를 고친 직후 | 그 파일에 ruff (자동 수정, 남은 오류는 에이전트에게 알림) | `.claude/hooks/ruff_edited.py` |
+| 에이전트가 셸 명령을 실행하기 전 | `.env`를 건드리는 명령 차단. 파일 도구는 `Read(./.env)` 거부 규칙이 막는다 | `.claude/hooks/guard_env.py`, `.claude/settings.json` |
+| 커밋 | ruff, 포맷, 파일 정리, 개인 키 탐지. `eonje/`를 건드렸으면 레지스트리가 pyspark 없이 import되는지 | `.pre-commit-config.yaml` |
+| push | `make check` (ruff, mypy, 단위 테스트) | `.pre-commit-config.yaml` |
+
+- 커밋·push 훅은 `make hooks`로 한 번 설치한다. 급할 때는 `git push --no-verify`로 건너뛸 수 있고, 같은 검사를 CI가 다시 한다
+- Claude Code hook은 에이전트의 작업에만 걸린다. 직접 고친 파일은 커밋 훅이 본다. 설정을 바꾸면 Claude Code에서 `/hooks`로 확인한다
+- `.env` 차단은 명령 문자열을 보는 검사라 완벽하지 않다 (예: `.env`를 여는 스크립트 실행). 실수로 읽는 것을 막는 장치다
 
 ## Airflow로 돌려 보기
 
