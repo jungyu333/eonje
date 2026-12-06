@@ -233,4 +233,31 @@ EVT_TRANSITION = IcebergTable(
     partitioned_by=("at_date",),
 )
 
-TABLES: tuple[IcebergTable, ...] = (DIM_STATION, DIM_CHARGER, DIM_DATE, OBS_STATUS, EVT_TRANSITION)
+# 충전기 1대의 점유 1회: 상태 3(충전중)이 이어진 구간. 전이에서 만든다 (upsert_sessions)
+FACT_SESSION = IcebergTable(
+    namespace="core",
+    name="fact_session",
+    columns=(
+        Column("stat_id", "STRING", nullable=False),
+        Column("charger_id", "STRING", nullable=False),
+        Column("started_at", "TIMESTAMP", nullable=False, comment="3으로 들어온 전이의 at"),
+        Column("started_date", "DATE", nullable=False, comment="started_at의 KST 날짜"),
+        Column("ended_at", "TIMESTAMP", comment="3에서 나간 전이의 at. 진행 중이면 NULL"),
+        Column("start_from_status", "STRING", comment="들어오기 전 상태. 빈 값이었으면 NULL"),
+        Column("end_to_status", "STRING", comment="나간 뒤 상태. 진행 중이거나 빈 값이면 NULL"),
+        Column("start_source", "STRING", nullable=False, comment="여는 전이의 source"),
+        Column("end_source", "STRING", comment="닫는 전이의 source. 진행 중이면 NULL"),
+        Column("start_run_key", "STRING", nullable=False, comment="여는 전이의 run"),
+        Column("end_run_key", "STRING", comment="닫는 전이의 run. 진행 중이면 NULL"),
+    ),
+    partitioned_by=("started_date",),
+)
+
+TABLES: tuple[IcebergTable, ...] = (
+    DIM_STATION,
+    DIM_CHARGER,
+    DIM_DATE,
+    OBS_STATUS,
+    EVT_TRANSITION,
+    FACT_SESSION,
+)

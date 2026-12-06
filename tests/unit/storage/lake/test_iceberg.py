@@ -7,6 +7,7 @@ from eonje.storage.lake.iceberg import (
     DIM_CHARGER,
     DIM_STATION,
     EVT_TRANSITION,
+    FACT_SESSION,
     OBS_STATUS,
     TABLES,
     Column,
@@ -498,3 +499,50 @@ def test_evt_transition_create_sql_partitions_by_at_date() -> None:
 
     # THEN the CREATE statement carries exactly that partition clause
     assert "\nPARTITIONED BY (`at_date`)\n" in sql
+
+
+# --- FACT_SESSION -----------------------------------------------------------
+
+
+def test_fact_session_full_name_is_lake_core_fact_session() -> None:
+    # GIVEN the session table definition
+    # WHEN its full name is read
+    name = FACT_SESSION.full_name
+
+    # THEN it is addressed through the lake catalog in the core namespace
+    assert name == "lake.core.fact_session"
+
+
+def test_fact_session_is_partitioned_by_started_date_only() -> None:
+    # GIVEN the session table definition
+    # WHEN its partition columns are read
+    partitions = FACT_SESSION.partitioned_by
+
+    # THEN started_date is the single partition column
+    assert partitions == ("started_date",)
+
+
+def test_fact_session_not_null_columns_are_only_key_date_and_opening_transition() -> None:
+    # GIVEN the session table definition
+    # WHEN the columns declared NOT NULL are collected
+    required = {c.name for c in FACT_SESSION.columns if not c.nullable}
+
+    # THEN exactly the key, its partition date and the opening transition's source and run
+    # are required, so an open session is stored with every closing column NULL
+    assert required == {
+        "stat_id",
+        "charger_id",
+        "started_at",
+        "started_date",
+        "start_source",
+        "start_run_key",
+    }
+
+
+def test_fact_session_is_registered_in_tables() -> None:
+    # GIVEN the tables ensure_tables creates
+    # WHEN the session table is looked up among them
+    registered = FACT_SESSION in TABLES
+
+    # THEN it is there, so the table is created like the others
+    assert registered
