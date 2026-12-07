@@ -186,13 +186,14 @@ jobs:
           echo "$out"
           grep -q "Usage: Master" <<< "$out"
       # Spark tests need a JVM, so they run inside this image (the default `make test` run
-      # excludes them). One worker per core of the runner (4 on the standard runner for public
-      # repositories); the core count is printed so a change in runner size shows in the log.
+      # excludes them). Workers: half the runner's cores. Each worker is a Spark JVM that uses more
+      # than one core, and one worker per core on the 4-vCPU runner cut the run by only about 20%.
+      # The core count is printed so a change in runner size shows in the log.
       - name: spark tests
         if: github.event_name == 'pull_request'
         run: |
           echo "cores: $(nproc)"
-          make test-spark TAG=ci SPARK_TEST_WORKERS=$(nproc)
+          make test-spark TAG=ci SPARK_TEST_WORKERS=$(( $(nproc) / 2 ))
 
   db:
     runs-on: ubuntu-latest
