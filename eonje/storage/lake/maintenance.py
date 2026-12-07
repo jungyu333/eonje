@@ -35,11 +35,6 @@ class Expired(NamedTuple):
     manifest_lists: int
 
 
-def _name(table: IcebergTable) -> str:
-    # 프로시저를 부르는 카탈로그(CALL lake.system...) 안에서의 이름
-    return f"{table.namespace}.{table.name}"
-
-
 def compact(spark: SparkSession, table: IcebergTable, *, before: date) -> Compacted:
     """before보다 앞선 날짜 파티션의 작은 파일을 합친다. 행은 바뀌지 않는다.
 
@@ -53,7 +48,7 @@ def compact(spark: SparkSession, table: IcebergTable, *, before: date) -> Compac
     row = spark.sql(
         f"""
         CALL {CATALOG}.system.rewrite_data_files(
-          table => '{_name(table)}',
+          table => '{table.full_name}',
           where => "{partition} < DATE '{before:%Y-%m-%d}'"
         )
         """
@@ -87,7 +82,7 @@ def expire(
     row = spark.sql(
         f"""
         CALL {CATALOG}.system.expire_snapshots(
-          table => '{_name(table)}',
+          table => '{table.full_name}',
           older_than => TIMESTAMP '{at}',
           retain_last => {retain_last}
         )
@@ -111,6 +106,6 @@ def remove_orphans(
     """
     flag = ", dry_run => true" if dry_run else ""
     rows = spark.sql(
-        f"CALL {CATALOG}.system.remove_orphan_files(table => '{_name(table)}'{flag})"
+        f"CALL {CATALOG}.system.remove_orphan_files(table => '{table.full_name}'{flag})"
     ).collect()
     return tuple(r["orphan_file_location"] for r in rows)
