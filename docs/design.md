@@ -285,7 +285,7 @@ flowchart TB
 | 운영 노드 | 집 미니PC (A 상시, B는 부족 신호 시 추가) | 8.1 |
 | 테스트 | pytest, 실제 응답 fixture, 로컬 SparkSession | `transform/`은 fixture로 커버. DB 테스트는 `db` 마커 + Actions `services:` Postgres. Spark 테스트는 `spark` 마커로 `eonje-spark` 이미지 안에서 돈다 (`make test-spark`, 8.2) |
 | 품질 | ruff (lint·format), mypy strict, pre-commit | 커밋 훅: ruff(프로젝트 venv 버전), ruff-format, EOF·공백·YAML·TOML 검사, 대용량 파일·개인키 차단, `eonje/`를 건드리면 레지스트리 import 테스트. push 훅: `make check`(ruff, mypy, 단위 테스트). Claude Code hook: 에이전트가 고친 파일에 ruff, `.env` 접근 차단 (README "자동 검사"). DB·Spark 테스트는 CI |
-| CI | GitHub Actions | PR: ruff + mypy + pytest, collector 이미지 스모크, Airflow 이미지 + DAG 무결성 검사, DB 테스트, Spark 이미지 스모크 + Spark 테스트. main: 전부 통과하면 이미지를 GHCR에 `<sha>`로 푸시 |
+| CI | GitHub Actions | PR: ruff + mypy + pytest, collector 이미지 스모크, Airflow 이미지 + DAG 무결성 검사, DB 테스트, Spark 이미지 스모크 + Spark 테스트. main: 테스트는 다시 돌리지 않고 이미지 빌드·스모크·DAG 검사만 한 뒤 GHCR에 `<sha>`로 푸시 (8.3) |
 | CD | GitHub Actions + Tailscale + SSH | main: 이미지 GHCR 푸시 → 노드에 compose 배포 → 헬스체크 → `deploy` ref 이동 (8.3) |
 | 알림·관측 | A 단독: 텔레그램 봇. B 추가 후: Prometheus + Grafana + Loki (B에서 실행) | A가 죽어도 B에서 알림 발송 |
 | 백업 | 로컬: B로 버킷 동기화(`weed filer.sync` 또는 rclone)·`pg_dump`. 오프사이트: R2 또는 B2 | 8.5 |
@@ -653,6 +653,7 @@ KST 03:11 (cron `11 18 * * *`, UTC). 한도가 리셋된 직후라 예산이 넉
 - 코드는 이미지에, DAG는 Git에, 설정 파일(`init.sh` 등)은 compose `configs:`에 넣는다
 - **CI** (PR): ruff, mypy, pytest, collector 이미지 스모크(`--help`, `alembic heads`), Spark 이미지 스모크(`--help`에 잡 목록, `spark-class` Master 실행)와 그 이미지 안에서 Spark 테스트(`make test-spark`), Airflow 이미지 빌드 + DAG 무결성 검사(`docker/airflow/check_dags.py`: DB 없이 모든 DAG를 import하고 규칙·`DockerOperator._private_environment` 확인), DB 테스트(compose의 Postgres). PR에서만 새 push가 진행 중인 실행을 취소한다 (main 실행은 배포 도중 끊기지 않게)
 - **바뀐 파일에 따라 job을 고른다** (`changes` job, `dorny/paths-filter`): Python 검사는 `.py`·의존성이 바뀔 때, collector 이미지는 `eonje/`·마이그레이션·Dockerfile, Airflow 이미지는 `dags/`·`docker/airflow/`, DB 테스트는 `eonje/`·`tests/`·`infra/`가 바뀔 때만. 건너뛴 job은 통과로 친다. `ci.yml`이 바뀌면 전부 돈다
+- **테스트는 PR에서만 돈다** (2026.12.07). main에 올라갈 때는 Python 검사·DB 테스트·Spark 테스트를 건너뛰고 이미지 빌드, 스모크 테스트, DAG 무결성 검사만 한 뒤 푸시·배포한다. 같은 테스트가 PR과 main에서 두 번 돌던 것을 줄였다. 전제는 main에 PR(squash merge)로만 들어간다는 것이다. main에 직접 push하면 검사 없이 배포되므로 하지 않는다. PR 브랜치가 최신 main을 따라가지 않은 채 머지되면 합쳐진 결과는 테스트된 적이 없는 코드가 된다. 혼자 PR을 하나씩 올리는 동안은 감수한다
 - **배포할 것이 없으면 배포하지 않는다**: main push가 `eonje/`·`dags/`·`docker/`·`infra/`·의존성·`deploy.yml`을 건드릴 때만 이미지를 전부 빌드해 푸시하고 배포한다. 문서·테스트만 바뀐 머지는 검사만 돌고 끝난다 (배포마다 Airflow 컨테이너가 새 sha로 다시 만들어지므로 불필요한 재시작을 줄인다). 배포 job은 `publish` 성공만 본다. 조건이 없으면 기본 `success()`가 skipped된 조상 job(예: `.py` 변경이 없어 건너뛴 `check`) 때문에 배포를 건너뛴다 (2026.11.05 #18에서 발견, 그 배포는 수동 실행)
 - **이미지 푸시** (main, CI 전부 통과 후): `ghcr.io/jungyu333/eonje-collector`·`eonje-airflow`·`eonje-spark`를 `<sha>`와 `main` 태그로. 배포는 항상 sha로 고른다. 워크플로 기본 권한은 `contents: read`, 푸시 잡만 `packages: write`. 패키지는 서버가 인증 없이 pull하도록 public이어야 한다. 공개 레포에서 워크플로가 처음 푸시한 패키지는 레포를 따라 public으로 생성된다(`eonje-spark`에서 확인, 2026.11.05). private으로 생기면 Package settings에서 public으로 바꾼다
 - **CD** (`.github/workflows/deploy.yml`, CI가 이미지 푸시 뒤 호출. 수동 실행도 가능):
