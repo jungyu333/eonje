@@ -2,6 +2,8 @@
 .PHONY: help install hooks lint format typecheck test check build run ensure-iceberg-tables test-pdb test-debug up down psql migrate migration test-db migration-check buckets migrate-image airflow-recreate dags-check dag-test dag-pause dags-verify spark-check test-spark load-dims load-dim-date dedupe-load-obs derive-transitions upsert-sessions
 
 TAG ?= dev
+# Spark 테스트를 나눠 돌릴 워커 수. 0이면 나누지 않는다. CI는 러너의 코어 수에 맞춰 넘긴다
+SPARK_TEST_WORKERS ?= 2
 COMPOSE := docker compose -f infra/compose.node-a.yaml --env-file .env
 
 help:            ## 타깃 목록
@@ -104,14 +106,15 @@ load-dim-date:   ## 공휴일을 받아 날짜 차원(core.dim_date)을 맞춘�
 	$(COMPOSE) run --rm -T load-dim-date < /dev/null
 
 # 레포를 마운트해 이미지 안의 Java·pyspark로 돌린다 (Windows에 Java가 필요 없다).
-# pytest는 이미지에 없어서 볼륨(eonje-pytest)에 한 번만 설치해 둔다.
-# --python: 마운트한 레포의 .venv(Windows용)를 uv가 집지 않게 이미지의 파이썬을 지정한다
-test-spark:      ## Spark 테스트 (make build 먼저). 예: make test-spark ARGS="-k dims"
+# pytest와 pytest-xdist는 이미지에 없어서 볼륨(eonje-pytest)에 한 번만 설치해 둔다.
+# --python: 마운트한 레포의 .venv(Windows용)를 uv가 집지 않게 이미지의 파이썬을 지정한다.
+# 워커마다 Spark(JVM)가 하나씩 뜨고 Iceberg 임시 폴더도 따로라 서로 섞이지 않는다
+test-spark:      ## Spark 테스트 (make build 먼저). 예: make test-spark ARGS="-k dims" SPARK_TEST_WORKERS=4
 	MSYS_NO_PATHCONV=1 docker run --rm --user root -e PYTHONDONTWRITEBYTECODE=1 \
 		-v "$(CURDIR):/work" -w /work -v eonje-pytest:/opt/pytest \
 		--entrypoint sh eonje-spark:$(TAG) -c \
-		'[ -d /opt/pytest/pytest ] || uv pip install -q --python /app/.venv/bin/python --target /opt/pytest "pytest>=8"; \
-		 PYTHONPATH=/opt/pytest python -m pytest -p no:cacheprovider -m spark tests/spark $(ARGS)'
+		'[ -d /opt/pytest/xdist ] || uv pip install -q --python /app/.venv/bin/python --target /opt/pytest "pytest>=8" "pytest-xdist>=3"; \
+		 PYTHONPATH=/opt/pytest python -m pytest -p no:cacheprovider -m spark -n $(SPARK_TEST_WORKERS) tests/spark $(ARGS)'
 
 dedupe-load-obs: ## 원본 run을 관측(stg.obs_status)으로 적재 (make build, make ensure-iceberg-tables 후)
 	$(COMPOSE) run --rm -T dedupe-load-obs < /dev/null

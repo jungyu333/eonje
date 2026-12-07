@@ -34,6 +34,10 @@ def spark(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SparkSession]:
         .config("spark.sql.session.timeZone", "Asia/Seoul")
         .config("spark.sql.shuffle.partitions", "1")
         .config("spark.ui.enabled", "false")
+        # JVM의 백그라운드 스레드를 줄인다. 테스트는 짧게 돌아 무거운 JIT 최적화와 병렬 GC가
+        # 득이 없고, 워커를 여러 개 띄우면 그 스레드들이 코어를 두고 다툰다.
+        # Spark가 무엇을 계산하는지는 바꾸지 않는다
+        .config("spark.driver.extraJavaOptions", "-XX:TieredStopAtLevel=1 -XX:+UseSerialGC")
         .config(
             "spark.sql.extensions",
             "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
