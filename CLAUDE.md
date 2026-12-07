@@ -144,8 +144,10 @@ docs/         # design.md, requirements.md
 - Only one `iceberg_tables` may exist in the `eonje` DB (the `iceberg` schema). The JDBC catalog checks for it without a
   schema and silently skips creating it if another schema has one.
 - Transforms are watermark-based: process every unprocessed raw run, not just the current one.
-- A `MERGE` source must not reference the target table. Materialize it first (`localCheckpoint`, see
-  `storage/lake/dims.py`): a temp view over a DataFrame that reads the target fails to plan on Spark 4.1.
+- A `MERGE` source must not reference the target table: a temp view over a DataFrame that reads the target fails to
+  plan on Spark 4.1. Materialize it first with `freeze` from `storage/lake/merge.py`, never a bare
+  `localCheckpoint()`: the default keeps the result in executor memory until the driver GCs, and a job looping
+  over batches ran out of heap that way. Drop the temp view once the `MERGE` is done (`dropTempView`, in `finally`).
 - Modules that import pyspark at import time (`transform/dims.py`, `transform/observations.py`, `transform/text.py`,
   `transform/transitions.py`, `transform/sessions.py`, and the flows that import them: `load/dims.py`,
   `load/observations.py`, `load/transitions.py`, `load/sessions.py`) are imported inside a job's `run()`, never
