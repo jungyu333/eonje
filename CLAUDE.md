@@ -187,7 +187,8 @@ make check        # lint + typecheck + test — same as CI
 make test ARGS="-k cli"
 make test-debug   # -x -vv -l -s, stop at first failure with locals
 make test-db      # tests that need Postgres (make up first)
-make test-spark ARGS="-k dims"   # Spark tests inside the eonje-spark image (make build first)
+make test-spark ARGS="-k dims"   # Spark tests inside the eonje-spark image (make build first); runs in
+                                 # SPARK_TEST_WORKERS parallel workers (default 2), one Spark each
 make build        # build runtime images under docker/ (eonje-collector:dev)
 make run JOB=fetch-delta RUN_ID=manual__x RUN_AFTER=2026-10-28T01:10:00+00:00
 ```

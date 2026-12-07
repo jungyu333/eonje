@@ -183,10 +183,13 @@ jobs:
             org.apache.spark.deploy.master.Master --help 2>&1 || true)
           echo "$out"
           grep -q "Usage: Master" <<< "$out"
-      # transform/ tests need a JVM, so they run inside this image
-      # (the default `make test` run excludes them).
+      # Spark tests need a JVM, so they run inside this image (the default `make test` run
+      # excludes them). One worker per core of the runner (4 on the standard runner for public
+      # repositories); the core count is printed so a change in runner size shows in the log.
       - name: spark tests
-        run: make test-spark TAG=ci
+        run: |
+          echo "cores: $(nproc)"
+          make test-spark TAG=ci SPARK_TEST_WORKERS=$(nproc)
 
   db:
     runs-on: ubuntu-latest
