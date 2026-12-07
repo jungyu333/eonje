@@ -652,6 +652,42 @@ def test_loading_storage_settings_twice_yields_equal_values(
     assert first == second
 
 
+def test_iceberg_snapshot_retention_defaults_to_three_days(api_key_env: str) -> None:
+    # GIVEN no EONJE_ICEBERG_SNAPSHOT_RETENTION_DAYS
+    # WHEN settings are loaded
+    settings = Settings()  # type: ignore[call-arg]
+
+    # THEN snapshots are kept for 3 days
+    assert settings.iceberg_snapshot_retention_days == 3
+
+
+def test_iceberg_snapshot_retention_is_read_from_prefixed_env_var(
+    api_key_env: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GIVEN a retention of 7 days under the EONJE_ prefix
+    monkeypatch.setenv("EONJE_ICEBERG_SNAPSHOT_RETENTION_DAYS", "7")
+
+    # WHEN settings are loaded
+    settings = Settings()  # type: ignore[call-arg]
+
+    # THEN both the day count and the timedelta follow the override
+    assert settings.iceberg_snapshot_retention_days == 7
+    assert settings.iceberg_snapshot_retention == timedelta(days=7)
+
+
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_non_positive_iceberg_snapshot_retention_is_rejected(
+    api_key_env: str, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    # GIVEN a retention that would expire every snapshot at once, or is meaningless
+    monkeypatch.setenv("EONJE_ICEBERG_SNAPSHOT_RETENTION_DAYS", value)
+
+    # WHEN / THEN loading fails on the retention field
+    with pytest.raises(ValidationError) as exc:
+        Settings()  # type: ignore[call-arg]
+    assert "iceberg_snapshot_retention_days" in str(exc.value)
+
+
 def test_database_url_is_read_from_prefixed_env_var(
     api_key_env: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
