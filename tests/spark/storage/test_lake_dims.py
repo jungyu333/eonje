@@ -1,6 +1,6 @@
 """Spark tests for eonje.storage.lake.dims: merge_changes applies scd2_changes' rows to a real
-Iceberg dim table and reports how many versions it closed and opened, and current_rows counts the
-table's current versions.
+Iceberg dim table, reports how many versions it closed and opened, and drops the temp view it
+registers the rows under, and current_rows counts the table's current versions.
 
 Every test creates core.dim_station or core.dim_charger with create_table_sql in the throwaway
 `lake` catalog of tests/spark/conftest.py and drops it when the test ends. A load is what load_dims
@@ -41,6 +41,8 @@ OPEN_END = datetime(9999, 12, 31, tzinfo=KST)
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 SCD2_TIMES = ("valid_from", "valid_to")
 KEY_API = {"stat_id": "statId", "charger_id": "chgerId"}
+# The temp view merge_changes registers the change rows under
+CHANGES_VIEW = "eonje_scd2_changes"
 
 Item = Mapping[str, str]
 Row = dict[str, Any]
@@ -412,6 +414,20 @@ def test_a_load_that_closes_and_opens_versions_is_one_iceberg_commit(
 
     # THEN the table has exactly one more snapshot
     assert _commits(spark, dim) == before + 1
+
+
+# --- temp view --------------------------------------------------------------
+
+
+def test_merge_changes_leaves_no_temp_view_behind(spark: SparkSession, dim: Dim) -> None:
+    # GIVEN A, B and C loaded on day 1
+    _load(spark, dim, (DAY_1, RUN_1, [A, B, C]))
+
+    # WHEN day 2's change rows (A changed, B gone, D new) are merged
+    _merge(spark, dim, (DAY_2, RUN_2, [A_CHANGED, C, D]))
+
+    # THEN the temp view the change rows were registered under is gone
+    assert not spark.catalog.tableExists(CHANGES_VIEW)
 
 
 # --- merge counts -----------------------------------------------------------

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING
 
+from eonje.storage.lake.merge import freeze
 from eonje.storage.raw.paths import Dataset, RawRun, run_prefix
 
 if TYPE_CHECKING:
@@ -50,21 +51,24 @@ def merge_changes(
     닫는 행은 기존 버전과 valid_from이 같아 valid_to·is_current만 갱신되고, 새 버전은 추가된다.
     돌려주는 수는 changes의 행 수다. 닫는 행은 is_current가 False, 여는 행은 True다.
     """
-    # 변경분을 먼저 계산해 고정한다. changes는 대상 테이블을 읽어 만든 것이라, 그대로 뷰로
-    # 등록하면 MERGE 소스가 대상 테이블을 다시 참조해 Spark 4.1에서 계획 수립이 실패한다.
-    frozen = changes.localCheckpoint()
+    # changes는 대상 테이블을 읽어 만든 것이다. 그대로 MERGE 소스로 쓸 수 없어 먼저 고정한다
+    frozen = freeze(changes)
     frozen.createOrReplaceTempView(_CHANGES_VIEW)
     on = " AND ".join(f"t.{column} = s.{column}" for column in (*key, "valid_from"))
 
-    spark.sql(
-        f"""
-        MERGE INTO {table.full_name} t
-        USING {_CHANGES_VIEW} s
-        ON {on}
-        WHEN MATCHED THEN UPDATE SET t.valid_to = s.valid_to, t.is_current = s.is_current
-        WHEN NOT MATCHED THEN INSERT *
-        """
-    )
+    try:
+        spark.sql(
+            f"""
+            MERGE INTO {table.full_name} t
+            USING {_CHANGES_VIEW} s
+            ON {on}
+            WHEN MATCHED THEN UPDATE SET t.valid_to = s.valid_to, t.is_current = s.is_current
+            WHEN NOT MATCHED THEN INSERT *
+            """
+        )
+    finally:
+        # 뷰가 남아 있으면 고정한 결과를 계속 붙잡는다
+        spark.catalog.dropTempView(_CHANGES_VIEW)
     return MergeCounts(
         closed=frozen.where("NOT is_current").count(),
         opened=frozen.where("is_current").count(),

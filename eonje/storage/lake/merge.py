@@ -14,6 +14,21 @@ if TYPE_CHECKING:
     from eonje.storage.lake.iceberg import IcebergTable
 
 
+def freeze(rows: DataFrame) -> DataFrame:
+    """rows를 지금 계산해 결과를 고정한다. 돌려준 DataFrame은 rows를 만든 테이블을 다시 읽지 않는다.
+
+    대상 테이블을 읽어 만든 rows를 그대로 MERGE 소스로 쓰면 소스가 대상을 다시 참조해 Spark 4.1에서
+    계획 수립이 실패한다. 그래서 먼저 고정한다.
+
+    결과는 executor의 디스크에 둔다. 기본값은 메모리 우선인데, Spark는 고정한 결과를 드라이버가
+    GC할 때에야 치운다. 한 프로세스가 묶음을 여러 개 도는 동안에는 그대로 쌓여 executor 메모리를
+    채운다 (2026.12.06 운영 첫 실행: 세션 묶음 8개 뒤 OutOfMemoryError, design.md 7장 "세션").
+    """
+    from pyspark import StorageLevel
+
+    return rows.localCheckpoint(storageLevel=StorageLevel.DISK_ONLY)
+
+
 def insert_missing(
     spark: SparkSession, table: IcebergTable, key: tuple[str, ...], rows: DataFrame
 ) -> int:
@@ -71,9 +86,8 @@ def upsert(
         raise ValueError(f"{table.full_name}: expected exactly one partition column")
     (partition,) = table.partitioned_by
 
-    # rows는 대상 테이블을 읽어 만든 것일 수 있다. 그대로 뷰로 등록하면 MERGE 소스가 대상을 다시
-    # 참조해 Spark 4.1에서 계획 수립이 실패한다 (dims.py와 같은 이유). 먼저 계산해 고정한다
-    frozen = rows.localCheckpoint()
+    # rows는 대상 테이블(열린 세션)을 읽어 만든 것일 수 있다
+    frozen = freeze(rows)
     per_date = frozen.groupBy(partition).count().collect()
     if not per_date:
         return 0
@@ -83,16 +97,20 @@ def upsert(
     dates = ", ".join(f"DATE'{day:%Y-%m-%d}'" for day in sorted(r[partition] for r in per_date))
     same_key = " AND ".join(f"t.{column} = s.{column}" for column in key)
     names = [column.name for column in table.columns]
-    spark.sql(
-        f"""
-        MERGE INTO {table.full_name} t
-        USING {view} s
-        ON t.{partition} IN ({dates}) AND {same_key}
-        WHEN MATCHED AND {when} THEN
-          UPDATE SET {", ".join(f"t.{column} = s.{column}" for column in update)}
-        WHEN NOT MATCHED THEN
-          INSERT ({", ".join(names)})
-          VALUES ({", ".join(f"s.{name}" for name in names)})
-        """
-    )
+    try:
+        spark.sql(
+            f"""
+            MERGE INTO {table.full_name} t
+            USING {view} s
+            ON t.{partition} IN ({dates}) AND {same_key}
+            WHEN MATCHED AND {when} THEN
+              UPDATE SET {", ".join(f"t.{column} = s.{column}" for column in update)}
+            WHEN NOT MATCHED THEN
+              INSERT ({", ".join(names)})
+              VALUES ({", ".join(f"s.{name}" for name in names)})
+            """
+        )
+    finally:
+        spark.catalog.dropTempView(view)
+
     return sum(r["count"] for r in per_date)

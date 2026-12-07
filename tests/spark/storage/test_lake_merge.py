@@ -3,7 +3,9 @@
 insert_missing inserts the rows whose key is not yet in an append-only table and leaves rows already
 there as they are. upsert also inserts the rows whose key is missing, and for a key already there
 changes only the `update` columns when the `when` condition holds. Both reject a table that is not
-partitioned by exactly one column.
+partitioned by exactly one column. upsert drops the temp view it registers its rows under, also
+when its MERGE fails. freeze computes rows now and returns a DataFrame that no longer reads the
+table the rows came from.
 
 insert_missing is tested on core.evt_transition, created empty with create_table_sql in the
 throwaway `lake` catalog of tests/spark/conftest.py and dropped when the test ends. Transition rows
@@ -16,6 +18,8 @@ way, with update=("value",) and when="t.value IS NULL AND s.value IS NOT NULL": 
 filled once and kept after that. The probe is keyed by id alone, so a row with the same id in
 another date partition is kept apart only by upsert's partition filter. Rows already in the probe
 are put there with a plain append, so the setup does not go through the function under test.
+
+freeze is tested on probe rows, and on rows read from the probe table that then gains a row.
 """
 
 from __future__ import annotations
@@ -28,12 +32,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pyspark.errors import AnalysisException
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import DateType, StringType, StructField, StructType, TimestampType
 
 from eonje.storage.lake.iceberg import EVT_TRANSITION, Column, IcebergTable, create_table_sql
-from eonje.storage.lake.merge import insert_missing, upsert
+from eonje.storage.lake.merge import freeze, insert_missing, upsert
 from eonje.storage.lake.spark import CATALOG
 from eonje.storage.raw.paths import run_key_from_run_id
 
@@ -284,6 +289,8 @@ UPDATE = ("value",)
 FILL_ONCE = "t.value IS NULL AND s.value IS NOT NULL"
 DAY_1 = date(2026, 11, 22)
 DAY_2 = date(2026, 11, 23)
+# The temp view upsert registers its rows under: eonje_upsert_<table name>
+UPSERT_VIEW = f"eonje_upsert_{PROBE.name}"
 
 
 def _probe(key: str, day: date, value: str | None, note: str) -> Row:
@@ -539,3 +546,58 @@ def test_one_upsert_adds_exactly_one_snapshot(spark: SparkSession) -> None:
 
     # THEN the table has one more snapshot
     assert _probe_commits(spark) == before + 1
+
+
+@pytest.mark.usefixtures("probe")
+def test_upsert_leaves_no_temp_view_behind(spark: SparkSession) -> None:
+    # GIVEN a row not filled yet
+    _seed(spark, [_probe("a", DAY_1, None, "first")])
+
+    # WHEN a row filling it and a row with a new key are upserted
+    _upsert(spark, [_probe("a", DAY_1, "filled", "x"), _probe("b", DAY_1, "new", "y")])
+
+    # THEN the temp view the rows were registered under is gone
+    assert not spark.catalog.tableExists(UPSERT_VIEW)
+
+
+@pytest.mark.usefixtures("probe")
+def test_upsert_whose_merge_fails_leaves_no_temp_view_behind(spark: SparkSession) -> None:
+    # GIVEN a row to upsert, and a condition naming a column the table does not have
+    rows = _probe_frame(spark, [_probe("a", DAY_1, "filled", "x")])
+    broken = "t.no_such_column IS NULL"
+
+    # WHEN the upsert's MERGE fails on that condition
+    with pytest.raises(AnalysisException, match="no_such_column"):
+        upsert(spark, PROBE, PROBE_KEY, rows, update=UPDATE, when=broken)
+
+    # THEN the temp view the rows were registered under is gone
+    assert not spark.catalog.tableExists(UPSERT_VIEW)
+
+
+# --- freeze -----------------------------------------------------------------
+
+
+def test_freeze_returns_the_same_rows(spark: SparkSession) -> None:
+    # GIVEN rows on two days, one without a value
+    rows = [_probe("a", DAY_1, None, "first"), _probe("b", DAY_2, "filled", "second")]
+
+    # WHEN they are frozen
+    frozen = freeze(_probe_frame(spark, rows))
+
+    # THEN the frozen DataFrame holds the same rows
+    assert _by_date_and_id([r.asDict() for r in frozen.collect()]) == _by_date_and_id(rows)
+
+
+@pytest.mark.usefixtures("probe")
+def test_frozen_rows_read_from_a_table_keep_their_count_after_the_table_gains_a_row(
+    spark: SparkSession,
+) -> None:
+    # GIVEN a table holding two rows, read and frozen
+    _seed(spark, [_probe("a", DAY_1, None, "first"), _probe("b", DAY_2, "filled", "second")])
+    frozen = freeze(spark.table(PROBE.full_name))
+
+    # WHEN a row is added to the table
+    _seed(spark, [_probe("c", DAY_2, "new", "third")])
+
+    # THEN the frozen rows still number two, while a fresh read of the table finds three
+    assert (frozen.count(), spark.table(PROBE.full_name).count()) == (2, 3)
