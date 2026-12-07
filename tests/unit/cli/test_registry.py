@@ -1,8 +1,10 @@
 import subprocess
 import sys
 
-from eonje.cli.jobs import dedupe_load_obs, derive_transitions, upsert_sessions
-from eonje.cli.registry import JOBS
+import pytest
+
+from eonje.cli.jobs import dedupe_load_obs, derive_transitions, lake_maintenance, upsert_sessions
+from eonje.cli.registry import JOBS, Job
 
 
 def test_load_dims_is_a_registered_job() -> None:
@@ -39,6 +41,25 @@ def test_upsert_sessions_is_registered_and_dispatches_to_its_job() -> None:
     job = JOBS["upsert-sessions"]
     # THEN it is the upsert_sessions job's entrypoint
     assert job is upsert_sessions.run
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("lake-compact", lake_maintenance.compact),
+        ("lake-expire", lake_maintenance.expire),
+        ("lake-remove-orphans", lake_maintenance.remove_orphans),
+        ("lake-list-orphans", lake_maintenance.list_orphans),
+    ],
+)
+def test_lake_maintenance_name_is_registered_and_dispatches_to_its_job(
+    name: str, expected: Job
+) -> None:
+    # GIVEN the job registry
+    # WHEN the lake maintenance CLI name is looked up
+    job = JOBS[name]
+    # THEN it is the matching lake_maintenance entrypoint
+    assert job is expected
 
 
 def test_registry_imports_in_an_interpreter_without_pyspark() -> None:
