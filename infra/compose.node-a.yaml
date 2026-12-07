@@ -290,6 +290,31 @@ services:
       spark-worker:
         condition: service_started
 
+  # Iceberg 유지보수 잡 넷 (lake-compact, lake-expire, lake-remove-orphans, lake-list-orphans).
+  # 어느 잡인지는 LAKE_JOB으로 고른다: make lake-compact 등. 운영에서는 lake_maintenance_daily가 돌린다
+  # 기본값은 아무것도 지우지 않는 lake-list-orphans다
+  lake-maintenance:
+    image: ${EONJE_IMAGE_REPO:-eonje}-spark:${EONJE_IMAGE_TAG:-dev}
+    profiles: [ "tools" ]
+    env_file: ../.env
+    environment:
+      EONJE_DATABASE_URL: postgresql+psycopg://eonje:${EONJE_DB_PASSWORD:?set EONJE_DB_PASSWORD in .env}@postgres:5432/eonje
+      EONJE_S3_ENDPOINT_URL: http://seaweedfs:8333
+      EONJE_SPARK_MASTER: spark://spark-master:7077
+      LAKE_JOB: ${LAKE_JOB:-lake-list-orphans}
+    entrypoint: [ "sh", "-c" ]
+    command:
+      - exec python -m eonje.cli "$$LAKE_JOB" --run-id "$$LAKE_JOB" --run-after "$$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+      spark-master:
+        condition: service_healthy
+      spark-worker:
+        condition: service_started
+
   airflow-init:
     <<: *airflow
     restart: "no"

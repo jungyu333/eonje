@@ -13,7 +13,8 @@ Design: `docs/design.md`. Requirements: `docs/requirements.md`. Read both before
 ```
 eonje/        # Pure Python package. Never imports airflow.
   cli/        # Task entrypoint: python -m eonje.cli <job> --run-id <id> --run-after <iso8601>
-              #   app.py (parse, dispatch, exit code) · registry.py (name -> job) · jobs/ (one module per DAG task, wiring only)
+              #   app.py (parse, dispatch, exit code) · registry.py (name -> job) · jobs/ (one module per DAG task, wiring only;
+              #   lake_maintenance.py holds the four Iceberg maintenance jobs)
   config.py   # Settings (pydantic-settings, EONJE_ prefix). The only place env vars are read.
   client/     # API client: request building, pagination, retry, response validation
               #   holidays.py is a separate API (public holidays for dim_date), not part of the EvCharger budget.
@@ -38,6 +39,7 @@ eonje/        # Pure Python package. Never imports airflow.
               #             dates.py (dim_date read, whole-table overwrite),
               #             observations.py (multi-run raw read tagged with run_key/source, insert-missing MERGE),
               #             merge.py (insert_missing for append-only tables, upsert for rows that change),
+              #             maintenance.py (Iceberg procedures: compact, expire snapshots, remove orphan files),
               #             transitions.py (pending observations, per-day watermarks, charger_state JDBC read),
               #             sessions.py (new transitions, open sessions, session MERGE)
   transform/  # Pure functions. Spark DataFrame in -> DataFrame out. No I/O. (dates.py is plain Python, no Spark.)
@@ -100,6 +102,12 @@ docs/         # design.md, requirements.md
   mean different things per operator. It opens at a transition into 3 and closes at that charger's next transition.
   It measures occupancy, not charging. Do not add field-based session logic without reading design.md section 7
   ("세션") and section 12.
+- **Iceberg maintenance runs daily** (`lake_maintenance_daily`): compact, then expire snapshots, then remove orphan
+  files. Order matters: files replaced by compaction are deleted only when their snapshots expire. Compaction covers
+  only the append-only tables (`stg.obs_status`, `core.evt_transition`) and only partitions before today (KST).
+  Snapshots are kept for `EONJE_ICEBERG_SNAPSHOT_RETENTION_DAYS` (3) and the last 10 always stay. Pass
+  catalog-qualified names (`table.full_name`) to Iceberg procedures; a bare `schema.table` logs a stack trace on
+  every call. `lake-list-orphans` is the dry run of `lake-remove-orphans` (design.md section 7).
 - Filters meant to prune Iceberg files must be top-level conjuncts on plain columns. A struct comparison or an OR
   across sources is not pushed down; select per source and union (see `storage/lake/sessions.py`).
   `load_dims` skips a master run that must not be applied (empty, truncated, row count dropped) without advancing its

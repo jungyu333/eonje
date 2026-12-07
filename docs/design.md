@@ -100,7 +100,7 @@ eonje/
       __main__.py         # app.main 위임만
       app.py              # 인자 파싱, 설정 로드, job 디스패치, 종료 코드
       registry.py         # job 이름 → 함수 매핑
-      jobs/               # job 하나 = 모듈 하나 = DAG 태스크 하나. 의존성 생성과 결과 → 종료 코드 변환만, 로직 없음
+      jobs/               # job 하나 = 모듈 하나 = DAG 태스크 하나. 의존성 생성과 결과 → 종료 코드 변환만, 로직 없음. 유지보수 잡 넷만 한 모듈(lake_maintenance.py)에 있다
     config.py             # 설정값 (한도·간격·지역·페이지 크기·Spark master 등). EONJE_ 환경변수·.env에서 로드
     client/               # API 클라이언트: 요청 조립, 페이지네이션, 재시도, 응답 검증
       holidays.py         # 특일 정보 API(공휴일) 클라이언트. EvCharger와 별개의 API라 호출 로그·예산에 넣지 않는다
@@ -134,6 +134,7 @@ eonje/
         dates.py          # dim_date 읽기와 전체 덮어쓰기
         observations.py   # 관측 적재의 읽기·쓰기: run 여러 개 읽기(행마다 run_key·source), 없는 키만 넣는 MERGE
         merge.py          # MERGE 두 가지: 없는 키만 넣기(관측·전이), 없는 키는 넣고 조건이 맞는 행은 고치기(세션)
+        maintenance.py    # Iceberg 유지보수 프로시저 호출: 합치기, 스냅샷 만료, 고아 파일 삭제
         transitions.py    # 전이 계산의 읽기·쓰기: 구간의 관측 고르기, 날짜별 워터마크, charger_state 읽기(JDBC), 전이 MERGE
         sessions.py       # 세션 적재의 읽기·쓰기: 구간의 전이 고르기, 열린 세션 읽기, 세션 MERGE
     transform/            # 순수 함수. Spark DataFrame in → DataFrame out. I/O 없음
@@ -498,7 +499,7 @@ KST 03:11 (cron `11 18 * * *`, UTC). 한도가 리셋된 직후라 예산이 넉
 
 2단계에서는 이 태스크 하나다. 수집 DAG의 태스크는 쪼개지 않는다: 페이지별 태스크는 페이지 사이 간격이 컨테이너 기동만큼 벌어져 드리프트가 커지고, 재시도는 클라이언트(페이지 단위)와 멱등 재실행으로 충분하다. 수집 후 검증·품질 지표 태스크는 4단계에서 뒤에 붙인다.
 
-> **7장의 아래 세 DAG(`ev_transform_10min`, `ev_aggregate_hourly`, `lake_maintenance_daily`)는 초안이다.** 방향(워터마크, 쓰기 순서, 테이블 역할)만 정하고, 세부 규칙은 4단계 이후 구현과 테스트로 확정한다. `ev_transform_10min`의 `dedupe_load_obs`만 확정했다 (2026.11.23).
+> **7장의 아래 세 DAG(`ev_transform_10min`, `ev_aggregate_hourly`, `lake_maintenance_daily`)는 초안이다.** 방향(워터마크, 쓰기 순서, 테이블 역할)만 정하고, 세부 규칙은 4단계 이후 구현과 테스트로 확정한다. `ev_transform_10min`의 `dedupe_load_obs`만 확정했다 (2026.11.23). `lake_maintenance_daily`는 구현했다 (2026.12.07). 운영에서의 측정은 첫 실행 뒤에 적는다 (12장).
 
 ### `ev_transform_10min` (4단계. 매시 5·15·25…분)
 1. `dedupe_load_obs` (S, pool `spark`) — 미처리 원본 run(delta·full)을 타입 변환, run 안 중복 제거 후 `stg.obs_status` 적재 (`source=delta|full`). **구현 완료(2026.11.23)**, 세부는 아래 "관측 적재"
@@ -577,12 +578,57 @@ KST 03:11 (cron `11 18 * * *`, UTC). 한도가 리셋된 직후라 예산이 넉
 2. `agg_abnormal` (S) — `mart.agg_abnormal` 갱신
 3. `quality_metrics` (S) — 결측 구간, 불일치 비율, 미지 코드 수, 페이징 드리프트 → `ops.quality_metrics`
 
-### `lake_maintenance_daily` (1일 1회, Iceberg 도입 후)
-1. `compact` (S) — `rewrite_data_files`로 작은 파일 합치기 (10분마다 커밋해 작은 파일이 쌓인다)
-2. `expire` (S) — `expire_snapshots`로 오래된 스냅샷 정리 (보존 기간 `EONJE_ICEBERG_SNAPSHOT_RETENTION_DAYS`)
-3. `remove_orphans` (S) — 실패한 쓰기가 남긴 고아 파일 정리
+### `lake_maintenance_daily` (1일 1회, 04:30 KST 무렵)
 
-변환 태스크와 같은 pool `spark`를 써서 겹치지 않게 한다.
+Iceberg는 커밋마다 스냅샷을 하나 만들고, 스냅샷은 그때의 파일 목록을 잡고 있다. 스냅샷을 지우지 않으면 다시 쓰여서 더는 읽지 않는 파일도 디스크에 남는다. 이 DAG가 그것을 치운다. 순서가 중요하다.
+
+1. `compact` (S) — `rewrite_data_files`로 작은 파일 합치기
+   - 대상: `stg.obs_status`, `core.evt_transition`. 붙이기만 하는 테이블이라 10분마다 작은 파일이 하나씩 쌓인다
+   - **어제까지의 날짜 파티션만** 합친다. 오늘 파티션은 변환이 계속 쓰고 있어서 건드리지 않는다
+   - `core.fact_session`과 차원은 합치지 않는다. 쓸 때마다 그 날짜의 파일을 통째로 다시 써서(copy-on-write) 작은 파일이 쌓이지 않는다
+   - 합친 직후에는 용량이 줄지 않는다. 합치기 전의 파일을 이전 스냅샷이 잡고 있어서다. 2번이 지나야 줄어든다
+2. `expire` (S) — `expire_snapshots`로 오래된 스냅샷 정리
+   - 대상: 테이블 6개 전부
+   - 보존 기간 3일(`EONJE_ICEBERG_SNAPSHOT_RETENTION_DAYS=3`), 그리고 최근 10개는 항상 남긴다(`retain_last => 10`, 코드 상수). **둘 다에 해당해야 지워진다**: 3일보다 오래됐고 최근 10개에도 들지 않는 스냅샷만 지운다
+   - 지운 스냅샷만 잡고 있던 파일이 이때 함께 지워진다
+3. `remove_orphans` (S) — `remove_orphan_files`로 어느 스냅샷에도 없는 파일 정리
+   - 실패한 쓰기와 재시도가 남긴 파일이다 (8.2의 PoC, 세션 잡의 운영 첫 실행)
+   - 기본값(3일보다 오래된 파일)으로 쓴다. 쓰는 중인 파일을 지우지 않게 하는 여유다
+   - 지우지 않고 목록만 보는 옵션(`dry_run`)을 둔다. **운영 첫 실행은 이 옵션으로 돌려 목록을 본 뒤에 실제로 지운다**
+
+변환 태스크와 같은 pool `spark`(1칸)를 써서 겹치지 않게 한다. 유지보수가 도는 동안 변환은 기다렸다가 워터마크부터 이어서 처리한다.
+
+**구현 (2026.12.07).**
+
+- 프로시저 호출은 `storage/lake/maintenance.py`의 `compact`·`expire`·`remove_orphans`다. 어느 테이블에 무엇을 할지는 잡(`cli/jobs/lake_maintenance.py`)이 정한다
+- 잡은 넷이다: `lake-compact`, `lake-expire`, `lake-remove-orphans`, 그리고 지우지 않고 목록만 보는 `lake-list-orphans`. DAG는 앞의 셋을 순서대로 돌리고, 목록 보기는 손으로만 돌린다 (`make lake-list-orphans`)
+- "오늘"과 "지금"은 다른 잡처럼 `run_after`에서 구한다. 합치기는 `run_after`의 KST 날짜보다 앞선 파티션이 대상이고, 만료의 기준 시각은 `run_after`에서 보존 기간을 뺀 값이다. 기준 시각은 시간대를 붙여 넘긴다. 붙이지 않으면 Spark 세션의 시간대로 읽힌다
+- 워터마크도 advisory lock도 쓰지 않는다. 세 작업 모두 다시 돌려도 결과가 같다
+- 합치기에는 옵션을 넘기지 않는다. Iceberg 기본값이 파일이 5개 이상 모인 묶음만 다시 쓰므로, 이미 합친 날짜는 건너뛴다 (테스트로 확인: 바로 다시 부르면 다시 쓴 파일 0, 스냅샷도 늘지 않는다)
+- `expire` 태스크는 `compact`가 실패해도 돈다(`trigger_rule="all_done"`). 세션의 옛 버전을 지우는 일은 합치기와 무관하다. `remove_orphans`는 `expire`가 성공해야 돈다
+- 개발 PC에서 넷 다 돌렸다. 합친 파일 0(날짜마다 파일이 적다), 지운 스냅샷 0(3일이 안 됐다), 고아 파일 0. SeaweedFS에서 호출이 오류 없이 끝나는 것까지 본 것이고, 실제로 합치고 지우는 양은 운영 첫 실행에서 본다
+
+**왜 3일인가 (운영 측정, 2026.12.07).** 세션 테이블이 디스크를 가장 빨리 쓴다.
+
+| 테이블 | 스냅샷 | 지금 읽는 파일 | 스냅샷이 잡고 있는 파일 | 하루 증가 |
+|---|---|---|---|---|
+| `stg.obs_status` | 2,065 | 2,065개 (평균 0.55MB) | 같음 | 약 145개, 41MB |
+| `core.evt_transition` | 885 | 931개 | 같음 | 약 145개, 6MB |
+| `core.fact_session` | — | 38개, 148MB | 1,394개, 4,938MB | 약 2.5GB |
+| 차원 | 28 | 2개 | 56개 | 마스터 run마다 |
+
+- 세션은 10분마다 파일 4~6개(14~21MB)를 다시 쓴다. 다시 쓰기 전의 파일이 전부 남아 하루에 약 2.5GB씩 는다. 그대로 두면 디스크(466GB)가 몇 달 안에 찬다
+- 3일을 남기면 옛 버전은 약 7.5GB에서 멈춘다. 잘못된 변환을 알아채고 그 전 상태를 들여다보기에 3일이면 된다. 원본이 따로 있어서 더 오래된 상태는 원본에서 다시 만든다 (2.2)
+- 관측과 전이는 용량보다 파일 수가 문제다. 파일이 날짜마다 약 145개라 읽을 때 파일을 여는 비용이 쌓인다
+
+**세션 쓰기 방식은 copy-on-write로 둔다.** 평소 회차가 38초로 돌고, 옛 버전은 이 DAG가 치우므로 용량이 한정된다. `merge-on-read`는 바뀐 행만 쓰지만 지운 행 목록 파일이 쌓여 그것을 합치는 작업이 하나 더 필요하고, 읽을 때마다 그 목록을 적용해야 한다.
+
+**프로시저 동작 (이미지의 Iceberg 1.12에서 직접 확인, 2026.12.07).** 문서 대신 임시 Spark 테스트로 확인했다. 로컬 파일 카탈로그에서 한 것이라 SeaweedFS에서의 동작은 운영 첫 실행에서 본다.
+
+- `rewrite_data_files(table, where, options)`: `where => "d < DATE '2026-12-06'"` 꼴의 날짜 조건이 듣는다. 조건에 든 날짜는 파일 6개가 1개가 됐고 조건 밖의 날짜는 그대로였다. 행은 바뀌지 않는다. `replace` 스냅샷이 하나 생긴다
+- `expire_snapshots(table, older_than, retain_last)`: `older_than`을 3일 전으로 주면 `retain_last => 1`이어도 아무것도 지우지 않았다. `older_than`을 지금으로 주면 `retain_last`개만 남았다
+- `remove_orphan_files(table, older_than, dry_run)`: 기본값으로 5일 된 파일만 잡고 방금 만든 파일은 잡지 않았다. `dry_run => true`는 목록만 돌려준다. `older_than`이 24시간 안쪽이면 거절한다
+- 테이블 이름은 카탈로그까지 붙여 넘긴다(`table => 'lake.core.fact_session'`). `'core.fact_session'`처럼 빼면 결과는 같지만, Iceberg가 `core`를 카탈로그로 먼저 찾다가 실패해서 호출마다 `Failed to load catalog` 경고와 스택 트레이스 90줄이 찍힌다 (개발 PC 실행에서 확인)
 
 ### 예측 (9단계, 10장)
 - `ml_train_weekly` — 피처 생성(S) → 학습(`eonje-ml`, `docker_url`=B) → 모델 파일 SeaweedFS 저장, 운영 버전 Postgres 기록
@@ -701,7 +747,7 @@ compose로 시작하고 B 추가 시 k3s를 다시 검토한다 (2026.10.22 결�
 ### 8.7 용량과 설정
 
 - 용량 추정: 변경분 10분당 ~14k행 × 144 ≈ 200만 행/일(관측). Parquet 압축 시 수십 MB/일. 관측·팩트는 Iceberg(날짜 파티션)에 쌓여 Postgres 크기와 무관하고, Postgres에는 마트·현재 상태·운영 테이블만 남는다
-- 설정값 (`EONJE_` 접두 환경변수, `config.py`): `EONJE_API_DAILY_LIMIT=1000`, `EONJE_STATUS_INTERVAL_MIN=10`, `EONJE_STATUS_PERIOD_MIN=10`, `EONJE_SERVE_ZCODES=["11"]`, `EONJE_PAGE_SIZE=9999`, `EONJE_RAW_BUCKET=eonje-raw`, `EONJE_WAREHOUSE_BUCKET=eonje-warehouse`, `EONJE_ICEBERG_SNAPSHOT_RETENTION_DAYS`(시간 여행 보존 기간, 값은 미결), `EONJE_COLLECT_TIMEOUT_MIN=5`(상태 변경분 수집 태스크의 `execution_timeout`. 1페이지 최악 30초 × 3회 + 백오프를 넘게), `EONJE_MASTER_TIMEOUT_MIN=20`(마스터 수집 태스크의 `execution_timeout`. 이 둘은 변환 잡도 읽어서, 지연 허용치에 더해 run의 완료가 확정되는 시간을 계산한다, 7장), `EONJE_FETCH_MAX_LAG_MIN`, `EONJE_MASTER_MAX_LAG_MIN=60`, `EONJE_MASTER_MIN_ROW_RATIO=0.9`(마스터 run의 행 수가 현재 충전기 수의 이 비율보다 적으면 차원에 반영하지 않는다, 7장), `EONJE_DIM_DATE_FIRST_YEAR=2026`(날짜 차원이 시작하는 해), `EONJE_HOLIDAY_API_BASE_URL`(특일 정보 API, 4장), `EONJE_SPARK_MASTER`, `EONJE_IMAGE_TAG`. Iceberg JDBC 카탈로그는 `EONJE_DATABASE_URL`의 `eonje` DB를 쓰고 스키마 이름(`iceberg`)과 Spark 카탈로그 이름(`lake`)은 코드 상수
+- 설정값 (`EONJE_` 접두 환경변수, `config.py`): `EONJE_API_DAILY_LIMIT=1000`, `EONJE_STATUS_INTERVAL_MIN=10`, `EONJE_STATUS_PERIOD_MIN=10`, `EONJE_SERVE_ZCODES=["11"]`, `EONJE_PAGE_SIZE=9999`, `EONJE_RAW_BUCKET=eonje-raw`, `EONJE_WAREHOUSE_BUCKET=eonje-warehouse`, `EONJE_ICEBERG_SNAPSHOT_RETENTION_DAYS=3`(스냅샷 보존 기간, 7장 `lake_maintenance_daily`), `EONJE_COLLECT_TIMEOUT_MIN=5`(상태 변경분 수집 태스크의 `execution_timeout`. 1페이지 최악 30초 × 3회 + 백오프를 넘게), `EONJE_MASTER_TIMEOUT_MIN=20`(마스터 수집 태스크의 `execution_timeout`. 이 둘은 변환 잡도 읽어서, 지연 허용치에 더해 run의 완료가 확정되는 시간을 계산한다, 7장), `EONJE_FETCH_MAX_LAG_MIN`, `EONJE_MASTER_MAX_LAG_MIN=60`, `EONJE_MASTER_MIN_ROW_RATIO=0.9`(마스터 run의 행 수가 현재 충전기 수의 이 비율보다 적으면 차원에 반영하지 않는다, 7장), `EONJE_DIM_DATE_FIRST_YEAR=2026`(날짜 차원이 시작하는 해), `EONJE_HOLIDAY_API_BASE_URL`(특일 정보 API, 4장), `EONJE_SPARK_MASTER`, `EONJE_IMAGE_TAG`. Iceberg JDBC 카탈로그는 `EONJE_DATABASE_URL`의 `eonje` DB를 쓰고 스키마 이름(`iceberg`)과 Spark 카탈로그 이름(`lake`)은 코드 상수
 - 시크릿: 서비스 키는 노드 `.env` → 태스크 컨테이너 환경변수로 주입. 레포에 넣지 않음
 
 ## 9. 서빙 (초안)
@@ -763,12 +809,11 @@ FastAPI. 집계·예측 테이블만 읽는다. `/v1/` 접두. 충전소 상세�
 - 충전 시각 컬럼(`now_ts`·`last_te`에서 온 충전 시작·종료): 점유와 충전의 차이를 보려면 필요하다 (완충 후 방치, FR-47). `last_te`가 낡아 보였던 것은 끝난 충전이 필드에 늦게 나타나는 기관이 많아서다 (4장). 기관별로 필드의 뜻을 분류한 뒤에 한다
 - 점유의 끝이 충전의 끝보다 한참 늦은 것(그 밖 기관 95% 값 735분)이 방치인지 보고 지연인지. 충전기 종류(완속·급속)별로 나눠 보면 가려진다
 - Postgres 스키마 나누기(`ops`·`mart`): 6단계에서. DB 테스트 하네스(임시 스키마 + `search_path`)를 함께 고쳐야 한다 (6장)
-- 세션 쓰기 방식: 열린 세션을 닫을 때마다 그 세션이 시작한 날짜의 파일을 다시 쓴다(copy-on-write). 평소 회차는 38초로 돌지만, 운영 첫 실행에서는 묶음이 쌓일수록 다시 쓰는 날짜가 늘어 메모리 부족의 한 원인이 됐다 (7장 "세션"). `merge-on-read`로 바꾸면 바뀐 행만 쓰지만 지운 행 목록 파일이 쌓여 정리 잡이 반드시 있어야 한다. `lake_maintenance_daily`를 만들 때 파일 수·디스크 증가량을 재고 함께 정한다. 실패한 시도들이 쓰다 만 파일도 그 잡이 치운다
 - 서빙 프레임워크: FastAPI(9장의 지금 설계) 또는 Django. 1단계 API는 집계 테이블을 읽기만 해서 FastAPI가 맞지만, 계정·관심 충전소(2단계)와 운영 화면에는 Django의 기본 기능이 쓸모 있다. 백엔드를 둘로 나누지는 않는다. Django로 가면 집계 테이블의 주인을 Django로 한다(모델·마이그레이션). Spark는 JDBC로 쓰므로 집계 테이블에 SQLAlchemy 모델이 필요 없어 모델이 두 벌이 되지 않는다. 파이프라인의 기존 테이블(`api_call_log`·`transform_watermark`·`charger_state`)은 SQLAlchemy·Alembic에 그대로 둔다. 남는 비용은 마이그레이션 도구가 둘이 되는 것과, 스키마 나누기를 Django의 `search_path` 방식에 맞춰야 하는 것이다. 6단계에서 집계 테이블을 만들기 전에 정한다
+- 유지보수 DAG의 운영 측정: 첫 실행에서 태스크별 소요 시간, 합친 파일 수, 줄어든 용량을 잰다. "3일을 남기면 옛 버전이 약 7.5GB"는 계산값이라 실제 값으로 바꾼다. 고아 파일을 SeaweedFS에서 실제로 찾아 지우는지도 아직 못 봤다 (12월 6일 세션 잡의 실패가 남긴 파일은 3일이 지나야 대상이 된다). 7장 `lake_maintenance_daily`
 - 셔플 조각 수(`spark.sql.shuffle.partitions`, 기본 200): 전이 계산의 평소 회차와 Spark 테스트에서 작은 데이터를 200조각으로 나눠 돈다. 줄였을 때 평소 회차와 하루치 묶음(약 250만 행)이 각각 어떻게 되는지 재고 정한다 (7장 "전이 계산")
 - Spark 앱별 자원(`spark.executor.memory`, `spark.cores.max`): 지금은 지정하지 않아 기본값으로 돈다(executor 1g, worker의 코어 전부). 차원 적재(52만 행)는 이대로 충분했다. 관측 적재도 하루치 묶음(원본 203만 행)까지 힙 1g로 돌았다 (로컬 측정, 7장). 8.2의 3g 요청은 전이·세션 변환에서 측정하고 정한다
 - 대화형 SQL 조회 엔진(Trino·ClickHouse)을 B에 붙일지
-- Iceberg 시간 여행 보존 기간 (`expire_snapshots` 기준)
 
 ## 13. 코드표 (설계에 쓰는 것만)
 

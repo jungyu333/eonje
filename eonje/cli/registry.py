@@ -9,6 +9,7 @@ from eonje.cli.jobs import (
     ensure_iceberg_tables,
     fetch_delta,
     fetch_master,
+    lake_maintenance,
     load_dim_date,
     load_dims,
     spark_check,
@@ -27,4 +28,8 @@ JOBS: dict[str, Job] = {
     "dedupe-load-obs": dedupe_load_obs.run,
     "derive-transitions": derive_transitions.run,
     "upsert-sessions": upsert_sessions.run,
+    "lake-compact": lake_maintenance.compact,
+    "lake-expire": lake_maintenance.expire,
+    "lake-remove-orphans": lake_maintenance.remove_orphans,
+    "lake-list-orphans": lake_maintenance.list_orphans,
 }

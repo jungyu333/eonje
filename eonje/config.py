@@ -52,6 +52,8 @@ class Settings(DatabaseSettings):
     s3_endpoint_url: str = "http://127.0.0.1:8333"
     s3_access_key: SecretStr | None = None
     s3_secret_key: SecretStr | None = None
+    # Iceberg 스냅샷을 남기는 날 수. 이보다 오래된 스냅샷과 그것만 잡고 있던 파일을 지운다
+    iceberg_snapshot_retention_days: int = Field(default=3, ge=1)
 
     # Spark
     # 컨테이너 안(compose)에서는 spark://spark-master:7077. 호스트에서 직접 돌릴 때는 로컬 모드
@@ -74,6 +76,10 @@ class Settings(DatabaseSettings):
     def master_settle(self) -> timedelta:
         """마스터 run이 더 나타날 수 없게 되기까지의 시간: 지연 허용치 + 수집 타임아웃."""
         return self.master_max_lag + timedelta(minutes=self.master_timeout_min)
+
+    @property
+    def iceberg_snapshot_retention(self) -> timedelta:
+        return timedelta(days=self.iceberg_snapshot_retention_days)
 
     @model_validator(mode="after")
     def _lag_within_api_window(self) -> Settings:
