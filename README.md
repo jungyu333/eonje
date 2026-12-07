@@ -123,12 +123,16 @@ make load-dim-date  # 공휴일을 받아 날짜 차원을 맞춘다. 처음엔 
 make dedupe-load-obs  # 원본 run을 관측(stg.obs_status)으로 적재. 날짜 묶음마다 "loaded ...", 다시 돌리면 그 줄이 없다
 make derive-transitions  # 관측에서 전이(core.evt_transition)를 만들고 charger_state 갱신. 날짜마다 "derived ...", 다시 돌리면 "nothing to derive"
 make upsert-sessions  # 전이에서 세션(core.fact_session)을 만든다. 날짜마다 "sessions ...", 다시 돌리면 그 줄이 없다
+make lake-compact  # 관측·전이의 지난 날짜 파일을 합친다. 테이블마다 "compacted ... N files -> M"
+make lake-expire   # 3일 넘은 Iceberg 스냅샷과 그 파일을 지운다. 테이블마다 "expired ..."
+make lake-list-orphans  # 어느 스냅샷에도 없는 파일의 목록만 본다 (지우지 않는다)
+make lake-remove-orphans  # 위 목록 중 3일 넘은 파일을 지운다
 ```
 
 - UI: http://127.0.0.1:8080, `admin` / `AIRFLOW_ADMIN_PASSWORD`
 - Spark master UI: http://127.0.0.1:8090 (Workers 1, Cores 2, Memory 4.0 GiB면 정상)
 - 수집 DAG(`ev_status_10min`, `ev_master_daily`)는 **멈춘 상태(paused)로 등록**되고, 개발 PC에서는 켜지 않는다. 켜면 10분마다·매일 KST 03:11에 수집한다
-- 운영에서 새 DAG도 멈춘 상태로 등록되므로, 첫 배포 후 Airflow UI에서 한 번 켠다 (가장 최근에 추가한 것은 `ev_transform_10min`)
+- 운영에서 새 DAG도 멈춘 상태로 등록되므로, 첫 배포 후 Airflow UI에서 한 번 켠다 (가장 최근에 추가한 것은 `lake_maintenance_daily`)
 - 한 번 실행해 보려면 `airflow dags test`를 쓴다. 스케줄러를 거치지 않고 그 자리에서 끝까지 돌려서, DAG가 멈춰 있어도 된다
 
   ```bash
