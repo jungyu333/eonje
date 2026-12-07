@@ -82,7 +82,8 @@ make run JOB=fetch-delta RUN_ID=manual__1 RUN_AFTER=$(date -u +%Y-%m-%dT%H:%M:%S
 DB 테스트는 `make up` 상태에서 `make test-db`로 돈다 (세션마다 임시 스키마를 만들고 지운다).
 
 Spark 테스트는 `make build` 뒤 `make test-spark`로 돈다. `eonje-spark` 이미지 안에서 돌아 Java를 설치하지 않아도 된다.
-일부만 돌리려면 `make test-spark ARGS="-k load_dims"`.
+일부만 돌리려면 `make test-spark ARGS="-k load_dims"`. 워커 2개로 나눠 돌고, 더 빨리 돌리려면
+`SPARK_TEST_WORKERS=4`를 붙인다 (전체 550개가 워커 1개로 6분 반, 4개로 2분 40초).
 
 ### 자동 검사
 
