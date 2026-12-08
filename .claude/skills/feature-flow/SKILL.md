@@ -13,6 +13,8 @@ No dates, deadlines, or time estimates in plans; order and priority only.
 
 ## 1. Start
 
+0. If the user asks what to work on next, read section 11 (PR order) and section 12 (open items) of
+   `docs/design.md` and `git log --oneline -10`, then name the next PR and its first step. Do not start it.
 1. Read the sections of `docs/design.md` the work touches. If the doc and the request disagree, say so first.
 2. List what is undecided and settle it with the user before any code.
 3. If behaviour of a tool is unknown and its docs are unavailable, write a throwaway probe and have the user
