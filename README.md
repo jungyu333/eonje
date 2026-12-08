@@ -11,7 +11,7 @@
 ## 구조
 
 ```
-환경부 EvCharger API → Airflow 수집 → 원본 Parquet (레이크) → Spark 정제 → Iceberg DW → 마트 (Postgres) → FastAPI → 웹
+환경부 EvCharger API → Airflow 수집 → 원본 Parquet (레이크) → Spark 정제 → Iceberg DW → 마트 (Postgres) → Django API → Next 웹
 ```
 
 - 수집: 변경분 10분 주기 + 전체 1일 1회. 일 호출 한도 안에서 동작하도록 예산 관리
