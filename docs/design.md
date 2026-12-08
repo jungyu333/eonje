@@ -159,6 +159,7 @@ eonje/
     tasks/spark/Dockerfile
     tasks/ml/Dockerfile   # 9단계
     api/Dockerfile
+    web/Dockerfile
   web/                    # Next (TypeScript). API만 호출하고 로직은 없다
   docs/                   # 이 문서들
   infra/

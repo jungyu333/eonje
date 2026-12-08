@@ -49,7 +49,7 @@ api/          # Django + DRF. Owns the serving (mart) tables: models and migrati
 web/          # Next (TypeScript). Calls the API only; no business logic.
 dags/         # Thin Airflow DAGs (a plain folder, no __init__.py). DockerOperator running eonje.cli in a runtime image;
               #   EONJE_* settings are read at execution time and passed as private_environment. GitDagBundle in prod.
-docker/       # One Dockerfile per runtime image: tasks/collector, tasks/spark, tasks/ml, api
+docker/       # One Dockerfile per runtime image: tasks/collector, tasks/spark, tasks/ml, api, web
 infra/        # compose.node-a.yaml, compose.node-b.yaml, postgres/init.sh, migrations/ (Alembic), .env.example
 tests/        # unit/ (no Airflow, no network, no JVM), db/ (`db` marker, needs Postgres), spark/ (`spark` marker, runs
               #   inside the eonje-spark image: transform, storage/lake, load flows), fixtures/ (real API responses, keys removed)
