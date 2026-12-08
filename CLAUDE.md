@@ -222,6 +222,7 @@ make run JOB=fetch-delta RUN_ID=manual__x RUN_AFTER=2026-10-28T01:10:00+00:00
 ## Git & PR Conventions
 
 - Managed via custom commands: `/commit`, `/create-pr`, `/review`
+- A feature, fix, or chore that becomes a pull request follows `.claude/skills/feature-flow/SKILL.md`
 - Branch from `main`; never commit to `main` directly
 - Squash merge PRs (`gh pr merge --squash`); PR title follows Conventional Commits
 - Never commit `.env`, service keys, or fixtures containing a key
