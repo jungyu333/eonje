@@ -89,7 +89,15 @@ def remove_orphans(ctx: JobContext) -> int:
     def work(spark: SparkSession) -> None:
         for table in TABLES:
             removed = maintenance.remove_orphans(spark, table)
-            log.info("removed %d orphan files from %s", len(removed), table.full_name)
+            kinds = maintenance.orphan_kinds(removed)
+            log.info(
+                "removed %d orphan files from %s (metadata=%d, data=%d, other=%d)",
+                len(removed),
+                table.full_name,
+                kinds.metadata,
+                kinds.data,
+                kinds.other,
+            )
 
     return _with_spark(ctx, "lake_remove_orphans", work)
 
@@ -98,7 +106,15 @@ def list_orphans(ctx: JobContext) -> int:
     def work(spark: SparkSession) -> None:
         for table in TABLES:
             found = maintenance.remove_orphans(spark, table, dry_run=True)
-            log.info("%d orphan files in %s (not removed)", len(found), table.full_name)
+            kinds = maintenance.orphan_kinds(found)
+            log.info(
+                "%d orphan files in %s (not removed; metadata=%d, data=%d, other=%d)",
+                len(found),
+                table.full_name,
+                kinds.metadata,
+                kinds.data,
+                kinds.other,
+            )
             for path in found[:_LISTED]:
                 log.info("  %s", path)
             if len(found) > _LISTED:
