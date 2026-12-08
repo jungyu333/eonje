@@ -5,6 +5,7 @@ against Iceberg in tests/spark/storage/test_lake_maintenance.py.
 """
 
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -113,6 +114,28 @@ def _orphan_paths(count: int) -> tuple[str, ...]:
     return tuple(
         f"s3://eonje-warehouse/stg/obs_status/data/orphan-{i:02d}.parquet" for i in range(count)
     )
+
+
+def _orphan_paths_of_kinds(*, metadata: int, data: int, other: int) -> tuple[str, ...]:
+    """Orphan paths in obs_status: old metadata.json, partition data files, top-level files."""
+    table_dir = "s3://eonje-warehouse/stg/obs_status"
+    return (
+        *(f"{table_dir}/metadata/{i:05d}-orphan.metadata.json" for i in range(metadata)),
+        *(f"{table_dir}/data/observed_date=2026-12-01/orphan-{i:02d}.parquet" for i in range(data)),
+        *(f"{table_dir}/orphan-{i:02d}.tmp" for i in range(other)),
+    )
+
+
+def _table_line(caplog: pytest.LogCaptureFixture, table: IcebergTable) -> str:
+    """The single log line naming the table (path lines show its folder, not its full name)."""
+    lines = [r.getMessage() for r in caplog.records if table.full_name in r.getMessage()]
+    assert len(lines) == 1, lines
+    return lines[0]
+
+
+def _kind_counts(line: str) -> dict[str, int]:
+    """The metadata=, data= and other= counts in a log line."""
+    return {k: int(n) for k, n in re.findall(r"\b(metadata|data|other)=(\d+)", line)}
 
 
 def test_compact_runs_on_the_observation_and_transition_tables_only(lake: _FakeLake) -> None:
@@ -302,3 +325,52 @@ def test_list_orphans_reports_how_many_paths_were_not_logged(
     # THEN the log says the remaining 5 were not listed
     messages = [r.getMessage() for r in caplog.records]
     assert any("5 more" in m for m in messages)
+
+
+def test_remove_orphans_log_line_has_the_total_and_the_count_of_each_kind(
+    lake: _FakeLake, caplog: pytest.LogCaptureFixture
+) -> None:
+    # GIVEN 7 orphan files in obs_status: 4 metadata, 2 data, 1 other
+    lake.orphans[OBS_STATUS.full_name] = _orphan_paths_of_kinds(metadata=4, data=2, other=1)
+    caplog.set_level(logging.INFO, logger=lake_maintenance.__name__)
+
+    # WHEN the remove_orphans job runs
+    lake_maintenance.remove_orphans(_ctx())
+
+    # THEN the obs_status line carries the total and the count of each kind
+    line = _table_line(caplog, OBS_STATUS)
+    assert re.search(r"\b7\b", line), line
+    assert _kind_counts(line) == {"metadata": 4, "data": 2, "other": 1}
+
+
+def test_list_orphans_log_line_has_the_total_and_the_count_of_each_kind(
+    lake: _FakeLake, caplog: pytest.LogCaptureFixture
+) -> None:
+    # GIVEN 25 orphan files in obs_status: 17 metadata, 5 data, 3 other
+    lake.orphans[OBS_STATUS.full_name] = _orphan_paths_of_kinds(metadata=17, data=5, other=3)
+    caplog.set_level(logging.INFO, logger=lake_maintenance.__name__)
+
+    # WHEN the list_orphans job runs
+    lake_maintenance.list_orphans(_ctx())
+
+    # THEN the obs_status line carries the total and the count of each kind
+    line = _table_line(caplog, OBS_STATUS)
+    assert re.search(r"\b25\b", line), line
+    assert _kind_counts(line) == {"metadata": 17, "data": 5, "other": 3}
+
+
+def test_list_orphans_still_logs_only_twenty_paths_of_mixed_kinds(
+    lake: _FakeLake, caplog: pytest.LogCaptureFixture
+) -> None:
+    # GIVEN 25 orphan files of every kind in obs_status and none elsewhere
+    paths = _orphan_paths_of_kinds(metadata=17, data=5, other=3)
+    lake.orphans[OBS_STATUS.full_name] = paths
+    caplog.set_level(logging.INFO, logger=lake_maintenance.__name__)
+
+    # WHEN the list_orphans job runs
+    lake_maintenance.list_orphans(_ctx())
+
+    # THEN exactly 20 of the 25 paths appear in the log
+    messages = [r.getMessage() for r in caplog.records]
+    logged = [p for p in paths if any(p in m for m in messages)]
+    assert len(logged) == 20
