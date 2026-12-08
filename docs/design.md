@@ -39,8 +39,8 @@ flowchart LR
     DW --> ML
     ML -->|모델 파일| RAW
     ML -->|예측 테이블| DB
-    DB --> SRV[FastAPI 조회 API<br/>eonje-api]
-    SRV -->|Cloudflare Tunnel| WEB[웹 프론트<br/>지도 + 히트맵]
+    DB --> SRV[Django 조회 API<br/>eonje-api]
+    SRV -->|Cloudflare Tunnel| WEB[Next 웹<br/>지도 + 히트맵]
     RAW -.->|탐색| DUCK[Jupyter + DuckDB · PyIceberg]
     DW -.->|탐색| DUCK
 ```
@@ -79,7 +79,8 @@ DuckDB·PyIceberg는 원본과 Iceberg 테이블을 복사 없이 읽는 탐색�
   | `eonje-collector` | `docker/tasks/collector/` | python:3.11-slim + uv + eonje (httpx, pyarrow, s3fs) | `fetch_*` |
   | `eonje-spark` | `docker/tasks/spark/` | Spark + PySpark + eonje + s3a·JDBC jar | Spark 드라이버(태스크), master, worker 공용 — 명령만 다름. Spark·Python 버전이 자동으로 일치 |
   | `eonje-ml` | `docker/tasks/ml/` | eonje + LightGBM 등 | 학습·배치 추론 (9단계) |
-  | `eonje-api` | `docker/api/` | eonje + FastAPI | 조회 API |
+  | `eonje-api` | `docker/api/` | Django + DRF | 조회 API, 관리 화면 |
+  | `eonje-web` | `docker/web/` | Node + Next | 웹 화면 (서버에서 그려 내보낸다) |
 
 - 태스크는 `DockerOperator(image="<EONJE_IMAGE_REPO>-<runtime>:<EONJE_IMAGE_TAG>", command=["<job>", "--run-id", "{{ run_id }}", "--run-after", "{{ dag_run.run_after.isoformat() }}"])`. 이미지 진입점이 `python -m eonje.cli`라 명령에는 job과 인자만 준다. `--run-after`(ISO 8601, 오프셋 필수)가 수집 시각과 날짜 파티션을 정하므로 둘 다 필수다
   - `@task.docker`가 아니라 `DockerOperator`인 이유: `@task.docker`는 DAG 파일의 Python 함수를 직렬화해 컨테이너에서 실행한다. 우리 태스크는 이미지 안의 `eonje` 패키지와 CLI를 그대로 실행하므로 이미지 + 명령을 받는 `DockerOperator`가 맞다 (2026.10.31)
@@ -146,19 +147,19 @@ eonje/
       sessions.py         # 열린 세션 + 새 전이 → 세션 행 (3으로 들어오면 열고 나가면 닫는다)
       aggregate.py        # 점유·비정상·품질 지표
     codes/                # 코드표 (버전별 YAML) + 로더
-  api/                    # FastAPI. 집계·예측 테이블 read-only. eonje.storage.models를 그대로 조회
+  api/                    # Django + DRF. 서빙 테이블(마트)의 주인: 모델·마이그레이션. 파이프라인 테이블은 읽기만 한다. eonje 패키지와 서로 import하지 않고 Postgres 테이블로만 만난다
   dags/                   # 얇은 DAG. DockerOperator로 eonje.cli 호출만. 패키지가 아닌 폴더(__init__.py 없음). 개발 PC는 마운트, 운영은 GitDagBundle
     ev_master_daily.py
     ev_status_10min.py
     ev_transform_10min.py # 4단계 (분리 후보, 7장)
-    ev_aggregate_hourly.py
+    ev_aggregate_daily.py
     lake_maintenance_daily.py
   docker/
     tasks/collector/Dockerfile
     tasks/spark/Dockerfile
     tasks/ml/Dockerfile   # 9단계
     api/Dockerfile
-  web/                    # 프론트 (후순위)
+  web/                    # Next (TypeScript). API만 호출하고 로직은 없다
   docs/                   # 이 문서들
   infra/
     compose.node-a.yaml   # 상시 노드: airflow, postgres, seaweedfs, spark master·worker, eonje-api, cloudflared. 개발 PC도 이것을 사용
@@ -275,8 +276,8 @@ flowchart TB
 | 예측 | LightGBM, 생존분석 등 표 데이터 모델 | 주 1회 학습(B), 매시 배치 추론 → 예측 테이블. 서빙은 테이블 조회만 (10장) |
 | 자연어 요약 | 외부 LLM API | 자체 호스팅 안 함. 생성한 문장만 저장 |
 | 분석 | Jupyter + DuckDB, PyIceberg | 원본 Parquet·Iceberg 테이블 탐색·검증. 변환·서빙 경로에는 안 씀 |
-| API | FastAPI, pydantic v2, uvicorn | `/v1/` 버전 고정. 응답 스키마 = 프론트·모바일 공통 계약 |
-| 프론트 | React + TypeScript + Vite | 정적 SPA. API만 호출, 로직 없음. 배포 방식은 미결(12장) |
+| API | Django, Django REST framework | `/v1/` 버전 고정. 응답 스키마 = 웹·모바일 공통 계약. 선택 이유는 9장 |
+| 프론트 | Next (React + TypeScript) | 공개 페이지는 서버에서 그린다(검색 노출). API만 호출, 로직 없음. 배포 방식은 미결(12장) |
 | 지도 | Kakao Maps JS SDK | 국내 지도 품질·무료 쿼터. 모바일은 네이티브 SDK로 교체, 데이터는 동일 |
 | 차트 | Apache ECharts | 히트맵 내장. 7×24 격자 |
 | 공개·TLS | Cloudflare Tunnel + Cloudflare DNS (무료 플랜) | 포트포워딩·고정 IP·인증서 관리 없음. 집 IP 비노출, 기본 DDoS 방어 |
@@ -460,8 +461,9 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 | `ops.api_call_log` | `id` (PK), 인덱스 `called_at` | 추가만 | EvCharger API HTTP 시도 1회 = 1행 (재시도 포함, 일일 한도 계산 기준). `called_at`, `job`, `run_id`(Airflow 원문), `operation`, `page_no`, `attempt`, `params`(JSONB, serviceKey 제외), `http_status`, `result_code`, `total_count`, `elapsed_ms`. 지금은 기본 스키마에 있다 (아래) |
 | `ops.transform_watermark` | `task` | 태스크가 자기 쓰기를 커밋한 뒤 갱신 | 변환 태스크별로 처리한 마지막 원본 run (`collected_at`, `run_key`). 더 뒤의 run으로만 갱신된다(뒤로 가지 않는다). `run_key`는 `"C"` 콜레이션이라 DB의 비교 순서가 Python·Spark의 코드포인트 순서와 같다. 지금은 기본 스키마에 있다 (`transform_watermark`, `storage/postgres/watermark.py`, 아래). 7장 |
 | `ops.quality_metrics` | `metric, at` | 추가만 | 결측 구간, 불일치 비율, 미지 코드 수, 페이징 드리프트 |
-| `mart.agg_occupancy_hourly` | `stat_id, charger_id, dow, hour` | 구간 삭제 후 재계산 | 점유율(충전중 비율), 관측 수, 세션 수, 평균 세션 길이 |
-| `mart.agg_station_hourly` | `stat_id, dow, hour` | 구간 삭제 후 재계산 | 충전소 단위 (충전기 합산) |
+| `mart.agg_occupancy_hourly` | `stat_id, charger_id, dow, hour` | 하루 한 번 전체 재계산 | 최근 N주(기본 4)의 요일×시간 칸마다: 점유된 시간, 볼 수 있었던 시간, 볼 수 있었던 주 수, 세션 수, 평균 세션 길이. 점유율 = 점유된 시간 ÷ 볼 수 있었던 시간 |
+| `mart.agg_station_hourly` | `stat_id, dow, hour` | 하루 한 번 전체 재계산 | 충전소 단위 (충전기의 시간을 합산해서 나눈다. 충전기 점유율의 평균이 아니다) |
+| `mart.station`·`mart.charger` | `stat_id` / `stat_id, charger_id` | 하루 한 번 통째로 교체 | 서빙하는 지역의 충전소·충전기 정보 (이름, 주소, 좌표, 운영기관, 타입, 출력). 차원(`core.dim_*`)의 현재 버전을 복사한 것이다. API는 Postgres만 읽는데 차원은 Iceberg에 있어서 둔다 |
 | `mart.agg_abnormal` | `stat_id, charger_id` | 매시 재계산 | 비정상 상태(1·4·5·9) 시작 시각, 지속 일수 |
 | `mart.pred_*` | 대상별 | 매시 재계산 | 배치 추론 결과. API는 이 테이블만 읽음 (9단계) |
 | `ops.ml_model` | `name, version` | 추가 | 모델 파일 경로(SeaweedFS), 학습 구간, 정확도, 운영 버전 여부 (9단계) |
@@ -475,6 +477,14 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 - 멱등성: 정제는 중복 키 무시, 전이는 키 기준 추가(같은 키면 무시), 세션은 `MERGE`, 마트는 구간 재계산. 변환 워터마크는 태스크마다 따로 둔다 (7장). 모든 계층은 아래 계층에서 다시 만들 수 있다 (원본 → `stg` → `core` → `mart`)
 
 관측과 세션은 전국 기준으로 쌓고, 집계와 서빙은 설정된 지역(처음엔 서울)만. 나중에 전국으로 열 때 백필 가능.
+
+**마트 규칙 (2026.12.08 확정, 구현은 6단계).**
+- **마트 테이블의 주인은 Django다** (모델·마이그레이션, 9장). 표의 이름과 컬럼은 방향이고 구현하면서 확정한다. Spark는 JDBC로 쓴다. 파이프라인 테이블(`api_call_log`·`transform_watermark`·`charger_state`)은 SQLAlchemy·Alembic에 그대로 둔다
+- **점유율은 관측 수가 아니라 시간으로 잰다.** 상태 변경분은 바뀐 충전기만 알려 주므로 관측 수의 비율은 자주 바뀌는 충전기를 더 많이 센다. 그래서 세션(7장)이 차지한 시간을 쓴다. 재는 것은 충전이 아니라 점유다
+- **지금 차원에 있는 충전기만 집계한다.** 마스터에 없는 충전기는 위치·출력을 몰라 보여 줄 수 없고, 닫히지 않는 세션을 남긴다 (7장 "검증"). 차원의 현재 버전과 조인하면 둘 다 빠진다
+- **긴 세션은 그대로 넣는다.** 완속 세션의 4.9%가 하루를 넘는데 실제 점유인지 가릴 수 없다. 임의로 자르지 않는다. 화면에 점유 기준임을 밝힌다
+- **패턴은 하루 한 번 다시 계산한다.** 4주 평균은 한 시간 사이에 거의 바뀌지 않는다. "지금 상태"(FR-08·09)는 집계가 아니라 `charger_state`에서 읽는다 (10분마다 갱신)
+- **"부족"은 볼 수 있었던 주 수로 정한다** (기본 2주 미만, 설정값). 2주는 근거 없이 고른 출발값이다. 실제 히트맵을 보고 고친다 (12장)
 
 ## 7. DAG 구성
 
@@ -499,7 +509,7 @@ KST 03:11 (cron `11 18 * * *`, UTC). 한도가 리셋된 직후라 예산이 넉
 
 2단계에서는 이 태스크 하나다. 수집 DAG의 태스크는 쪼개지 않는다: 페이지별 태스크는 페이지 사이 간격이 컨테이너 기동만큼 벌어져 드리프트가 커지고, 재시도는 클라이언트(페이지 단위)와 멱등 재실행으로 충분하다. 수집 후 검증·품질 지표 태스크는 4단계에서 뒤에 붙인다.
 
-> **7장의 아래 세 DAG(`ev_transform_10min`, `ev_aggregate_hourly`, `lake_maintenance_daily`)는 초안이다.** 방향(워터마크, 쓰기 순서, 테이블 역할)만 정하고, 세부 규칙은 4단계 이후 구현과 테스트로 확정한다. `ev_transform_10min`의 `dedupe_load_obs`만 확정했다 (2026.11.23). `lake_maintenance_daily`는 구현했다 (2026.12.07). 운영에서의 측정은 첫 실행 뒤에 적는다 (12장).
+> **7장의 아래 세 DAG(`ev_transform_10min`, `ev_aggregate_daily`, `lake_maintenance_daily`)는 초안이다.** 방향(워터마크, 쓰기 순서, 테이블 역할)만 정하고, 세부 규칙은 4단계 이후 구현과 테스트로 확정한다. `ev_transform_10min`의 `dedupe_load_obs`만 확정했다 (2026.11.23). `lake_maintenance_daily`는 구현했다 (2026.12.07). 운영에서의 측정은 첫 실행 뒤에 적는다 (12장).
 
 ### `ev_transform_10min` (4단계. 매시 5·15·25…분)
 1. `dedupe_load_obs` (S, pool `spark`) — 미처리 원본 run(delta·full)을 타입 변환, run 안 중복 제거 후 `stg.obs_status` 적재 (`source=delta|full`). **구현 완료(2026.11.23)**, 세부는 아래 "관측 적재"
@@ -607,10 +617,16 @@ KST 03:11 (cron `11 18 * * *`, UTC). 한도가 리셋된 직후라 예산이 넉
 
 수집 DAG 뒤에 붙이지 않고 별도 DAG로 둔다 (2026.11.23 확정). 변환은 워터마크라 이번 수집이 skipped여도 밀린 run을 처리해야 하는데, 같은 DAG면 skip이 뒤로 전파된다(`trigger_rule="none_failed"`로 우회해야 함). 별도 DAG면 수집과 변환이 서로 막지 않는다. 실행은 자체 10분 스케줄이다 (위 "관측 적재"). 1~3을 한 Spark 앱(드라이버 컨테이너 하나)으로 묶을지는 전이와 세션을 만든 뒤 소요 시간을 재 보고 정한다.
 
-### `ev_aggregate_hourly` (매시)
-1. `agg_occupancy` (S) — `stg.obs_status`(관측·결측 판정)와 `core`(세션·전이) + 디멘션 → `mart.agg_occupancy_hourly`·`agg_station_hourly` (구간 삭제 후 재계산). **구간의 끝은 변환 워터마크(`derive_transitions`·`upsert_sessions` 중 이른 쪽)까지**이고, 지난 실행 이후 워터마크가 지나간 구간만 다시 계산한다. 아직 변환되지 않은 최근 구간을 '모름'으로 확정하지 않기 위해서다
-2. `agg_abnormal` (S) — `mart.agg_abnormal` 갱신
-3. `quality_metrics` (S) — 결측 구간, 불일치 비율, 미지 코드 수, 페이징 드리프트 → `ops.quality_metrics`
+### `ev_aggregate_daily` (1일 1회, 초안)
+
+초안은 매시간이었다. 패턴이 4주 평균이라 하루 한 번으로 바꿨다 (2026.12.08, 6장 "마트 규칙"). 시각과 세부는 구현하면서 정한다.
+
+1. `agg_occupancy` (S) — `core.fact_session` + 차원의 현재 버전 → `mart.agg_occupancy_hourly`·`agg_station_hourly`. 어제까지의 최근 N주를 통째로 다시 계산한다. **변환 워터마크(`derive_transitions`·`upsert_sessions` 중 이른 쪽)가 어제의 끝을 지난 뒤에만 돈다.** 아직 변환되지 않은 구간을 "비어 있음"으로 세지 않기 위해서다
+2. `copy_dims` (S) — 서빙 지역의 충전소·충전기 정보를 `mart.station`·`mart.charger`로 복사
+3. `agg_abnormal` (S) — `mart.agg_abnormal` 갱신. 기준이 "3일 이상 지속"이라 하루 한 번으로 충분하다
+4. `quality_metrics` (S) — 결측 구간, 불일치 비율, 미지 코드 수, 페이징 드리프트 → `ops.quality_metrics`
+
+"볼 수 있었던 시간"을 무엇으로 판정할지는 아직 정하지 않았다 (12장). 수집 run이 있었던 10분 구간을 세는 방향이다.
 
 ### `lake_maintenance_daily` (1일 1회, 04:30 KST 무렵)
 
@@ -801,7 +817,18 @@ compose로 시작하고 B 추가 시 k3s를 다시 검토한다 (2026.10.22 결�
 
 ## 9. 서빙 (초안)
 
-FastAPI. 집계·예측 테이블만 읽는다. `/v1/` 접두. 충전소 상세는 호출 1회로 상세 화면 전체(요구사항 FR-04~09)를 받는다.
+**Django + Django REST framework** (2026.12.08 확정). 초안은 FastAPI였다. 바꾼 이유:
+- 공개해서 계속 운영하고, 계정·관심 충전소·알림처럼 사용자에 묶이는 기능이 이어진다 (요구사항 2·3단계). 사용자·로그인·권한이 기본으로 있다
+- 운영 화면(요구사항 4.9)을 관리 화면으로 바로 쓴다. 수집 기록·워터마크·충전기 상태를 읽기 전용으로 올린다
+- 1단계 API만 보면 FastAPI가 가볍다. 집계 테이블을 읽는 조회 몇 개가 전부다. 그 차이보다 위의 둘이 크다고 봤다
+
+경계:
+- **Django가 주인인 것**: 마트 테이블(6장), 나중의 계정·관심 충전소·알림 요청. 모델과 마이그레이션이 `api/`에 있다
+- **읽기만 하는 것**: 파이프라인 테이블. Django에서는 관리하지 않는 모델(`managed = False`)로 본다. 스키마는 SQLAlchemy·Alembic이 정한다
+- **`eonje/`와 `api/`는 서로 import하지 않는다.** 둘은 Postgres 테이블로만 만난다. `eonje/`가 Airflow를 모르는 것과 같은 규칙이다
+- 감수하는 것: 마이그레이션 도구가 둘이 된다. 스키마를 나눌 때 Django의 방식에 맞춰야 한다 (12장)
+
+API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는 호출 1회로 상세 화면 전체(요구사항 FR-04~09)를 받는다. 1단계는 인증 없이 열고, 인증 헤더가 들어갈 자리를 비워 둔다.
 
 - `GET /v1/stations?zscode=&kind=&bbox=` — 충전소 목록 + 현재 시간대 점유율
 - `GET /v1/stations/{stat_id}` — 상세 화면 전체: 기본 정보, 요약 지표, 히트맵, 비는 시간대, 충전기 목록
@@ -809,7 +836,10 @@ FastAPI. 집계·예측 테이블만 읽는다. `/v1/` 접두. 충전소 상세�
 - `GET /v1/abnormal?zscode=&min_days=` — 장기 비정상 충전기
 - `GET /v1/stats?by=kind|zscode|busi&dow=&hour=` — 단면 통계
 
-프론트는 지도 + 히트맵. 나중에.
+**웹은 Next** (2026.12.08 확정). 초안은 정적 SPA(React + Vite)였다. 충전소 상세 페이지는 계정 없이 누구나 보고, 들어오는 길이 검색과 링크 공유다. 그래서 공개 페이지는 서버에서 그려 내보낸다: 충전소마다 고유한 주소, 페이지별 제목·설명, 사이트맵, 링크 미리보기. 로그인 뒤의 계정 페이지는 브라우저에서 그려도 된다. Node 서버가 하나 늘어난다.
+
+**계정(2단계)은 소셜 로그인만 둔다.** 비밀번호를 저장하지 않는다 (FR-50). 첫 번째는 카카오다. 로그인은 Django가 맡고 Next에는 계정을 두지 않는다. 계정이 두 곳에 생기면 모바일 앱이 붙을 때 꼬인다. 각 서비스의 앱 등록에는 서비스 주소와 개인정보 처리방침이 필요하므로 1단계를 공개한 뒤에 한다.
+
 
 ## 10. 예측 (ML)
 
@@ -831,8 +861,8 @@ FastAPI. 집계·예측 테이블만 읽는다. `/v1/` 접두. 충전소 상세�
 | 3 | ~~첫 작업: 호환성 확인~~ **완료(2026.11.03, 11/11, 8.2)**. ~~Spark 도입(A에 master·worker, `storage/lake/spark.py`, `iceberg` 스키마, `spark-check`)~~ **완료(2026.11.05, 8.2)**. ~~`storage/lake/iceberg.py` + `ensure-iceberg-tables`(`core.dim_station`·`dim_charger`·`dim_date` 생성, 배포 단계)~~ **완료(2026.11.09)**. ~~`fetch-master` + `ev_master_daily`(수집), 수집 잡 직렬화(pool `evcharger_api`)~~ **완료(2026.11.09)**. ~~`load_dims`(`core.dim_station`·`dim_charger` SCD2, `transform_watermark`, `ev_master_daily`의 두 번째 태스크, pool `spark`)~~ **완료(2026.11.15)**. ~~`dim_date`(공휴일은 특일 정보 API, 잡 `load-dim-date`, `ev_master_daily`의 독립 태스크)~~ **완료(2026.11.15)** | fetch Python, load Spark | A |
 | 4 | ~~관측 (`stg.obs_status`, 잡 `dedupe-load-obs`, DAG `ev_transform_10min`)~~ **완료(2026.11.23)**. ~~전이 (`core.evt_transition`, `charger_state`, 잡 `derive-transitions`, 같은 DAG의 두 번째 태스크)~~ **완료(2026.12.01)**. ~~세션 (`core.fact_session`, 잡 `upsert-sessions`, 같은 DAG의 세 번째 태스크)~~ **완료(2026.12.06)**. 이어서 `lake_maintenance_daily`, 품질 지표. 며칠치 데이터로 검증 (전이 누락률, 세션의 손실 크기) | Spark | A |
 | 5 | 예산 관리자 고도화, 스냅샷 보정, 백필 | Spark | A → 신호가 보이면 B 추가 |
-| 6 | 집계 + API (`eonje-api`) | Spark / FastAPI | A (+B worker) |
-| 7 | 프론트 (개발 PC와 Tailscale 안에서 API에 붙여 확인) | — | A |
+| 6 | 집계 + API (`eonje-api`) | Spark / Django | A (+B worker) |
+| 7 | 프론트 (`eonje-web`. 개발 PC와 Tailscale 안에서 API에 붙여 확인) | Next | A |
 | 8 | 서비스 공개: FE 배포 방식 결정(12장), 도메인, Cloudflare Tunnel, 출처 표기, 운영자 알림 | — | A |
 | 9 | 예측 (베이스라인 → 모델) | Spark 피처 + LightGBM | 피처 A+B, 학습 B |
 
@@ -846,7 +876,7 @@ FastAPI. 집계·예측 테이블만 읽는다. `/v1/` 접두. 충전소 상세�
 - 운영계정 전환 시점과 요건 (서비스 URL 필요 여부)
 - 공공누리 유형과 출처 표기 문구
 - 도메인 (`eonje.kr` 등 확인)
-- FE 배포: Cloudflare Pages(정적 SPA를 CDN에, API는 `api.` 서브도메인으로 Tunnel, CORS 필요) vs A에서 nginx로 정적 파일 + `/v1` 라우팅
+- 웹 배포: Next 서버를 A의 컨테이너로 돌리고 Cloudflare Tunnel로 여는 방식 vs 외부 호스팅. 서버에서 그린 페이지를 얼마 동안 캐시할지 (집계가 하루 한 번 바뀐다). API를 같은 도메인의 `/v1`로 둘지 `api.` 서브도메인으로 둘지 (CORS, 쿠키)
 - DAG에 이미지 태그를 전달하는 방식 (Airflow Variable vs DAG 내 상수) — 2단계 CD 설계 때
 - 공식 Airflow 이미지에 git provider 포함 여부 (없으면 얇은 이미지)
 - 오프사이트 백업 대상 (R2 vs B2)
@@ -857,10 +887,10 @@ FastAPI. 집계·예측 테이블만 읽는다. `/v1/` 접두. 충전소 상세�
 - `now_ts`로 세션 나누고 잇기: 상태가 3인 채로 `now_ts`가 바뀌면 나누고(연달아 꽂은 세션, 필드 세션의 16~19%), 9를 거쳐 돌아왔는데 `now_ts`가 같으면 잇는다(세션의 1%). 두 문제의 답이 같다. 필드를 믿을 수 있는 기관부터 적용한다 (7장 "세션")
 - 충전 시각 컬럼(`now_ts`·`last_te`에서 온 충전 시작·종료): 점유와 충전의 차이를 보려면 필요하다 (완충 후 방치, FR-47). `last_te`가 낡아 보였던 것은 끝난 충전이 필드에 늦게 나타나는 기관이 많아서다 (4장). 기관별로 필드의 뜻을 분류한 뒤에 한다
 - 점유의 끝이 충전의 끝보다 한참 늦은 것(그 밖 기관 95% 값 735분)이 방치인지 보고 지연인지. 충전기 종류(완속·급속)별로 나눠 보면 가려진다 → 나눠 봤다 (2026.12.08, 7장 "검증"): 점유 시간 중간값이 완속 562분, 급속 35분이다. 긴 점유는 완속에서 나온다. 방치라는 해석과 맞지만 보고 지연을 배제한 것은 아니다
-- **집계와 서빙에 쓰는 충전기의 범위 (버전 1 전에 정한다).** 제안: 지금 차원(`dim_charger`의 현재 버전)에 있는 충전기만 쓴다. 마스터에 없는 충전기의 닫히지 않는 세션(약 485건, 계속 쌓인다)이 집계에서 빠지고, 세션을 억지로 닫는 규칙이 필요 없다. 마스터에 한 번도 나오지 않는 충전기 1,935대가 무엇인지(새로 생긴 것, 삭제된 것, API 사이의 불일치)는 아직 모른다 (7장 "검증")
-- 세션의 긴 꼬리 다루기: 완속의 4.9%가 하루를 넘는다. 집계에서 그대로 둘지, 상한을 둘지, 따로 표시할지. 6단계에서 정한다
-- Postgres 스키마 나누기(`ops`·`mart`): 6단계에서. DB 테스트 하네스(임시 스키마 + `search_path`)를 함께 고쳐야 한다 (6장)
-- 서빙 프레임워크: FastAPI(9장의 지금 설계) 또는 Django. 1단계 API는 집계 테이블을 읽기만 해서 FastAPI가 맞지만, 계정·관심 충전소(2단계)와 운영 화면에는 Django의 기본 기능이 쓸모 있다. 백엔드를 둘로 나누지는 않는다. Django로 가면 집계 테이블의 주인을 Django로 한다(모델·마이그레이션). Spark는 JDBC로 쓰므로 집계 테이블에 SQLAlchemy 모델이 필요 없어 모델이 두 벌이 되지 않는다. 파이프라인의 기존 테이블(`api_call_log`·`transform_watermark`·`charger_state`)은 SQLAlchemy·Alembic에 그대로 둔다. 남는 비용은 마이그레이션 도구가 둘이 되는 것과, 스키마 나누기를 Django의 `search_path` 방식에 맞춰야 하는 것이다. 6단계에서 집계 테이블을 만들기 전에 정한다
+- 마스터에 한 번도 나오지 않는 충전기 1,935대가 무엇인지 (새로 생긴 것, 삭제된 것, 두 API 사이의 불일치). 집계에서는 빠진다 (6장 "마트 규칙"). 세션 테이블에는 닫히지 않는 세션으로 계속 쌓인다 (7장 "검증")
+- "볼 수 있었던 시간"의 판정: 수집 run이 있었던 10분 구간을 세는 방향. 한 시간 중 몇 개가 있어야 그 시간을 봤다고 할지, 마스터만 있고 변경분이 빠진 시간을 어떻게 볼지. 집계 잡을 만들 때 정한다 (7장)
+- "부족" 기준(볼 수 있었던 주 2주 미만)과 집계 기간(4주)의 값: 실제 히트맵을 보고 고친다 (6장)
+- Postgres 스키마 나누기(`ops`·`mart`): 6단계에서. DB 테스트 하네스(임시 스키마 + `search_path`)를 함께 고쳐야 한다 (6장). 마트는 Django가 만들므로 Django 쪽 설정(`search_path`)과 함께 정한다 (9장)
 - 유지보수로 줄어든 디스크: 세션의 옛 버전과 합치기 전 파일은 3일이 지나야 지워진다. 2026.12.10 이후 실행 뒤에 디스크와 SeaweedFS 용량을 재서 "3일을 남기면 옛 버전이 약 7.5GB"라는 계산값을 실제 값으로 바꾼다. 실패한 쓰기가 남긴 데이터 파일을 고아로 찾아 지우는 것도 아직 못 봤다 (`data=`가 0이 아닌 실행). 7장 `lake_maintenance_daily`
 - 셔플 조각 수(`spark.sql.shuffle.partitions`, 기본 200): 전이 계산의 평소 회차와 Spark 테스트에서 작은 데이터를 200조각으로 나눠 돈다. 줄였을 때 평소 회차와 하루치 묶음(약 250만 행)이 각각 어떻게 되는지 재고 정한다 (7장 "전이 계산")
 - Spark 앱별 자원(`spark.executor.memory`, `spark.cores.max`): 지금은 지정하지 않아 기본값으로 돈다(executor 1g, worker의 코어 전부). 차원 적재(52만 행)는 이대로 충분했다. 관측 적재도 하루치 묶음(원본 203만 행)까지 힙 1g로 돌았다 (로컬 측정, 7장). 8.2의 3g 요청은 전이·세션 변환에서 측정하고 정한다
