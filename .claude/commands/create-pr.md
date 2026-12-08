@@ -24,7 +24,7 @@ Create a pull request for the current branch following the project's Git & PR co
 3. **Draft PR content** based on the diff and commits:
    - **Title**: Conventional Commits format `<type>(<scope>): <short description>`
      - `type`: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `build`, `ci`, `perf`, `style`
-     - `scope`: `client`, `budget`, `storage`, `transform`, `codes`, `cli`, `api`, `dags`, `infra`, `web`, or omitted for project-wide
+     - `scope`: `client`, `budget`, `storage`, `transform`, `codes`, `cli`, `backend`, `dags`, `infra`, `web`, or omitted for project-wide
      - Breaking changes: add `!`
    - **Description**: use the template below
 

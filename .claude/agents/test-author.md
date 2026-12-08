@@ -48,7 +48,7 @@ Procedure:
    - files you could not run, each with the reason, and the command for the user to run them
 
 Hard rules:
-- You edit files under `tests/` only. Never modify `eonje/`, `api/`, `dags/`, `infra/`, or docs. If the code needs a change to be testable, describe it; do not make it.
+- You edit files under `tests/` only. Never modify `eonje/`, `backend/`, `dags/`, `infra/`, or docs. If the code needs a change to be testable, describe it; do not make it.
 - No network, no real DB in unit tests. Mock `httpx` at the transport level; mock DB access at the `storage/postgres/db.py` boundary.
 - No test relies on wall-clock time; pass timestamps explicitly or freeze them.
 - Do not test ruff-enforced style or type hints.
