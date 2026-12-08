@@ -5,7 +5,7 @@
 `eonje` (언제충전) is a Python 3.11 project managed by **uv**.
 It collects EV charger status from the Korean public API (한국환경공단 EvCharger), stores raw responses,
 derives occupancy history with Spark into Iceberg tables on SeaweedFS (the DW), and serves aggregated patterns from
-Postgres through a Django REST service (`api/`) and a Next web app (`web/`).
+Postgres through a Django REST service (`backend/`) and a Next web app (`web/`).
 Design: `docs/design.md`. Requirements: `docs/requirements.md`. Read both before changing structure.
 
 ## Architecture
@@ -45,11 +45,11 @@ eonje/        # Pure Python package. Never imports airflow.
   transform/  # Pure functions. Spark DataFrame in -> DataFrame out. No I/O. (dates.py is plain Python, no Spark.)
               #   text.py holds the raw-string cleanup shared by dims.py and observations.py.
   codes/      # Versioned code tables (YAML) + loader
-api/          # Django + DRF. Owns the serving (mart) tables: models and migrations. Reads pipeline tables as unmanaged models.
+backend/      # Django + DRF. Owns the serving (mart) tables: models and migrations. Reads pipeline tables as unmanaged models.
 web/          # Next (TypeScript). Calls the API only; no business logic.
 dags/         # Thin Airflow DAGs (a plain folder, no __init__.py). DockerOperator running eonje.cli in a runtime image;
               #   EONJE_* settings are read at execution time and passed as private_environment. GitDagBundle in prod.
-docker/       # One Dockerfile per runtime image: tasks/collector, tasks/spark, tasks/ml, api, web
+docker/       # One Dockerfile per runtime image: tasks/collector, tasks/spark, tasks/ml, backend, web
 infra/        # compose.node-a.yaml, compose.node-b.yaml, postgres/init.sh, migrations/ (Alembic), .env.example
 tests/        # unit/ (no Airflow, no network, no JVM), db/ (`db` marker, needs Postgres), spark/ (`spark` marker, runs
               #   inside the eonje-spark image: transform, storage/lake, load flows), fixtures/ (real API responses, keys removed)
@@ -58,12 +58,15 @@ docs/         # design.md, requirements.md
 
 ## Boundary Rules
 
-- **Airflow is known only in `dags/` and `docker/airflow/eonje_airflow/`.** `eonje/` and `api/` never import `airflow`.
+- **Airflow is known only in `dags/` and `docker/airflow/eonje_airflow/`.** `eonje/` and `backend/` never import `airflow`.
   DAG files import only `airflow`, stdlib, and `eonje_airflow` (shared DAG code such as `EonjeTask`, baked into the
   Airflow image so imports resolve the same with the dev folder mount and the prod GitDagBundle). They read env vars
   directly and never import `eonje`. `eonje_airflow` only grows: never remove or rename a name in it, because a rollback
   starts the old Airflow image while GitDagBundle still serves the new DAGs.
-- **`eonje/` and `api/` never import each other.** They meet only in Postgres tables. `eonje/` never imports Django.
+- **`eonje/` and `backend/` never import each other.** They meet only in Postgres tables. `eonje/` never imports Django.
+  `backend/` is its own uv project (`backend/pyproject.toml`, `backend/uv.lock`); its image is built from the
+  `backend/` context, so `eonje/` cannot be in it. Django settings are read in `backend/config/settings.py` only,
+  from `DJANGO_*` env vars (`EONJE_API_*` already means the EvCharger API).
 - **External I/O lives only in `client/` and `storage/`.** `transform/` is pure: no HTTP, no DB, no filesystem.
   SparkSession creation, s3a reads, and JDBC writes belong in `storage/`.
 - **API vocabulary (`statId`, `chgerId`, `stat`, ...) is translated once in `transform/`** (`observations.py` for status
@@ -71,9 +74,9 @@ docs/         # design.md, requirements.md
   names (`stat_id`, `charger_id`, `status_code`). Everything downstream uses internal names only.
 - **Three stores, one role each:** raw Parquet in SeaweedFS (lake; a completed run is immutable), Iceberg `stg`/`core` on SeaweedFS
   (DW: observations, facts, SCD2 dimensions), Postgres `mart`/`ops` (serving aggregates, current state, call log,
-  quality metrics). `api/` reads Postgres only.
+  quality metrics). `backend/` reads Postgres only.
 - **One schema source per store.** Postgres: `storage/postgres/models.py` for the pipeline tables
-  (Alembic autogenerates from it); Django models and migrations in `api/` for the serving (mart) tables, which Spark
+  (Alembic autogenerates from it); Django models and migrations in `backend/` for the serving (mart) tables, which Spark
   writes over JDBC. Iceberg: `storage/lake/iceberg.py`, applied by an idempotent job (`CREATE TABLE IF NOT EXISTS`, add missing
   columns) — never Alembic. Alembic ignores the `iceberg` catalog schema.
 - **Bulk loads never use `session.add` per row.** Postgres: Spark writes a JDBC staging table, then
@@ -170,8 +173,10 @@ docs/         # design.md, requirements.md
 ## Runtime & Deployment
 
 - Images per runtime under `docker/`; image name = folder name (`eonje-collector`, `eonje-spark`, `eonje-ml`,
-  `eonje-api`, `eonje-web`).
-  Same entrypoint everywhere: `python -m eonje.cli <job> --run-id <id> --run-after <iso8601>`. Airflow's image never contains eonje or Spark.
+  `eonje-backend`, `eonje-web`).
+  Same entrypoint for every task image: `python -m eonje.cli <job> --run-id <id> --run-after <iso8601>`. Airflow's image never contains eonje or Spark.
+  `eonje-backend` runs gunicorn on port 8000. Its compose service sits behind the `backend` profile and the image is
+  not published until the read API ships (design.md section 9).
 - Images are pushed to GHCR tagged with the git sha. **No code on servers**: a node holds only `compose.yaml`, `.env`,
   and volumes; nobody runs `git pull` or `pip install` there. DAGs reach Airflow via GitDagBundle tracking the `deploy` ref, which CD moves after images are pushed.
 - Node A (always on): Airflow, Postgres, SeaweedFS (S3), collector, API, cloudflared, Spark master (+worker until B).
