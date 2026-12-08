@@ -10,6 +10,7 @@ expire까지 가야 준다.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -33,6 +34,12 @@ class Expired(NamedTuple):
     data_files: int
     manifest_files: int
     manifest_lists: int
+
+
+class OrphanKinds(NamedTuple):
+    metadata: int
+    data: int
+    other: int
 
 
 def compact(spark: SparkSession, table: IcebergTable, *, before: date) -> Compacted:
@@ -101,11 +108,33 @@ def remove_orphans(
 ) -> tuple[str, ...]:
     """테이블 폴더에 있지만 어느 스냅샷에도 없는 파일을 지우고 그 경로를 돌려준다.
 
-    실패한 쓰기와 재시도가 남긴 파일이다. Iceberg 기본값대로 3일보다 오래된 파일만 대상이다.
-    쓰는 중인 파일을 지우지 않게 하는 여유다. dry_run이면 지우지 않고 경로만 돌려준다.
+    대부분은 옛 metadata.json이다. Iceberg는 커밋마다 하나씩 쓰고 최근 100개만 추적한다.
+    실패한 쓰기와 재시도가 남긴 파일도 여기서 지워진다.
+    Iceberg 기본값대로 3일보다 오래된 파일만 대상이다. 쓰는 중인 파일을 지우지 않게 하는 여유다.
+    dry_run이면 지우지 않고 경로만 돌려준다.
     """
     flag = ", dry_run => true" if dry_run else ""
     rows = spark.sql(
         f"CALL {CATALOG}.system.remove_orphan_files(table => '{table.full_name}'{flag})"
     ).collect()
     return tuple(r["orphan_file_location"] for r in rows)
+
+
+def orphan_kinds(paths: Iterable[str]) -> OrphanKinds:
+    """고아 파일 경로를 Iceberg 테이블 폴더의 어느 쪽에 있었는지로 센다.
+
+    metadata는 `<테이블>/metadata/` 바로 아래의 파일이다 (metadata.json, 매니페스트).
+    data는 `<테이블>/data/` 아래의 파일이다 (파티션 폴더 안의 Parquet). 나머지는 other다.
+    data가 0이 아니면 무엇이 지워졌는지 봐야 한다. 평소에는 실패한 쓰기가 남긴 몇 개뿐이다.
+    """
+    metadata = data = other = 0
+    for path in paths:
+        folders = path.split("/")[:-1]
+        if folders and folders[-1] == "metadata":
+            metadata += 1
+        elif "data" in folders:
+            data += 1
+        else:
+            other += 1
+
+    return OrphanKinds(metadata=metadata, data=data, other=other)
