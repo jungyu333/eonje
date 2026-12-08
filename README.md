@@ -59,6 +59,18 @@ make migrate   # eonje DB에 테이블 생성
 make buckets   # 원본·웨어하우스 버킷 생성 (이미 있으면 그대로 성공)
 ```
 
+- SeaweedFS는 호스트의 8888 포트(filer UI)를 쓴다. Jupyter가 이 포트를 쓰고 있으면 SeaweedFS가 뜨지 못한다.
+  Jupyter를 끄거나 다른 포트로 띄운 뒤 `make up`을 다시 한다
+- 첫 `make up`이 실패했으면 볼륨을 지우고 다시 띄운다. Postgres 초기화 스크립트(`infra/postgres/init.sh`)는
+  데이터 폴더가 비어 있을 때만 돌아서, 실패한 채로 남은 볼륨에서는 다시 돌지 않는다
+
+  ```bash
+  docker compose -f infra/compose.node-a.yaml --env-file .env down -v   # Postgres·SeaweedFS·Airflow 로그·Spark 작업 폴더 볼륨을 모두 지운다
+  make up
+  ```
+
+  **개발 PC에서만 한다.** 운영 노드에서는 금지다: 수집한 원본과 DW가 함께 지워지고, 지나간 수집은 다시 받을 수 없다
+
 **3. 수집 1회**
 
 ```bash
