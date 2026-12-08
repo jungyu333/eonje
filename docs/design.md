@@ -162,7 +162,7 @@ eonje/
   web/                    # Next (TypeScript). API만 호출하고 로직은 없다
   docs/                   # 이 문서들
   infra/
-    compose.node-a.yaml   # 상시 노드: airflow, postgres, seaweedfs, spark master·worker, eonje-api, cloudflared. 개발 PC도 이것을 사용
+    compose.node-a.yaml   # 상시 노드: airflow, postgres, seaweedfs, spark master·worker, eonje-api, eonje-web(A에 둘지는 미결, 12장), cloudflared. 개발 PC도 이것을 사용
     compose.node-b.yaml   # 보조 노드: spark worker, 모니터링, 로컬 백업 (B 추가 시)
     postgres/init.sh      # 첫 기동 시 airflow·eonje DB와 역할 생성. 비밀번호는 .env (compose configs로 주입)
     migrations/           # Alembic — models.py에서 autogenerate, 검토 후 커밋
@@ -211,6 +211,7 @@ flowchart TB
         SM[spark master :7077]
         SWA[spark worker<br/>B 추가 전까지]
         FA[eonje-api]
+        WB[eonje-web<br/>A에 둘지는 미결]
     end
     subgraph B[노드 B · 추가 시 · compose.node-b]
         SWB[spark worker]
@@ -237,7 +238,7 @@ flowchart TB
 ```
 
 - **원칙: 상태를 가진 것(Postgres·SeaweedFS)과 수집 경로·Airflow는 A에만 둔다.** B가 꺼져도 A의 수집은 계속되고, B는 A를 계산·감시·보관하는 보조 노드다. 서비스 배치는 고정 (8.1)
-- **공유기 포트는 열지 않는다.** 공개 트래픽은 Cloudflare Tunnel(나가는 연결)로 `eonje-api`에만, 관리 접근(SSH·Airflow·Spark·SeaweedFS UI·Grafana)은 Tailscale로만
+- **공유기 포트는 열지 않는다.** 공개 트래픽은 Cloudflare Tunnel(나가는 연결)로 `eonje-api`와 `eonje-web`(A에 둔다면)에만, 관리 접근(SSH·Airflow·Spark·SeaweedFS UI·Grafana)은 Tailscale로만
 - 로컬 개발 PC는 `compose.node-a.yaml`을 그대로 쓴다. Spark master·worker도 같은 구성으로 띄워 클러스터 모드를 개발 PC에서 검증한다. 차이는 `.env`뿐
 - **Postgres는 인스턴스 하나, 데이터베이스 둘**(`airflow`, `eonje`)에 역할도 둘. `init.sh`로 첫 기동 시 생성(역할 비밀번호는 `.env`에서 받아 레포에 남지 않음). Airflow 메타DB를 초기화·교체해도 `eonje` DB는 무관하고, 백업은 DB 단위 `pg_dump`
 - 원본 저장소는 **SeaweedFS**(S3 호환, 단일 노드는 `weed server -s3` 컨테이너 하나). `storage/`는 S3 프로토콜만 쓰므로(s3fs 수집, s3a Spark) 다른 S3 호환 저장소로 옮겨도 엔드포인트만 교체. 작은 파일을 큰 볼륨 파일에 묶어 저장해서, run마다 작은 Parquet이 쌓이는 원본에 유리하다
@@ -257,11 +258,12 @@ flowchart TB
 
 [1일 1회]   Iceberg 유지보수 (별도 DAG): 작은 파일 합치기, 오래된 스냅샷·고아 파일 정리
 
-[매시]      변환 워터마크까지의 core·stg.obs_status → mart.agg_occupancy_hourly, agg_station_hourly
+[1일 1회]   변환이 어제의 끝을 지난 뒤, 최근 N주의 core.fact_session → mart.agg_occupancy_hourly, agg_station_hourly
+            차원의 현재 버전 → mart.station, mart.charger
             → mart.agg_abnormal, ops.quality_metrics
 ```
 
-역할: 10분 수집은 **움직임**(변경분), 일 1회 수집은 **전체 모습과 정답지**(마스터 + 보정), 매시 집계는 **사용자용 요약**. 집계는 API 호출 없음.
+역할: 10분 수집은 **움직임**(변경분), 일 1회 수집은 **전체 모습과 정답지**(마스터 + 보정), 일 1회 집계는 **사용자용 요약**. 집계는 API 호출 없음.
 정제·전이·세션·집계는 Spark 태스크이고, 미처리 원본 run을 전부 처리하는 워터마크 방식이라 변환이 멈췄다 살아나도 따라잡는다 (7장).
 
 ## 3. 기술 스택
@@ -473,7 +475,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 | `mart.agg_occupancy_hourly` | `stat_id, charger_id, dow, hour` | 하루 한 번 전체 재계산 | 최근 N주(기본 4)의 요일×시간 칸마다: 점유된 시간, 볼 수 있었던 시간, 볼 수 있었던 주 수, 세션 수, 평균 세션 길이. 점유율 = 점유된 시간 ÷ 볼 수 있었던 시간 |
 | `mart.agg_station_hourly` | `stat_id, dow, hour` | 하루 한 번 전체 재계산 | 충전소 단위 (충전기의 시간을 합산해서 나눈다. 충전기 점유율의 평균이 아니다) |
 | `mart.station`·`mart.charger` | `stat_id` / `stat_id, charger_id` | 하루 한 번 통째로 교체 | 서빙하는 지역의 충전소·충전기 정보 (이름, 주소, 좌표, 운영기관, 타입, 출력). 차원(`core.dim_*`)의 현재 버전을 복사한 것이다. API는 Postgres만 읽는데 차원은 Iceberg에 있어서 둔다 |
-| `mart.agg_abnormal` | `stat_id, charger_id` | 매시 재계산 | 비정상 상태(1·4·5·9) 시작 시각, 지속 일수 |
+| `mart.agg_abnormal` | `stat_id, charger_id` | 하루 한 번 재계산 | 비정상 상태(1·4·5·9) 시작 시각, 지속 일수 |
 | `mart.pred_*` | 대상별 | 매시 재계산 | 배치 추론 결과. API는 이 테이블만 읽음 (9단계) |
 | `ops.ml_model` | `name, version` | 추가 | 모델 파일 경로(SeaweedFS), 학습 구간, 정확도, 운영 버전 여부 (9단계) |
 | `ref_code_*` | 코드, 버전 | 버전 추가 | 상태·충전기타입·지역·시설·기관 코드표. Spark는 JDBC로 읽는다 |
@@ -483,7 +485,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 규칙:
 - 시각: 저장은 UTC, 날짜 파티션과 요일·시간대 계산은 KST
 - 결측: 관측이 없는 구간은 "모름"이다. "비어 있음"이 아니며 점유율 분모에서 뺀다
-- 멱등성: 정제는 중복 키 무시, 전이는 키 기준 추가(같은 키면 무시), 세션은 `MERGE`, 마트는 구간 재계산. 변환 워터마크는 태스크마다 따로 둔다 (7장). 모든 계층은 아래 계층에서 다시 만들 수 있다 (원본 → `stg` → `core` → `mart`)
+- 멱등성: 정제는 중복 키 무시, 전이는 키 기준 추가(같은 키면 무시), 세션은 `MERGE`, 마트는 최근 N주를 통째로 재계산. 변환 워터마크는 태스크마다 따로 둔다 (7장). 모든 계층은 아래 계층에서 다시 만들 수 있다 (원본 → `stg` → `core` → `mart`)
 
 관측과 세션은 전국 기준으로 쌓고, 집계와 서빙은 설정된 지역(처음엔 서울)만. 나중에 전국으로 열 때 백필 가능.
 
@@ -718,7 +720,7 @@ Iceberg는 커밋마다 스냅샷을 하나 만들고, 스냅샷은 그때의 �
 
 | 노드 | 역할 | 올라가는 것 |
 |---|---|---|
-| A (상시) | 수집·저장·지휘·서빙 | Airflow, Postgres, SeaweedFS, 수집 태스크, eonje-api, cloudflared, **Spark master(고정)**, Spark worker(B 전까지), Spark 드라이버(job마다 뜨는 태스크 컨테이너) |
+| A (상시) | 수집·저장·지휘·서빙 | Airflow, Postgres, SeaweedFS, 수집 태스크, eonje-api, eonje-web(A에 둘지는 미결), cloudflared, **Spark master(고정)**, Spark worker(B 전까지), Spark 드라이버(job마다 뜨는 태스크 컨테이너) |
 | B (추가 시) | 계산·감시·보관 | **Spark worker**, **모니터링**(Prometheus·Grafana·Loki·알림), **로컬 백업**(원본 버킷 동기화, `pg_dump`), **모델 학습**(Spark가 아닌 무거운 태스크) |
 
 노드 A 사양: AMD Ryzen 3 4300U (Zen 2, 4코어 4스레드), LPDDR4 16GB(온보드, 증설 불가), M.2 SSD 512GB, 유선 1GbE. Ubuntu Server 26.04 LTS, Docker(로그 로테이션 10m×3), 스왑 8GB(swappiness 10), SSH 키 로그인만, 공유기 DHCP 예약으로 고정 내부 IP. B는 필요해지는 시점의 가격으로 고른다 (로컬 백업을 받으니 SSD 512GB 이상).
@@ -794,7 +796,7 @@ Iceberg는 커밋마다 스냅샷을 하나 만들고, 스냅샷은 그때의 �
 ### 8.4 공개와 접근
 
 - 공유기 포트포워딩 없음. 외부에서 들어오는 포트는 0개
-- 공개: Cloudflare Tunnel. `cloudflared`가 Cloudflare로 나가는 연결을 열어 두고, 요청은 그 터널로 `eonje-api`에 전달. DNS·HTTPS·기본 DDoS 방어·정적 캐시는 Cloudflare(무료 플랜). 도메인은 서비스 공개(8단계) 때 구입
+- 공개: Cloudflare Tunnel. `cloudflared`가 Cloudflare로 나가는 연결을 열어 두고, 요청은 그 터널로 `eonje-api`에 전달 (웹을 A에서 돌리면 `eonje-web`에도. 웹 배포 위치는 미결, 12장). DNS·HTTPS·기본 DDoS 방어·정적 캐시는 Cloudflare(무료 플랜). 도메인은 서비스 공개(8단계) 때 구입
 - 관리: Tailscale. SSH, Airflow·Spark·SeaweedFS UI·Grafana는 tailnet 안에서만. 서버 노드는 키 만료를 끈다
 - SSH: 키 로그인만 (비밀번호·root 로그인 차단)
 

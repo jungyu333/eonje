@@ -59,11 +59,11 @@ docs/         # design.md, requirements.md
 ## Boundary Rules
 
 - **Airflow is known only in `dags/` and `docker/airflow/eonje_airflow/`.** `eonje/` and `api/` never import `airflow`.
-- **`eonje/` and `api/` never import each other.** They meet only in Postgres tables. `eonje/` never imports Django.
   DAG files import only `airflow`, stdlib, and `eonje_airflow` (shared DAG code such as `EonjeTask`, baked into the
   Airflow image so imports resolve the same with the dev folder mount and the prod GitDagBundle). They read env vars
   directly and never import `eonje`. `eonje_airflow` only grows: never remove or rename a name in it, because a rollback
   starts the old Airflow image while GitDagBundle still serves the new DAGs.
+- **`eonje/` and `api/` never import each other.** They meet only in Postgres tables. `eonje/` never imports Django.
 - **External I/O lives only in `client/` and `storage/`.** `transform/` is pure: no HTTP, no DB, no filesystem.
   SparkSession creation, s3a reads, and JDBC writes belong in `storage/`.
 - **API vocabulary (`statId`, `chgerId`, `stat`, ...) is translated once in `transform/`** (`observations.py` for status
@@ -92,7 +92,7 @@ docs/         # design.md, requirements.md
   present) is never fetched again, because the API only serves the last N minutes and a refetch would relabel new data
   and delete the original; only an incomplete run is cleared and fetched again. `stg.obs_status` and `core.evt_transition`: ignore on conflict (facts are append-only; corrections are new rows).
   `core.fact_session`: `MERGE` that inserts missing sessions and closes open ones only (a closed session is never
-  touched again). Aggregates: delete the window, recompute.
+  touched again). Aggregates: once a day, recompute the whole recent window (last N weeks) and replace it.
 - **Transforms keep one watermark per task** (`ops.transform_watermark`). Each task commits its own writes, then its
   own watermark; an upstream task's watermark caps what the downstream task may process.
   Observation loading (`dedupe_load_obs`), transition derivation (`derive_transitions`) and session building
@@ -170,7 +170,7 @@ docs/         # design.md, requirements.md
 ## Runtime & Deployment
 
 - Images per runtime under `docker/`; image name = folder name (`eonje-collector`, `eonje-spark`, `eonje-ml`,
-  `eonje-api`).
+  `eonje-api`, `eonje-web`).
   Same entrypoint everywhere: `python -m eonje.cli <job> --run-id <id> --run-after <iso8601>`. Airflow's image never contains eonje or Spark.
 - Images are pushed to GHCR tagged with the git sha. **No code on servers**: a node holds only `compose.yaml`, `.env`,
   and volumes; nobody runs `git pull` or `pip install` there. DAGs reach Airflow via GitDagBundle tracking the `deploy` ref, which CD moves after images are pushed.
