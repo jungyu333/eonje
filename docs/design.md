@@ -845,7 +845,8 @@ compose로 시작하고 B 추가 시 k3s를 다시 검토한다 (2026.10.22 결�
 골격의 규칙 (2026.12.09):
 - **설정은 `backend/config/settings.py`에서만 읽는다.** 환경 변수 접두사는 `DJANGO_`다 (`DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`). `EONJE_API_`는 EvCharger API 설정이 쓰고 있어 피했다. `DJANGO_SECRET_KEY`가 비어 있으면 시작할 때 멈춘다. `DJANGO_DEBUG`를 켠 개발 환경만 예외다 (고정된 개발용 키로 돈다)
   - 읽는 도구는 `eonje/config.py`와 같은 pydantic-settings다 (`Env` 클래스). 알 수 없는 값(`DJANGO_DEBUG=maybe`)은 꺼짐으로 넘어가지 않고 시작할 때 멈춘다. 빈 값은 없는 것으로 본다
-  - 레포 루트의 `.env`도 읽는다. 개발 PC에서 `manage.py`를 바로 돌릴 때 값을 따로 넘기지 않아도 된다. 이미지에는 그 파일이 없어 환경 변수만 쓴다. 그래서 테스트는 `Env(_env_file=None)`으로 만든다
+  - 레포 루트의 `.env`도 읽는다. 개발 PC에서 `manage.py`를 바로 돌릴 때 값을 따로 넘기지 않아도 된다. 이미지에는 그 파일이 없어 환경 변수만 쓴다. `Env`를 직접 만드는 테스트는 `Env(_env_file=None)`으로 만들어 이 파일을 읽지 않는다. `config.settings`를 import하는 나머지(mypy, `manage.py check`, 뷰 테스트)는 개발 PC에서 이 파일을 읽는다. 그래서 파일에 틀린 값이 있으면 개발 PC의 `make backend-check`만 멈추고, 파일이 없는 CI에서는 재현되지 않는다
+  - `127.0.0.1`은 `DJANGO_ALLOWED_HOSTS`에 없어도 항상 받는다. 컨테이너 헬스체크가 그 주소로 묻기 때문이다. 목록에 공개 도메인만 넣어도 헬스체크가 400으로 실패하지 않는다 (리뷰에서 발견, 2026.12.09)
   - `DJANGO_ALLOWED_HOSTS`는 JSON 목록이다 (`["localhost","127.0.0.1"]`, `EONJE_SERVE_ZCODES`와 같은 표기). 디버그가 꺼진 서버는 목록에 없는 Host에 400을 주므로 비워 두면 `/healthz`도 400이다. compose의 기본값은 `["localhost","127.0.0.1","backend"]`다
 - **골격은 DB를 쓰지 않는다.** `auth`·`admin`처럼 테이블이 필요한 앱을 아직 넣지 않고 `migrate`도 돌리지 않는다. Django 테이블이 지금의 `public`에 생기면 `alembic check`가 모르는 테이블로 보고 실패한다. 스키마를 나누는 것과 한 문제라 마트 테이블 PR에서 함께 정한다. 접속 계정(`eonje` 그대로인지 새 역할인지)도 그때 정한다
 - **유일한 주소는 `GET /healthz`다.** DB 없이 200을 준다. compose 헬스체크와 CI의 이미지 확인이 쓴다

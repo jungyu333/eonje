@@ -69,7 +69,9 @@ docs/         # design.md, requirements.md
   `backend/` is its own uv project (`backend/pyproject.toml`, `backend/uv.lock`); its image is built from the
   `backend/` context, so `eonje/` cannot be in it. Django settings are read in `backend/config/settings.py` only,
   from `DJANGO_*` env vars (`EONJE_API_*` already means the EvCharger API). `DJANGO_ALLOWED_HOSTS` is a JSON list.
-  Backend tests build settings with `Env(_env_file=None)` so the developer's env file never changes a result.
+  Tests that build `Env` themselves pass `_env_file=None` so the developer's env file never changes their result.
+  Everything that imports `config.settings` (mypy, `manage.py check`, view tests) still reads the root env file on
+  a dev PC; CI has none. `127.0.0.1` is always in `ALLOWED_HOSTS` because the container health check asks that host.
   Run backend commands through the `backend-*` make targets: the root environment has no Django, and the targets
   pass the check-only secret key that loading settings needs.
 - **External I/O lives only in `client/` and `storage/`.** `transform/` is pure: no HTTP, no DB, no filesystem.
