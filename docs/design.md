@@ -117,7 +117,7 @@ eonje/
       sessions.py         # core.evt_transition → core.fact_session. 날짜 묶음마다 열린 세션 읽기 → 세션 MERGE → 워터마크
     storage/              # 저장소마다 하위 패키지 하나 (2026.11.05 정리)
       postgres/
-        models.py         # SQLAlchemy ORM 모델 (Postgres 스키마 mart·ops의 단일 출처. Alembic autogenerate 대상)
+        models.py         # SQLAlchemy ORM 모델 (파이프라인 테이블의 단일 출처. Alembic autogenerate 대상. 마트는 backend/mart/models.py)
         db.py             # 엔진·세션
         call_log.py       # api_call_log 기록·조회 (예산 관리자가 읽음)
         watermark.py      # 변환 워터마크 읽기·올리기 (뒤로 가지 않는다)
@@ -184,7 +184,7 @@ eonje/
 - **API 어휘(`statId`, `chgerId`, `stat`…)는 `transform/`에서 내부 어휘(`stat_id`, `charger_id`, `status_code`)로 한 번 번역**하고(상태 변경분은 `observations.py`, 마스터는 `dims.py`), 그 아래로는 내부 어휘만 쓴다. 응답 필드가 바뀌어도 수정 지점은 한 곳.
 - 설정값은 `config.py`에서만 읽는다. DAG 스케줄 간격도 거기서 가져온다 (DAG 파일은 환경변수를 직접 읽음 — eonje import 불가).
 - **`__init__.py`에는 로직을 두지 않는다.** 전부 빈 파일. re-export도 하지 않아 import는 항상 모듈까지 적는다 (`from eonje.cli.app import main`). `__main__.py`는 위임 두 줄만.
-- **스키마의 단일 출처는 저장소마다 하나.** Postgres(`mart`·`ops`)는 `models.py` — 파이프라인 적재와 API 조회가 같은 모델을 쓰고, Alembic이 여기서 만든다. Iceberg(`stg`·`core`)는 `storage/lake/iceberg.py` — Alembic 대상이 아니므로 정의를 코드로 두고 멱등한 생성(`CREATE TABLE IF NOT EXISTS`)·컬럼 추가 잡(`ensure-iceberg-tables`)으로 적용한다. 두 스키마 모두 CD가 배포 때 적용한다 (8.3).
+- **스키마의 단일 출처는 저장소마다 하나.** Postgres는 주인에 따라 둘이다: 파이프라인 테이블은 `storage/postgres/models.py`(Alembic이 여기서 만든다), 마트 테이블은 `backend/mart/models.py`(Django 마이그레이션, 6장). Iceberg(`stg`·`core`)는 `storage/lake/iceberg.py` — Alembic 대상이 아니므로 정의를 코드로 두고 멱등한 생성(`CREATE TABLE IF NOT EXISTS`)·컬럼 추가 잡(`ensure-iceberg-tables`)으로 적용한다. 두 스키마 모두 CD가 배포 때 적용한다 (8.3).
 - 대량 적재: Postgres는 Spark → JDBC 스테이징 테이블 → `INSERT ... ON CONFLICT`, Iceberg는 Spark `MERGE INTO`(키가 있는 테이블은 전부. 단순 `append`는 고유 제약이 없어 재실행 시 중복을 만든다). 행 단위 `session.add`는 금지. `charger_state`만 JDBC 스테이징을 쓰지 않는다: 워터마크와 한 트랜잭션이어야 해서 드라이버가 연결 하나로 임시 테이블에 `COPY`한 뒤 `INSERT ... ON CONFLICT`한다 (7장 "전이 계산"). JDBC 스테이징은 마트(6단계)에서 쓴다.
 - **Spark 규칙 (처음부터 지킨다):** 데이터는 `s3a://`(SeaweedFS), Iceberg 카탈로그, JDBC로만 읽고 쓴다 — 로컬 경로 금지(다른 노드의 executor가 못 읽음). **Iceberg 테이블은 카탈로그 이름으로만** 읽고 쓴다 (경로로 Parquet을 직접 쓰면 테이블 메타데이터에 안 잡힌다). jar·패키지는 전부 이미지에 넣는다. 큰 데이터에 `collect()`·`toPandas()` 금지. `spark.sql.session.timeZone=Asia/Seoul`을 명시한다.
 
@@ -284,7 +284,7 @@ flowchart TB
 | 변환·집계 | **Apache Spark (PySpark), standalone 클러스터, client 모드** | 단일 엔진. 10분 증분과 백필이 같은 코드. 노드 추가 시 worker만 붙임 (8.2) |
 | 원본 저장 | Parquet, SeaweedFS (S3 호환, `weed server -s3`) | 수집은 s3fs, Spark는 s3a. S3 접속 키는 SeaweedFS S3 identity 설정(JSON)으로, 버킷은 `weed shell`의 `s3.bucket.create`로 만든다 |
 | DW 테이블 | **Apache Iceberg** (SeaweedFS `eonje-warehouse` 버킷, JDBC 카탈로그는 Postgres `eonje` DB) | Parquet 파일 묶음을 원자적 커밋·스키마 변경·시간 여행·`MERGE`가 되는 테이블로. 새 상시 서비스 없음. Spark가 쓰고 DuckDB·PyIceberg가 복사 없이 읽는다. SeaweedFS 위 호환은 PoC로 확인(2026.11.03, 8.2) |
-| 서비스 DB | PostgreSQL 16 (1 인스턴스, `airflow`·`eonje` 2 DB), SQLAlchemy 2 ORM (Declarative, `Mapped[]`), psycopg 3, Alembic | 마트·현재 상태·운영 테이블. 모델이 Postgres 스키마·마이그레이션·API 조회의 단일 출처. 적재는 Spark JDBC 스테이징 → `INSERT ... ON CONFLICT` |
+| 서비스 DB | PostgreSQL 16 (1 인스턴스, `airflow`·`eonje` 2 DB), SQLAlchemy 2 ORM (Declarative, `Mapped[]`), psycopg 3, Alembic | 마트·현재 상태·운영 테이블. 파이프라인 테이블은 이 모델이 스키마·마이그레이션의 단일 출처이고, 마트는 Django가 맡는다 (6장). 적재는 Spark JDBC 스테이징 → `INSERT ... ON CONFLICT` |
 | 예측 | LightGBM, 생존분석 등 표 데이터 모델 | 주 1회 학습(B), 매시 배치 추론 → 예측 테이블. 서빙은 테이블 조회만 (10장) |
 | 자연어 요약 | 외부 LLM API | 자체 호스팅 안 함. 생성한 문장만 저장 |
 | 분석 | Jupyter + DuckDB, PyIceberg | 원본 Parquet·Iceberg 테이블 탐색·검증. 변환·서빙 경로에는 안 씀 |
@@ -473,7 +473,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 | `ops.api_call_log` | `id` (PK), 인덱스 `called_at` | 추가만 | EvCharger API HTTP 시도 1회 = 1행 (재시도 포함, 일일 한도 계산 기준). `called_at`, `job`, `run_id`(Airflow 원문), `operation`, `page_no`, `attempt`, `params`(JSONB, serviceKey 제외), `http_status`, `result_code`, `total_count`, `elapsed_ms`. 지금은 기본 스키마에 있다 (아래) |
 | `ops.transform_watermark` | `task` | 태스크가 자기 쓰기를 커밋한 뒤 갱신 | 변환 태스크별로 처리한 마지막 원본 run (`collected_at`, `run_key`). 더 뒤의 run으로만 갱신된다(뒤로 가지 않는다). `run_key`는 `"C"` 콜레이션이라 DB의 비교 순서가 Python·Spark의 코드포인트 순서와 같다. 지금은 기본 스키마에 있다 (`transform_watermark`, `storage/postgres/watermark.py`, 아래). 7장 |
 | `ops.quality_metrics` | `metric, at` | 추가만 | 결측 구간, 불일치 비율, 미지 코드 수, 페이징 드리프트 |
-| `mart.agg_occupancy_hourly` | `stat_id, charger_id, dow, hour` | 하루 한 번 전체 재계산 | 최근 N주(기본 4)의 요일×시간 칸마다: 점유된 시간, 볼 수 있었던 시간, 볼 수 있었던 주 수, 세션 수, 평균 세션 길이. 점유율 = 점유된 시간 ÷ 볼 수 있었던 시간 |
+| `mart.agg_occupancy_hourly` | `stat_id, charger_id, dow, hour` | 하루 한 번 전체 재계산 | 최근 N주(기본 4)의 요일×시간 칸마다: 점유된 시간(`occupied_seconds`), 볼 수 있었던 시간(`observable_seconds`), 볼 수 있었던 주 수(`observable_weeks`), 세션 수(`session_count`), 평균 세션 길이(`avg_session_seconds`, 세션이 없으면 NULL). 점유율 = 점유된 시간 ÷ 볼 수 있었던 시간 (저장하지 않는다) |
 | `mart.agg_station_hourly` | `stat_id, dow, hour` | 하루 한 번 전체 재계산 | 충전소 단위 (충전기의 시간을 합산해서 나눈다. 충전기 점유율의 평균이 아니다) |
 | `mart.station`·`mart.charger` | `stat_id` / `stat_id, charger_id` | 하루 한 번 통째로 교체 | 서빙하는 지역의 충전소·충전기 정보 (이름, 주소, 좌표, 운영기관, 타입, 출력). 차원(`core.dim_*`)의 현재 버전을 복사한 것이다. API는 Postgres만 읽는데 차원은 Iceberg에 있어서 둔다 |
 | `mart.agg_abnormal` | `stat_id, charger_id` | 하루 한 번 재계산 | 비정상 상태(1·4·5·9) 시작 시각, 지속 일수 |
@@ -489,6 +489,15 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 
 처음 결정(2026.12.01)은 "스키마를 나누지 않고 6단계에서 나눈다"였다.
 
+**마트 테이블의 모양** (2026.12.09 확정, `backend/mart/models.py`). `station`, `charger`, `agg_occupancy_hourly`, `agg_station_hourly` 넷이다. `agg_abnormal`·`pred_*`는 쓰는 잡과 함께 만든다.
+- **테이블 이름과 컬럼이 `eonje/`와 `backend/`가 만나는 유일한 지점이다.** 그래서 이름을 모델의 `db_table`로 고정한다 (Django의 기본 이름은 `mart_station`처럼 앱 이름이 붙는다). 컬럼 이름은 DW의 내부 이름(`stat_id`, `charger_id`, `stat_nm`…)을 그대로 쓴다. Spark가 차원을 복사할 때 이름을 바꾸지 않는다
+- **코드 값은 받은 그대로 둔다** (`kind`, `chger_type`, `parking_free`의 `Y`/`N`). 뜻은 응답을 만들 때 붙인다. 문자 컬럼은 길이 제한이 없는 `text`다. 모르는 코드나 긴 값이 와도 쓰기가 실패하지 않는다
+- `station`: 키는 `stat_id`. 이름·주소(`stat_nm`, `addr`, `addr_detail`, `location`), 좌표(`lat`, `lng`), 지역·시설(`zcode`, `zscode`, `kind`, `kind_detail`), 운영기관(`busi_id`, `busi_nm`, `busi_call`), 이용 조건(`use_time`, `parking_free`, `limit_yn`, `limit_detail`, `note`). 키 말고는 NULL을 허용한다. `zscode`와 `kind`에 인덱스. 차원에서 뺀 것: `bnm`, `traffic_yn`, SCD2 컬럼 (요구사항에 쓰는 곳이 없다)
+- `charger`: `(stat_id, charger_id)`가 유일. `chger_type`, `output_kw`, `method`, `floor_type`, `floor_num`, `del_yn`. 차원에서 뺀 것: `power_type`, `maker`, `install_year`, `del_detail`
+- 집계 둘: `dow`는 1=월 … 7=일(`core.dim_date.day_of_week`와 같은 ISO), `hour`는 KST 0~23. 범위는 DB의 체크 제약으로 막는다. 초와 건수는 0 이상이다
+- **키는 대리 키(`id`) + 자연 키의 유니크 제약이다** (`station`만 `stat_id`가 기본 키). Django 5.2의 복합 기본 키는 관리 화면이 지원하지 않는다. `id`는 테이블을 교체할 때마다 바뀌므로 밖으로 내보내지 않는다. 주소에는 `stat_id`·`charger_id`를 쓴다
+- **테이블 사이에 DB 외래 키 제약을 두지 않는다.** `stat_id`는 Django에서 `station`으로 가는 관계로 선언하되 `db_constraint=False`다. ORM의 조인은 그대로 쓰고, 집계 잡이 테이블을 통째로 교체할 때 순서와 `TRUNCATE`가 제약에 걸리지 않는다. 없는 충전소를 가리키는 행을 DB가 막아 주지 않으므로, 차원의 현재 버전과 조인해서 쓰는 집계 잡이 그 일관성을 맡는다 (아래 "마트 규칙")
+
 규칙:
 - 시각: 저장은 UTC, 날짜 파티션과 요일·시간대 계산은 KST
 - 결측: 관측이 없는 구간은 "모름"이다. "비어 있음"이 아니며 점유율 분모에서 뺀다
@@ -497,7 +506,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 관측과 세션은 전국 기준으로 쌓고, 집계와 서빙은 설정된 지역(처음엔 서울)만. 나중에 전국으로 열 때 백필 가능.
 
 **마트 규칙 (2026.12.08 확정, 구현은 6단계).**
-- **마트 테이블의 주인은 Django다** (모델·마이그레이션, 9장). 표의 이름과 컬럼은 방향이고 구현하면서 확정한다. Spark는 JDBC로 쓴다. 파이프라인 테이블(`api_call_log`·`transform_watermark`·`charger_state`)은 SQLAlchemy·Alembic에 그대로 둔다
+- **마트 테이블의 주인은 Django다** (모델·마이그레이션, 9장). 네 테이블의 이름과 컬럼은 확정했다 (위 "마트 테이블의 모양"). 표의 나머지(`agg_abnormal`, `pred_*`)는 방향이다. Spark는 JDBC로 쓴다. 파이프라인 테이블(`api_call_log`·`transform_watermark`·`charger_state`)은 SQLAlchemy·Alembic에 그대로 둔다
 - **점유율은 관측 수가 아니라 시간으로 잰다.** 상태 변경분은 바뀐 충전기만 알려 주므로 관측 수의 비율은 자주 바뀌는 충전기를 더 많이 센다. 그래서 세션(7장)이 차지한 시간을 쓴다. 재는 것은 충전이 아니라 점유다
 - **지금 차원에 있는 충전기만 집계한다.** 마스터에 없는 충전기는 위치·출력을 몰라 보여 줄 수 없고, 닫히지 않는 세션을 남긴다 (7장 "검증"). 차원의 현재 버전과 조인하면 둘 다 빠진다
 - **긴 세션은 그대로 넣는다.** 완속 세션의 4.9%가 하루를 넘는데 실제 점유인지 가릴 수 없다. 임의로 자르지 않는다. 화면에 점유 기준임을 밝힌다
@@ -781,7 +790,7 @@ Iceberg는 커밋마다 스냅샷을 하나 만들고, 스냅샷은 그때의 �
 
 - 코드는 이미지에, DAG는 Git에, 설정 파일(`init.sh` 등)은 compose `configs:`에 넣는다
 - **CI** (PR): ruff, mypy, pytest, collector 이미지 스모크(`--help`, `alembic heads`), Spark 이미지 스모크(`--help`에 잡 목록, `spark-class` Master 실행)와 그 이미지 안에서 Spark 테스트(`make test-spark`), Airflow 이미지 빌드 + DAG 무결성 검사(`docker/airflow/check_dags.py`: DB 없이 모든 DAG를 import하고 규칙·`DockerOperator._private_environment` 확인), DB 테스트(compose의 Postgres), backend 검사(`make backend-check`)와 backend 이미지 스모크(컨테이너를 띄워 `/healthz` 요청, 키 없이는 `--check-config`가 실패하는지). PR에서만 새 push가 진행 중인 실행을 취소한다 (main 실행은 배포 도중 끊기지 않게)
-- **바뀐 파일에 따라 job을 고른다** (`changes` job, `dorny/paths-filter`): Python 검사는 `.py`·의존성이 바뀔 때, collector 이미지는 `eonje/`·마이그레이션·Dockerfile, Airflow 이미지는 `dags/`·`docker/airflow/`, DB 테스트는 `eonje/`·`tests/`·`infra/`가 바뀔 때만, backend 검사와 이미지는 `backend/`·`docker/backend/`·`Makefile`이 바뀔 때만. 건너뛴 job은 통과로 친다. `ci.yml`이 바뀌면 전부 돈다
+- **바뀐 파일에 따라 job을 고른다** (`changes` job, `dorny/paths-filter`): Python 검사는 `.py`·의존성이 바뀔 때, collector 이미지는 `eonje/`·마이그레이션·Dockerfile, Airflow 이미지는 `dags/`·`docker/airflow/`, DB 테스트는 `eonje/`·`tests/`·`infra/`가 바뀔 때만, backend 검사와 이미지는 `backend/`·`docker/backend/`·`Makefile`, 그리고 backend 검사가 띄우는 Postgres의 정의(`infra/compose.node-a.yaml`·`infra/postgres/`)가 바뀔 때만. backend 검사는 `db` 잡처럼 compose의 Postgres를 띄우고 `make backend-migrate`를 돌린 뒤 `make backend-check`를 돈다: `init.sh`가 방금 만든 DB에서 스키마 만들기와 마이그레이션이 처음부터 되는지를 여기서 본다 (2026.12.09). 건너뛴 job은 통과로 친다. `ci.yml`이 바뀌면 전부 돈다
 - **테스트는 PR에서만 돈다** (2026.12.07). main에 올라갈 때는 Python 검사·DB 테스트·Spark 테스트를 건너뛰고 이미지 빌드, 스모크 테스트, DAG 무결성 검사만 한 뒤 푸시·배포한다. 같은 테스트가 PR과 main에서 두 번 돌던 것을 줄였다. 전제는 main에 PR(squash merge)로만 들어간다는 것이다. main에 직접 push하면 검사 없이 배포되므로 하지 않는다. PR 브랜치가 최신 main을 따라가지 않은 채 머지되면 합쳐진 결과는 테스트된 적이 없는 코드가 된다. 혼자 PR을 하나씩 올리는 동안은 감수한다
 - **배포할 것이 없으면 배포하지 않는다**: main push가 `eonje/`·`dags/`·`docker/tasks/`·`docker/airflow/`·`infra/`·의존성·`deploy.yml`을 건드릴 때만 (`docker/backend/`는 뺐다. backend 이미지는 아직 푸시·배포하지 않고 PR에서만 빌드한다, 9장. 2026.12.09) 이미지를 전부 빌드해 푸시하고 배포한다. 문서·테스트만 바뀐 머지는 검사만 돌고 끝난다 (배포마다 Airflow 컨테이너가 새 sha로 다시 만들어지므로 불필요한 재시작을 줄인다). 배포 job은 `publish` 성공만 본다. 조건이 없으면 기본 `success()`가 skipped된 조상 job(예: `.py` 변경이 없어 건너뛴 `check`) 때문에 배포를 건너뛴다 (2026.11.05 #18에서 발견, 그 배포는 수동 실행)
 - **이미지 푸시** (main, CI 전부 통과 후): `ghcr.io/jungyu333/eonje-collector`·`eonje-airflow`·`eonje-spark`를 `<sha>`와 `main` 태그로. 배포는 항상 sha로 고른다. 워크플로 기본 권한은 `contents: read`, 푸시 잡만 `packages: write`. 패키지는 서버가 인증 없이 pull하도록 public이어야 한다. 공개 레포에서 워크플로가 처음 푸시한 패키지는 레포를 따라 public으로 생성된다(`eonje-spark`에서 확인, 2026.11.05). private으로 생기면 Package settings에서 public으로 바꾼다
@@ -854,12 +863,12 @@ compose로 시작하고 B 추가 시 k3s를 다시 검토한다 (2026.10.22 결�
   - 레포 루트의 `.env`도 읽는다. 개발 PC에서 `manage.py`를 바로 돌릴 때 값을 따로 넘기지 않아도 된다. 이미지에는 그 파일이 없어 환경 변수만 쓴다. `Env`를 직접 만드는 테스트는 `Env(_env_file=None)`으로 만들어 이 파일을 읽지 않는다. `config.settings`를 import하는 나머지(mypy, `manage.py check`, 뷰 테스트)는 개발 PC에서 이 파일을 읽는다. 그래서 파일에 틀린 값이 있으면 개발 PC의 `make backend-check`만 멈추고, 파일이 없는 CI에서는 재현되지 않는다
   - `127.0.0.1`은 `DJANGO_ALLOWED_HOSTS`에 없어도 항상 받는다. 컨테이너 헬스체크가 그 주소로 묻기 때문이다. 목록에 공개 도메인만 넣어도 헬스체크가 400으로 실패하지 않는다 (리뷰에서 발견, 2026.12.09)
   - `DJANGO_ALLOWED_HOSTS`는 JSON 목록이다 (`["localhost","127.0.0.1"]`, `EONJE_SERVE_ZCODES`와 같은 표기). 디버그가 꺼진 서버는 목록에 없는 Host에 400을 주므로 비워 두면 `/healthz`도 400이다. compose의 기본값은 `["localhost","127.0.0.1","backend"]`다
-- **골격은 DB를 쓰지 않는다.** `auth`·`admin`처럼 테이블이 필요한 앱을 아직 넣지 않고 `migrate`도 돌리지 않는다. Django 테이블이 지금의 `public`에 생기면 `alembic check`가 모르는 테이블로 보고 실패한다. 스키마를 나누는 것과 한 문제라 마트 테이블 PR에서 함께 정한다. 접속 계정(`eonje` 그대로인지 새 역할인지)도 그때 정한다
-- **유일한 주소는 `GET /healthz`다.** DB 없이 200을 준다. compose 헬스체크와 CI의 이미지 확인이 쓴다
+- **앱은 `mart` 하나다** (마트 테이블의 모델·마이그레이션, 스키마를 만드는 명령). `auth`·`admin`처럼 Django가 가져오는 테이블이 필요한 앱은 아직 넣지 않았다. 골격 때는 DB를 아예 쓰지 않았고, 마트 테이블 PR에서 붙였다 (아래 "DB 접속과 마트 스키마")
+- **유일한 주소는 `GET /healthz`다.** DB에 묻지 않고 200을 준다. Postgres가 내려가 있어도 컨테이너는 healthy다. compose 헬스체크와 CI의 이미지 확인이 쓴다
 - **포트는 8000이다.** 컨테이너 안에서 gunicorn이 `0.0.0.0:8000`에 붙고, 호스트에는 `${BACKEND_BIND:-127.0.0.1}:8000`으로 연다 (운영은 Tailscale IP, Airflow UI와 같은 방식). 공개 트래픽과 Next 서버는 compose 네트워크 안에서 `http://backend:8000`으로 붙는다. 호스트 포트를 거치지 않는다
 - **운영에는 아직 띄우지 않는다.** compose 서비스를 프로필 `backend` 아래에 두어 운영의 `up`이 건드리지 않고, 이미지는 CI에서 빌드와 확인만 한다 (GHCR에 올리지 않는다). 이미지를 올리는 것은 운영에 마트 마이그레이션을 적용하는 PR에서, 프로필을 빼고 서비스를 띄우는 것은 조회 API가 생기는 PR에서 한다 (11장). compose에서 `DJANGO_SECRET_KEY`를 필수(`${VAR:?}`)로 걸지 않는 것도 같은 이유다: 프로필 밖이어도 값이 없으면 운영 노드의 모든 compose 명령이 멈춘다
 - 이미지의 빌드 컨텍스트는 `backend/`다. `eonje/`가 이미지에 들어갈 수 없으므로 서로 import하지 않는 규칙이 구조로 지켜진다
-- 검사는 `backend/`의 환경(`backend/.venv`)에서 따로 돈다: `make backend-check` (ruff, mypy strict + django-stubs, `manage.py check`, pytest). 검사가 설정을 읽으므로 make 타깃이 검사용 키를 넣는다. 루트의 `make check`는 `eonje`만 본다 (ruff만 `backend/`의 파일도 본다)
+- 검사는 `backend/`의 환경(`backend/.venv`)에서 따로 돈다: `make backend-check` (ruff, mypy strict + django-stubs, `manage.py check`, 모델과 마이그레이션의 일치(`makemigrations --check`), pytest). 테스트가 DB를 쓰므로 Postgres가 떠 있어야 한다 (`make up`). 검사가 설정을 읽으므로 make 타깃이 검사용 키를 넣는다. 루트의 `make check`는 `eonje`만 본다 (ruff만 `backend/`의 파일도 본다)
 
 골격에서 확인한 것 (2026.12.09, 개발 PC에서 측정):
 - 이미지 `eonje-backend`는 364MB다. 안에는 `.venv`·`config/`·`manage.py`만 있고 `eonje`는 import되지 않는다
@@ -876,6 +885,16 @@ DB 접속과 마트 스키마 (2026.12.09 결정, 6장 "마트만 `mart` 스키�
   - 테스트 중의 `search_path`는 임시 스키마 하나뿐이다. `public`을 넣지 않아 개발 DB의 실제 데이터가 테스트에 보이지 않는다
 - **운영 DB에는 아직 적용하지 않는다.** 마이그레이션은 개발 PC(`make backend-migrate`)와 CI에서만 돈다. 운영에 적용하려면 `eonje-backend` 이미지를 GHCR에 올리고, 배포 스크립트에 `ensure_schema`·`migrate`를 넣고, 운영 `.env`에 `DJANGO_SECRET_KEY`를 넣어야 한다. 집계 DAG 앞의 PR로 뗐다 (11장)
 - 나중에 넣을 `auth`·`admin` 테이블도 같은 접속이면 `mart`에 생긴다. 계정 기능(2단계)에서 접속을 하나 더 두어 나눌지 정한다 (12장)
+
+마트 테이블에서 확인한 것 (2026.12.09):
+- **스키마가 없으면 테이블이 조용히 `public`에 생긴다** (임시 Postgres에서 실행해 확인. 역할은 `init.sh`처럼 DB 생성 권한 없이 만들었다). `migrate`만 돌리면 `public.django_migrations`와 모델 테이블이 생기고 오류가 없다. `ensure_schema`를 먼저 돌리면 전부 `mart`에 생긴다
+- 개발 DB에 적용한 결과 (개발 PC에서 조회): `mart`에 `station`, `charger`, `agg_occupancy_hourly`, `agg_station_hourly`, `django_migrations` 다섯이 있고 `public`에는 Django가 만든 테이블이 없다
+- **테스트 하네스가 실수를 잡았다.** `conftest.py`에서 `search_path`를 임시 스키마로 바꾸는 한 줄이 빠진 채로 쓰였는데, 테스트는 오류 없이 개발 DB의 `mart`에서 돌았다. "현재 스키마가 `test_`로 시작하고 `search_path`에 `public`이 없다"를 보는 테스트가 실패해서 알았다. 마이그레이션이 없던 때라 남은 테이블은 없었다. 이 테스트(`test_ensure_schema.py`)는 하네스를 지키는 것이므로 지우지 않는다
+- 테스트 뒤 개발 DB에 `test_` 스키마가 남지 않고 `mart.station`은 0행이다 (조회해서 확인). 테스트는 56개다 (`make backend-check`의 출력, 0.3초쯤)
+- **이미지에 앱 폴더를 복사해야 한다.** Dockerfile이 `manage.py`와 `config/`만 복사하고 있어서, 설정에 `mart` 앱을 넣은 뒤의 이미지는 `ModuleNotFoundError: No module named 'mart'`로 뜨지 못했다 (개발 PC에서 빌드해 확인). 앱을 더할 때마다 `COPY` 한 줄이 따라간다. 고친 이미지는 385MB다 (psycopg가 더해졌다)
+- 모델을 바꾸고 마이그레이션을 빠뜨리면 `makemigrations --check --dry-run`이 종료 코드 1로 끝나고 파일은 만들지 않는다 (임시 복사본에서 컬럼을 하나 더해 확인). `make backend-check`에 넣었다
+- **새 마이그레이션은 `ruff format`을 먼저 돌린다.** Django가 만든 파일은 한 줄이 190~382자인데, `make format`은 검사를 먼저 하므로 줄 길이(E501)에서 멈추고 포맷까지 가지 못한다 (예상하지 못했고 실행해서 알았다). `uv run ruff format backend/mart/migrations` 뒤에 `make format`을 돌리면 통과한다
+- Django는 문자 기본 키에 `LIKE` 검색용 인덱스를 하나 더 만든다 (`station_stat_id_…_like`). 그대로 둔다
 
 API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는 호출 1회로 상세 화면 전체(요구사항 FR-04~09)를 받는다. 1단계는 인증 없이 열고, 인증 헤더가 들어갈 자리를 비워 둔다.
 
@@ -918,7 +937,7 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 **6~8단계의 PR 순서 (2026.12.08).** 위에서부터 하나씩 한다. 끝난 것은 줄을 긋는다.
 
 1. ~~Django 골격: `backend/`에 프로젝트, 이미지, compose 서비스, CI 검사. 기능은 없다~~ **완료(2026.12.09, 9장)**
-2. 마트 테이블: Django 모델과 마이그레이션. Postgres 스키마를 나눌지 여기서 정한다
+2. ~~마트 테이블: Django 모델과 마이그레이션. Postgres 스키마를 나눌지 여기서 정한다~~ **완료(2026.12.09, 6장 "마트 테이블의 모양", 9장)**
 3. 집계 잡: 점유 패턴을 계산해 마트에 쓴다. "볼 수 있었던 시간"의 판정을 여기서 정한다
 4. 운영에 마트 마이그레이션 적용: `eonje-backend` 이미지를 GHCR에 올리고, 배포 스크립트에 `ensure_schema`·`migrate`를 넣는다. 머지 전에 운영 `.env`에 `DJANGO_SECRET_KEY`를 넣는다. 서비스는 아직 띄우지 않는다 (9장. 2026.12.09에 추가)
 5. 집계 DAG: `ev_aggregate_daily`
@@ -955,6 +974,9 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - backend만 바뀐 PR에서도 루트 `check` 잡이 돈다 (`python` 필터가 `**/*.py`). 틀린 동작은 아니고 몇 분이 더 든다. 거슬리면 필터에서 `backend/`를 뺀다 (8.3)
 - 파이프라인 테이블을 `ops` 스키마로 옮길지: 마트만 `mart`로 나눴고 파이프라인 테이블은 `public`에 남겼다 (6장, 2026.12.09). 옮기려면 모델에 스키마 이름, 운영 테이블 이동, DB 테스트 하네스 수정이 함께 든다. 옮길 이유가 생기기 전에는 하지 않는다
 - Django의 `auth`·`admin` 테이블을 어느 스키마에 둘지: 지금 접속(`search_path=mart,public`)이면 `mart`에 생긴다. 관리 화면이나 계정을 넣을 때 접속을 하나 더 둘지 정한다 (9장)
+- 집계 기간을 어디에 적을지 (FR-10 "집계 기간을 화면에 표시"): 마트의 행마다 넣으면 같은 값이 칸 수만큼 반복된다. 집계 잡이 무엇을 쓰는지 정해지는 PR에서 작은 테이블로 둘지 정한다 (6장)
+- 급속/완속 구분을 마트에 어떻게 둘지 (FR-01·13): `chger_type` 코드에서 나오는 값이고 코드표는 `eonje/codes/`에 있다. backend는 `eonje`를 import할 수 없으므로 Spark가 계산해 마트에 써야 한다. 집계 잡 PR에서 컬럼을 더한다
+- Spark가 JDBC로 마트에 쓰는 방법은 아직 해 보지 않았다: 자동 증가 `id`를 비워 두고 넣는 것, 통째 교체를 한 트랜잭션으로 하는 것(스테이징 테이블 → `TRUNCATE` + `INSERT`), 교체 중의 조회. 집계 잡 PR에서 확인한다
 - 파이프라인 테이블을 읽는 backend 코드의 테스트: 테스트의 `search_path`에 `public`이 없어 그 테이블이 보이지 않는다. 임시 스키마 안에 테스트용으로 만들어 줘야 한다. 조회 API를 만들 때 정한다 (9장)
 - 유지보수로 줄어든 디스크: 세션의 옛 버전과 합치기 전 파일은 3일이 지나야 지워진다. 2026.12.10 이후 실행 뒤에 디스크와 SeaweedFS 용량을 재서 "3일을 남기면 옛 버전이 약 7.5GB"라는 계산값을 실제 값으로 바꾼다. 실패한 쓰기가 남긴 데이터 파일을 고아로 찾아 지우는 것도 아직 못 봤다 (`data=`가 0이 아닌 실행). 7장 `lake_maintenance_daily`
 - 셔플 조각 수(`spark.sql.shuffle.partitions`, 기본 200): 전이 계산의 평소 회차와 Spark 테스트에서 작은 데이터를 200조각으로 나눠 돈다. 줄였을 때 평소 회차와 하루치 묶음(약 250만 행)이 각각 어떻게 되는지 재고 정한다 (7장 "전이 계산")
