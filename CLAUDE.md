@@ -30,9 +30,12 @@ eonje/        # Pure Python package. Never imports airflow.
               #   batch per day; the state read and the Postgres commit are injected.
               #   sessions.py builds core.fact_session from core.evt_transition, one batch per detected day;
               #   the watermark advance is injected.
+              #   mart_dims.py copies the current dimension rows to mart.station and mart.charger (no watermark:
+              #   whole-table replace every run); the staging write and the replace are injected.
   storage/    # One subpackage per store:
               #   postgres/ models.py (SQLAlchemy ORM), db.py (engine, session), call_log.py, watermark.py,
-              #             charger_state.py (COPY into a temp table, newer-only upsert), lock.py (advisory lock)
+              #             charger_state.py (COPY into a temp table, newer-only upsert), lock.py (advisory lock),
+              #             mart.py (replace mart tables from their staging tables in one transaction)
               #   raw/      fs.py (S3 filesystem), paths.py, writer.py (Parquet write, collector), run.py (run + manifest)
               #   lake/     spark.py (SparkSession + Iceberg catalog, JDBC URL),
               #             iceberg.py (Iceberg table definitions), dims.py (dimension load I/O: raw run read, MERGE),
@@ -41,9 +44,11 @@ eonje/        # Pure Python package. Never imports airflow.
               #             merge.py (insert_missing for append-only tables, upsert for rows that change),
               #             maintenance.py (Iceberg procedures: compact, expire snapshots, remove orphan files),
               #             transitions.py (pending observations, per-day watermarks, charger_state JDBC read),
-              #             sessions.py (new transitions, open sessions, session MERGE)
+              #             sessions.py (new transitions, open sessions, session MERGE),
+              #             mart.py (dimension read, JDBC write to a staging table in the mart schema)
   transform/  # Pure functions. Spark DataFrame in -> DataFrame out. No I/O. (dates.py is plain Python, no Spark.)
               #   text.py holds the raw-string cleanup shared by dims.py and observations.py.
+              #   mart_dims.py picks the mart rows (served regions, fast/slow) and owns the mart column lists.
   codes/      # Versioned code tables (YAML) + loader
 backend/      # Django + DRF. Owns the serving (mart) tables: models and migrations. Reads pipeline tables as unmanaged models.
               #   Separate uv project. config/ (settings.py: Env via pydantic-settings, urls.py, views.py: /healthz, wsgi.py),
@@ -154,7 +159,9 @@ docs/         # design.md, requirements.md
 - **Mart tables are replaced whole, never written in place.** Spark writes a staging table (`<table>__stg`) over
   JDBC; the driver then runs `TRUNCATE` + `INSERT ... SELECT` + drop staging in one transaction with a
   `lock_timeout`, leaving `id` out of the column list. Tables written by one job are swapped in the same
-  transaction. A job with zero rows to write fails and leaves the mart as it was. `TRUNCATE` blocks readers until
+  transaction. A job with zero rows to write fails and leaves the mart as it was (and leaves its empty staging
+  tables; the next run overwrites them). Staging names are fixed, so a mart job holds a Postgres advisory lock and
+  exits with the skip code when another run has it (`cli/jobs/copy_dims.py`). `TRUNCATE` blocks readers until
   commit (61 s at 12.8M rows), so the method for the large aggregate tables is still open (design.md sections 6, 12).
 - A model change needs its migration in the same commit (`make backend-check` runs `makemigrations --check`). Run
   `uv run ruff format backend/mart/migrations` on a new migration before `make format`: generated lines are too
@@ -191,9 +198,10 @@ docs/         # design.md, requirements.md
   `localCheckpoint()`: the default keeps the result in executor memory until the driver GCs, and a job looping
   over batches ran out of heap that way. Drop the temp view once the `MERGE` is done (`dropTempView`, in `finally`).
 - Modules that import pyspark at import time (`transform/dims.py`, `transform/observations.py`, `transform/text.py`,
-  `transform/transitions.py`, `transform/sessions.py`, and the flows that import them: `load/dims.py`,
-  `load/observations.py`, `load/transitions.py`, `load/sessions.py`) are imported inside a job's `run()`, never
-  at the top of a job module: the registry imports every job and the collector image has no pyspark.
+  `transform/transitions.py`, `transform/sessions.py`, `transform/mart_dims.py`, and the flows that import them:
+  `load/dims.py`, `load/observations.py`, `load/transitions.py`, `load/sessions.py`, `load/mart_dims.py`) are
+  imported inside a job's `run()`, never at the top of a job module: the registry imports every job and the
+  collector image has no pyspark.
   Modules that are plain Python or import pyspark only inside functions (`transform/dates.py`, `load/dates.py`,
   `load/pending.py`, `storage/lake/`) are imported at the top, as `cli/jobs/load_dim_date.py` does. So nothing under
   `storage/` may import from `transform/` (except `transform/dates.py`).
@@ -236,6 +244,7 @@ make test-spark ARGS="-k dims"   # Spark tests inside the eonje-spark image (mak
                                  # SPARK_TEST_WORKERS parallel workers (default 2), one Spark each
 make build        # build runtime images under docker/ (eonje-collector:dev)
 make run JOB=fetch-delta RUN_ID=manual__x RUN_AFTER=2026-10-28T01:10:00+00:00
+make copy-dims    # copy the current dimensions to mart.station/mart.charger (after make load-dims, make backend-migrate)
 make backend-install   # backend/ has its own environment (backend/.venv)
 make backend-migrate   # create the mart schema, then migrate (make up first)
 make backend-check     # backend: ruff + mypy + manage.py check + makemigrations --check + pytest — same as CI

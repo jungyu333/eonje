@@ -115,6 +115,7 @@ eonje/
       observations.py     # 원본 run(delta·full) → stg.obs_status. 묶음마다 변환 → MERGE → 워터마크
       transitions.py      # stg.obs_status → core.evt_transition, charger_state. 날짜 묶음마다 전이 MERGE → 상태·워터마크 반영
       sessions.py         # core.evt_transition → core.fact_session. 날짜 묶음마다 열린 세션 읽기 → 세션 MERGE → 워터마크
+      mart_dims.py        # 차원의 현재 버전 → mart.station·mart.charger. 행 고르기 → 스테이징 쓰기 → 한 트랜잭션으로 교체. 워터마크 없음. 스테이징 쓰기와 교체는 주입받는다
     storage/              # 저장소마다 하위 패키지 하나 (2026.11.05 정리)
       postgres/
         models.py         # SQLAlchemy ORM 모델 (파이프라인 테이블의 단일 출처. Alembic autogenerate 대상. 마트는 backend/mart/models.py)
@@ -123,6 +124,7 @@ eonje/
         watermark.py      # 변환 워터마크 읽기·올리기 (뒤로 가지 않는다)
         charger_state.py  # charger_state 반영: 임시 테이블에 COPY → 더 새로운 관측만 INSERT ... ON CONFLICT
         lock.py           # advisory lock (같은 잡의 동시 실행 방지)
+        mart.py           # 마트 테이블 통째 교체: 스테이징 → 대상을 한 트랜잭션으로 (비우기, INSERT ... SELECT, 스테이징 삭제). 빈 스테이징이면 건드리지 않는다
       raw/                # 원본 (SeaweedFS Parquet) — pyarrow + s3fs
         fs.py             # S3 파일시스템, 접속 키 확인
         paths.py          # 원본 경로 규칙 (run 단위 prefix, 페이지·manifest 경로)
@@ -138,6 +140,7 @@ eonje/
         maintenance.py    # Iceberg 유지보수 프로시저 호출: 합치기, 스냅샷 만료, 고아 파일 삭제
         transitions.py    # 전이 계산의 읽기·쓰기: 구간의 관측 고르기, 날짜별 워터마크, charger_state 읽기(JDBC), 전이 MERGE
         sessions.py       # 세션 적재의 읽기·쓰기: 구간의 전이 고르기, 열린 세션 읽기, 세션 MERGE
+        mart.py           # 마트 복사의 읽기·쓰기: 차원 읽기, 마트 스키마의 스테이징 테이블에 JDBC로 쓰기 (대상 테이블은 건드리지 않는다)
     transform/            # 순수 함수. Spark DataFrame in → DataFrame out. I/O 없음
       dims.py             # 마스터 필드 → 차원 행(충전소·충전기: 내부 어휘, 타입, row_hash), SCD2 비교·갱신 행 생성
       dates.py            # 기간 + 공휴일 → dim_date 행 (요일·주말·공휴일). Spark를 쓰지 않는 순수 파이썬
@@ -145,6 +148,7 @@ eonje/
       observations.py     # API 어휘 → 내부 어휘, 타입 변환, run 안 중복 제거 (observed_at = run의 collected_at)
       transitions.py      # charger_state보다 새로운 관측을 시간순으로 비교 → 전이 행, 새 상태 (마스터에서 찾은 전이는 reconciled)
       sessions.py         # 열린 세션 + 새 전이 → 세션 행 (3으로 들어오면 열고 나가면 닫는다)
+      mart_dims.py        # 차원의 현재 버전 → 마트의 충전소·충전기 행 (서빙 지역만, 급속/완속 계산). 마트에 넣는 컬럼 목록을 가진다
       aggregate.py        # 점유·비정상·품질 지표
     codes/                # 코드표 (버전별 YAML) + 로더
   backend/                # Django + DRF. 서빙 테이블(마트)의 주인: 모델·마이그레이션. 파이프라인 테이블은 읽기만 한다. eonje 패키지와 서로 import하지 않고 Postgres 테이블로만 만난다
@@ -535,6 +539,13 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 - **`station`·`charger`는 `TRUNCATE` + `INSERT`로 한다.** 큰 쪽이 76,005행이라 같은 속도면 0.4초쯤 막는다 (계산값. 개발 실행에서 잰다)
 - 큰 집계 테이블의 방식은 집계 잡 PR에서 정한다 (12장). 비우는 방식은 교체 함수 한 곳에만 둔다
 - `DELETE` 뒤의 `VACUUM`은 `could not resize shared memory segment ... No space left on device`로 실패했다. 디스크가 아니라 컨테이너의 `/dev/shm`(Docker 기본 64MB)이 모자란 것으로 본다 (요청 67,128,704바이트, compose의 postgres에 `shm_size`가 없다). 그래서 `DELETE`를 되풀이했을 때의 크기는 재지 못했다 (12장)
+
+`copy-dims`의 첫 실행에서 확인한 것 (2026.12.10, 차원이 비어 있는 개발 PC에서 `make copy-dims`. 수집과 적재를 한 번도 하지 않은 DB다):
+- **빈 차원에서는 멈추고 마트를 건드리지 않는다.** 잡이 `EmptyStagingError: station__stg is empty: station is left unchanged`로 끝났고 종료 코드는 1이다. `mart.station`은 0행 그대로였다 (실행 뒤 조회)
+- **Spark는 `currentSchema=mart` 접속으로 스테이징 테이블을 `mart`에 만든다.** `mart.station__stg`와 `mart.charger__stg`가 생겼고 `public`에는 생기지 않았다 (조회해서 확인)
+- Spark가 정한 스테이징의 컬럼 타입은 문자가 `text`, `output_kw`가 `integer`다. 대상 테이블과 같다 (`information_schema`에서 읽음)
+- 실패한 실행은 빈 스테이징 테이블 둘을 남긴다. 교체 단계에 가지 못해 지우는 문장이 돌지 않기 때문이다. 다음 실행이 덮어쓰므로 그대로 둔다
+- 행이 있는 실행(`INSERT ... SELECT`, 걸리는 시간, `TRUNCATE`가 막는 시간)은 이 실행으로는 보지 못했다 (12장)
 
 **`copy-dims` 규칙 (2026.12.09 결정).** 차원의 현재 버전을 `mart.station`·`mart.charger`로 복사한다. 집계는 하지 않는다.
 - 대상: `is_current`인 충전소 중 `zcode`가 `EONJE_SERVE_ZCODES`에 있는 것과, 그 충전소의 `is_current`인 충전기. 목록이 비어 있으면 잡이 실패한다 (빈 목록을 전국으로 읽으면 설정이 빠졌을 때 52만 행을 조용히 복사한다)
@@ -1018,7 +1029,7 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - Django의 `auth`·`admin` 테이블을 어느 스키마에 둘지: 지금 접속(`search_path=mart,public`)이면 `mart`에 생긴다. 관리 화면이나 계정을 넣을 때 접속을 하나 더 둘지 정한다 (9장)
 - 큰 집계 테이블의 교체 방식: `TRUNCATE` + `INSERT`는 1,277만 행에서 조회를 61초 막고, `DELETE` + `INSERT`는 막지 않지만 145초가 걸리고 테이블이 2배가 된다 (6장 "마트에 쓰는 방법"). 정하기 전에 잴 것: `DELETE`를 날마다 되풀이했을 때 크기가 2배에서 멈추는지, 새 테이블에 넣고 이름을 바꿔 교체하는 방법(조회를 막지 않고 크기도 늘지 않지만 Django가 만든 인덱스·제약 이름을 파이프라인이 다시 맞춰야 한다). 집계 잡 PR에서 정한다
 - postgres 컨테이너의 `/dev/shm`: Docker 기본값 64MB라 1,277만 행 테이블의 수동 `VACUUM`이 `could not resize shared memory segment`로 실패했다 (2026.12.09, 개발 PC). 운영 compose도 같은 설정이다. 병렬 쿼리도 같은 오류를 낼 수 있다. `shm_size`를 얼마로 둘지 정해 따로 고친다
-- Spark가 JDBC로 스테이징 테이블에 쓰는 것은 아직 돌려 보지 않았다: `currentSchema=mart` 접속으로 테이블을 새로 만들어 쓰는 것, 걸리는 시간, Spark가 정하는 컬럼 타입이 `INSERT ... SELECT`에서 대상 컬럼에 맞는지. `copy-dims`의 개발 실행에서 확인한다 (6장 "마트에 쓰는 방법")
+- `copy-dims`를 행이 있는 차원으로는 아직 돌려 보지 않았다. 빈 차원으로 돌린 실행에서 스테이징이 `mart`에 생기는 것과 컬럼 타입까지는 봤다 (6장, 2026.12.10). 남은 것: `INSERT ... SELECT`가 실제 행에서 되는지, 넣은 행 수와 급속/완속 분포, 걸리는 시간, `TRUNCATE`가 조회를 막는 시간(0.4초로 계산한 값), 두 번 돌렸을 때 결과가 같은지. 차원이 있는 개발 PC에서 확인한다
 - 파이프라인 테이블을 읽는 backend 코드의 테스트: 테스트의 `search_path`에 `public`이 없어 그 테이블이 보이지 않는다. 임시 스키마 안에 테스트용으로 만들어 줘야 한다. 조회 API를 만들 때 정한다 (9장)
 - 유지보수로 줄어든 디스크: 세션의 옛 버전과 합치기 전 파일은 3일이 지나야 지워진다. 2026.12.10 이후 실행 뒤에 디스크와 SeaweedFS 용량을 재서 "3일을 남기면 옛 버전이 약 7.5GB"라는 계산값을 실제 값으로 바꾼다. 실패한 쓰기가 남긴 데이터 파일을 고아로 찾아 지우는 것도 아직 못 봤다 (`data=`가 0이 아닌 실행). 7장 `lake_maintenance_daily`
 - 셔플 조각 수(`spark.sql.shuffle.partitions`, 기본 200): 전이 계산의 평소 회차와 Spark 테스트에서 작은 데이터를 200조각으로 나눠 돈다. 줄였을 때 평소 회차와 하루치 묶음(약 250만 행)이 각각 어떻게 되는지 재고 정한다 (7장 "전이 계산")
