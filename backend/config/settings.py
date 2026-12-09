@@ -38,7 +38,8 @@ _env = Env()
 
 DEBUG = _env.debug
 SECRET_KEY = _env.secret_key.get_secret_value()
-ALLOWED_HOSTS = _env.allowed_hosts
+# 컨테이너 헬스체크가 127.0.0.1로 묻는다. 목록에 무엇을 넣든 이 주소는 받는다
+ALLOWED_HOSTS = list(dict.fromkeys([*_env.allowed_hosts, "127.0.0.1"]))
 
 # 골격은 DB를 쓰지 않는다. 테이블이 필요한 앱(auth, admin)은 마트 테이블 PR에서 넣는다
 # (design.md 9장)
