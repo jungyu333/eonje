@@ -9,7 +9,7 @@ COMPOSE := docker compose -f infra/compose.node-a.yaml --env-file .env
 help:            ## 타깃 목록
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-12s %s\n", $$1, $$2}'
 
-install:         ## 의존성 설치 (dev, api 포함)
+install:         ## 의존성 설치 (dev, spark 포함)
 	uv sync --all-extras
 
 hooks:           ## git 훅 설치: 커밋 시 ruff 등, push 시 make check (clone 후 1회)
