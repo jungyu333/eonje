@@ -1,0 +1,39 @@
+[project]
+name = "eonje-backend"
+version = "0.1.0"
+description = "Serving backend for eonje: read API and admin on Django"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+  "django>=5.2,<5.3",
+  "djangorestframework>=3.16",
+  "gunicorn>=23",
+  "pydantic-settings>=2.3",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-django>=4.9", "ruff>=0.5", "mypy>=1.10", "django-stubs>=5.2"]
+
+# 설치할 패키지가 아니라 실행하는 앱이다. 빌드하지 않는다
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
+files = ["config", "tests", "manage.py"]
+plugins = ["mypy_django_plugin.main", "pydantic.mypy"]
+
+[tool.django-stubs]
+django_settings_module = "config.settings"
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --tb=short --strict-markers"

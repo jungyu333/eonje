@@ -32,6 +32,7 @@ jobs:
       airflow: ${{ steps.filter.outputs.airflow }}
       spark: ${{ steps.filter.outputs.spark }}
       db: ${{ steps.filter.outputs.db }}
+      backend: ${{ steps.filter.outputs.backend }}
       deploy: ${{ steps.filter.outputs.deploy }}
     steps:
       - uses: actions/checkout@v4
@@ -76,10 +77,16 @@ jobs:
               - uv.lock
               - alembic.ini
               - Makefile
+            backend:
+              - *ci
+              - backend/**
+              - docker/backend/**
+              - Makefile
             deploy:
               - eonje/**
               - dags/**
-              - docker/**
+              - docker/tasks/**
+              - docker/airflow/**
               - infra/**
               - pyproject.toml
               - uv.lock
@@ -237,6 +244,66 @@ jobs:
       - name: postgres logs on failure
         if: failure()
         run: docker compose -f infra/compose.node-a.yaml --env-file .env logs postgres
+
+  # backend/ is a separate uv project (backend/pyproject.toml, backend/uv.lock).
+  # Same commands as on a dev PC: ruff, mypy, manage.py check, pytest.
+  backend-check:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      # --locked: fail if backend/uv.lock is behind backend/pyproject.toml (the image installs with --frozen)
+      - run: cd backend && uv sync --locked
+      - run: make backend-check
+
+  # Pull requests only: the image is not published or deployed yet (design.md section 9),
+  # so nothing on main needs it at the new sha.
+  backend-image:
+    runs-on: ubuntu-latest
+    needs: [changes, backend-check]
+    if: >-
+      !failure() && !cancelled() &&
+      github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: docker/backend/Dockerfile
+          tags: eonje-backend:ci
+          load: true
+          push: false
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+      # Start the image the way compose does and ask the health URL from the host.
+      # Then the rule from settings.py: without a secret key the app must not load.
+      - name: smoke test
+        run: |
+          docker run -d --name backend -p 127.0.0.1:8000:8000 \
+            -e DJANGO_SECRET_KEY=ci-only-not-a-secret \
+            -e 'DJANGO_ALLOWED_HOSTS=["localhost","127.0.0.1"]' \
+            eonje-backend:ci
+          for _ in $(seq 20); do
+            curl -fs http://127.0.0.1:8000/healthz > /dev/null && break
+            sleep 1
+          done
+          curl -fs http://127.0.0.1:8000/healthz | grep -q '"status": "ok"'
+          if out=$(docker run --rm eonje-backend:ci --check-config 2>&1); then
+            echo "$out"
+            echo "the app loaded without a secret key"
+            exit 1
+          fi
+          echo "$out"
+          grep -q "DJANGO_SECRET_KEY is empty" <<< "$out"
+      - name: backend logs on failure
+        if: failure()
+        run: docker logs backend
 
   # main only: push the images that passed every job above, tagged with the commit sha.
   # Deploys pick an image by sha; :main is a moving convenience tag, never deployed by name.

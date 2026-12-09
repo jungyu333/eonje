@@ -20,7 +20,7 @@ Review the current branch against `main` following the project's boundary and da
 - [ ] `dags/` does not import `eonje`; DAG files only wire `DockerOperator` calls to `eonje.cli`, and secrets reach the
       task as `private_environment` read at execution time (never at parse time)
 - [ ] No HTTP, DB, or filesystem access in `transform/`
-- [ ] No business logic in `api/` — it only queries aggregate tables and shapes responses
+- [ ] No business logic in `backend/` — it only queries aggregate tables and shapes responses
 - [ ] API field names (`statId`, `chgerId`, `stat`, ...) appear only in `client/` and `transform/observations.py`
 - [ ] Settings are read via `config.py`, not `os.environ` scattered in code (DAG files excepted)
 - [ ] `__init__.py` files are empty; `cli/jobs/*` contain wiring only, no business logic

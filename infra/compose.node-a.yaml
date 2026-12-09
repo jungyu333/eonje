@@ -386,6 +386,25 @@ services:
       airflow-init:
         condition: service_completed_successfully
 
+  # 조회 API가 생길 때까지 운영에 띄우지 않는다: 프로필 없이 도는 up은 이 서비스를 건드리지 않는다.
+  # 그래서 DJANGO_SECRET_KEY를 ${VAR:?}로 걸지 않는다 (걸면 값이 없는 운영 노드의 모든 compose 명령이 멈춘다).
+  # 비어 있으면 컨테이너가 설정 검사에서 멈춘다 (design.md 9장)
+  backend:
+    image: ${EONJE_IMAGE_REPO:-eonje}-backend:${EONJE_IMAGE_TAG:-dev}
+    profiles: [ "backend" ]
+    restart: unless-stopped
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-}
+      DJANGO_ALLOWED_HOSTS: '${DJANGO_ALLOWED_HOSTS:-["localhost","127.0.0.1","backend"]}'
+    ports:
+      - "${BACKEND_BIND:-127.0.0.1}:8000:8000"
+    healthcheck:
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)" ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 configs:
   pg_init:
     file: ./postgres/init.sh

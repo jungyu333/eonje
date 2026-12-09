@@ -39,7 +39,7 @@ flowchart LR
     DW --> ML
     ML -->|모델 파일| RAW
     ML -->|예측 테이블| DB
-    DB --> SRV[Django 조회 API<br/>eonje-api]
+    DB --> SRV[Django 조회 API<br/>eonje-backend]
     SRV -->|Cloudflare Tunnel| WEB[Next 웹<br/>지도 + 히트맵]
     RAW -.->|탐색| DUCK[Jupyter + DuckDB · PyIceberg]
     DW -.->|탐색| DUCK
@@ -79,7 +79,7 @@ DuckDB·PyIceberg는 원본과 Iceberg 테이블을 복사 없이 읽는 탐색�
   | `eonje-collector` | `docker/tasks/collector/` | python:3.11-slim + uv + eonje (httpx, pyarrow, s3fs) | `fetch_*` |
   | `eonje-spark` | `docker/tasks/spark/` | Spark + PySpark + eonje + s3a·JDBC jar | Spark 드라이버(태스크), master, worker 공용 — 명령만 다름. Spark·Python 버전이 자동으로 일치 |
   | `eonje-ml` | `docker/tasks/ml/` | eonje + LightGBM 등 | 학습·배치 추론 (9단계) |
-  | `eonje-api` | `docker/api/` | Django + DRF | 조회 API, 관리 화면 |
+  | `eonje-backend` | `docker/backend/` | Django + DRF | 조회 API, 관리 화면 |
   | `eonje-web` | `docker/web/` | Node + Next | 웹 화면 (서버에서 그려 내보낸다) |
 
 - 태스크는 `DockerOperator(image="<EONJE_IMAGE_REPO>-<runtime>:<EONJE_IMAGE_TAG>", command=["<job>", "--run-id", "{{ run_id }}", "--run-after", "{{ dag_run.run_after.isoformat() }}"])`. 이미지 진입점이 `python -m eonje.cli`라 명령에는 job과 인자만 준다. `--run-after`(ISO 8601, 오프셋 필수)가 수집 시각과 날짜 파티션을 정하므로 둘 다 필수다
@@ -147,7 +147,7 @@ eonje/
       sessions.py         # 열린 세션 + 새 전이 → 세션 행 (3으로 들어오면 열고 나가면 닫는다)
       aggregate.py        # 점유·비정상·품질 지표
     codes/                # 코드표 (버전별 YAML) + 로더
-  api/                    # Django + DRF. 서빙 테이블(마트)의 주인: 모델·마이그레이션. 파이프라인 테이블은 읽기만 한다. eonje 패키지와 서로 import하지 않고 Postgres 테이블로만 만난다
+  backend/                # Django + DRF. 서빙 테이블(마트)의 주인: 모델·마이그레이션. 파이프라인 테이블은 읽기만 한다. eonje 패키지와 서로 import하지 않고 Postgres 테이블로만 만난다
   dags/                   # 얇은 DAG. DockerOperator로 eonje.cli 호출만. 패키지가 아닌 폴더(__init__.py 없음). 개발 PC는 마운트, 운영은 GitDagBundle
     ev_master_daily.py
     ev_status_10min.py
@@ -158,12 +158,12 @@ eonje/
     tasks/collector/Dockerfile
     tasks/spark/Dockerfile
     tasks/ml/Dockerfile   # 9단계
-    api/Dockerfile
+    backend/Dockerfile
     web/Dockerfile
   web/                    # Next (TypeScript). API만 호출하고 로직은 없다
   docs/                   # 이 문서들
   infra/
-    compose.node-a.yaml   # 상시 노드: airflow, postgres, seaweedfs, spark master·worker, eonje-api, eonje-web(A에 둘지는 미결, 12장), cloudflared. 개발 PC도 이것을 사용
+    compose.node-a.yaml   # 상시 노드: airflow, postgres, seaweedfs, spark master·worker, eonje-backend, eonje-web(A에 둘지는 미결, 12장), cloudflared. 개발 PC도 이것을 사용
     compose.node-b.yaml   # 보조 노드: spark worker, 모니터링, 로컬 백업 (B 추가 시)
     postgres/init.sh      # 첫 기동 시 airflow·eonje DB와 역할 생성. 비밀번호는 .env (compose configs로 주입)
     migrations/           # Alembic — models.py에서 autogenerate, 검토 후 커밋
@@ -188,10 +188,10 @@ eonje/
 - 대량 적재: Postgres는 Spark → JDBC 스테이징 테이블 → `INSERT ... ON CONFLICT`, Iceberg는 Spark `MERGE INTO`(키가 있는 테이블은 전부. 단순 `append`는 고유 제약이 없어 재실행 시 중복을 만든다). 행 단위 `session.add`는 금지. `charger_state`만 JDBC 스테이징을 쓰지 않는다: 워터마크와 한 트랜잭션이어야 해서 드라이버가 연결 하나로 임시 테이블에 `COPY`한 뒤 `INSERT ... ON CONFLICT`한다 (7장 "전이 계산"). JDBC 스테이징은 마트(6단계)에서 쓴다.
 - **Spark 규칙 (처음부터 지킨다):** 데이터는 `s3a://`(SeaweedFS), Iceberg 카탈로그, JDBC로만 읽고 쓴다 — 로컬 경로 금지(다른 노드의 executor가 못 읽음). **Iceberg 테이블은 카탈로그 이름으로만** 읽고 쓴다 (경로로 Parquet을 직접 쓰면 테이블 메타데이터에 안 잡힌다). jar·패키지는 전부 이미지에 넣는다. 큰 데이터에 `collect()`·`toPandas()` 금지. `spark.sql.session.timeZone=Asia/Seoul`을 명시한다.
 
-**레포는 하나로 가되 나눌 수 있게 둔다** (2026.12.08). 수집·변환(`eonje/`·`dags/`), 백엔드(`api/`), 웹(`web/`)을 한 레포에 둔다. 혼자 개발하는 동안은 마트 테이블처럼 두 덩어리에 걸친 변경을 PR 하나로 올릴 수 있는 쪽이 편하다. 나중에 조직 계정으로 옮기고 덩어리별 레포로 나눌 수 있게 지금부터 지킨다.
+**레포는 하나로 가되 나눌 수 있게 둔다** (2026.12.08). 수집·변환(`eonje/`·`dags/`), 백엔드(`backend/`), 웹(`web/`)을 한 레포에 둔다. 혼자 개발하는 동안은 마트 테이블처럼 두 덩어리에 걸친 변경을 PR 하나로 올릴 수 있는 쪽이 편하다. 나중에 조직 계정으로 옮기고 덩어리별 레포로 나눌 수 있게 지금부터 지킨다.
 
-- 덩어리끼리 import하지 않는다. `eonje/`와 `api/`는 Postgres 테이블로, `web/`은 API로만 만난다 (9장)
-- 의존성을 덩어리마다 따로 둔다. `api/`는 자기 `pyproject.toml`, `web/`은 자기 `package.json`
+- 덩어리끼리 import하지 않는다. `eonje/`와 `backend/`는 Postgres 테이블로, `web/`은 API로만 만난다 (9장)
+- 의존성을 덩어리마다 따로 둔다. `backend/`는 자기 `pyproject.toml`, `web/`은 자기 `package.json`
 - 이미지와 Dockerfile을 덩어리마다 따로 둔다 (2.3)
 - CI는 바뀐 폴더의 검사만 돌린다 (8.3)
 
@@ -211,7 +211,7 @@ flowchart TB
         MN[(seaweedfs · raw · 모델)]
         SM[spark master :7077]
         SWA[spark worker<br/>B 추가 전까지]
-        FA[eonje-api]
+        FA[eonje-backend]
         WB[eonje-web<br/>A에 둘지는 미결]
     end
     subgraph B[노드 B · 추가 시 · compose.node-b]
@@ -239,7 +239,7 @@ flowchart TB
 ```
 
 - **원칙: 상태를 가진 것(Postgres·SeaweedFS)과 수집 경로·Airflow는 A에만 둔다.** B가 꺼져도 A의 수집은 계속되고, B는 A를 계산·감시·보관하는 보조 노드다. 서비스 배치는 고정 (8.1)
-- **공유기 포트는 열지 않는다.** 공개 트래픽은 Cloudflare Tunnel(나가는 연결)로 `eonje-api`와 `eonje-web`(A에 둔다면)에만, 관리 접근(SSH·Airflow·Spark·SeaweedFS UI·Grafana)은 Tailscale로만
+- **공유기 포트는 열지 않는다.** 공개 트래픽은 Cloudflare Tunnel(나가는 연결)로 `eonje-backend`와 `eonje-web`(A에 둔다면)에만, 관리 접근(SSH·Airflow·Spark·SeaweedFS UI·Grafana)은 Tailscale로만
 - 로컬 개발 PC는 `compose.node-a.yaml`을 그대로 쓴다. Spark master·worker도 같은 구성으로 띄워 클러스터 모드를 개발 PC에서 검증한다. 차이는 `.env`뿐
 - **Postgres는 인스턴스 하나, 데이터베이스 둘**(`airflow`, `eonje`)에 역할도 둘. `init.sh`로 첫 기동 시 생성(역할 비밀번호는 `.env`에서 받아 레포에 남지 않음). Airflow 메타DB를 초기화·교체해도 `eonje` DB는 무관하고, 백업은 DB 단위 `pg_dump`
 - 원본 저장소는 **SeaweedFS**(S3 호환, 단일 노드는 `weed server -s3` 컨테이너 하나). `storage/`는 S3 프로토콜만 쓰므로(s3fs 수집, s3a Spark) 다른 S3 호환 저장소로 옮겨도 엔드포인트만 교체. 작은 파일을 큰 볼륨 파일에 묶어 저장해서, run마다 작은 Parquet이 쌓이는 원본에 유리하다
@@ -721,7 +721,7 @@ Iceberg는 커밋마다 스냅샷을 하나 만들고, 스냅샷은 그때의 �
 
 | 노드 | 역할 | 올라가는 것 |
 |---|---|---|
-| A (상시) | 수집·저장·지휘·서빙 | Airflow, Postgres, SeaweedFS, 수집 태스크, eonje-api, eonje-web(A에 둘지는 미결), cloudflared, **Spark master(고정)**, Spark worker(B 전까지), Spark 드라이버(job마다 뜨는 태스크 컨테이너) |
+| A (상시) | 수집·저장·지휘·서빙 | Airflow, Postgres, SeaweedFS, 수집 태스크, eonje-backend, eonje-web(A에 둘지는 미결), cloudflared, **Spark master(고정)**, Spark worker(B 전까지), Spark 드라이버(job마다 뜨는 태스크 컨테이너) |
 | B (추가 시) | 계산·감시·보관 | **Spark worker**, **모니터링**(Prometheus·Grafana·Loki·알림), **로컬 백업**(원본 버킷 동기화, `pg_dump`), **모델 학습**(Spark가 아닌 무거운 태스크) |
 
 노드 A 사양: AMD Ryzen 3 4300U (Zen 2, 4코어 4스레드), LPDDR4 16GB(온보드, 증설 불가), M.2 SSD 512GB, 유선 1GbE. Ubuntu Server 26.04 LTS, Docker(로그 로테이션 10m×3), 스왑 8GB(swappiness 10), SSH 키 로그인만, 공유기 DHCP 예약으로 고정 내부 IP. B는 필요해지는 시점의 가격으로 고른다 (로컬 백업을 받으니 SSD 512GB 이상).
@@ -774,10 +774,10 @@ Iceberg는 커밋마다 스냅샷을 하나 만들고, 스냅샷은 그때의 �
 배치를 개발 PC와 같게 둔 이유: compose가 `../.env`(scheduler `env_file`)와 `../dags`를 상대 경로로 쓴다. 운영에서 `dags/`는 빈 폴더이고 DAG는 GitDagBundle로 온다.
 
 - 코드는 이미지에, DAG는 Git에, 설정 파일(`init.sh` 등)은 compose `configs:`에 넣는다
-- **CI** (PR): ruff, mypy, pytest, collector 이미지 스모크(`--help`, `alembic heads`), Spark 이미지 스모크(`--help`에 잡 목록, `spark-class` Master 실행)와 그 이미지 안에서 Spark 테스트(`make test-spark`), Airflow 이미지 빌드 + DAG 무결성 검사(`docker/airflow/check_dags.py`: DB 없이 모든 DAG를 import하고 규칙·`DockerOperator._private_environment` 확인), DB 테스트(compose의 Postgres). PR에서만 새 push가 진행 중인 실행을 취소한다 (main 실행은 배포 도중 끊기지 않게)
-- **바뀐 파일에 따라 job을 고른다** (`changes` job, `dorny/paths-filter`): Python 검사는 `.py`·의존성이 바뀔 때, collector 이미지는 `eonje/`·마이그레이션·Dockerfile, Airflow 이미지는 `dags/`·`docker/airflow/`, DB 테스트는 `eonje/`·`tests/`·`infra/`가 바뀔 때만. 건너뛴 job은 통과로 친다. `ci.yml`이 바뀌면 전부 돈다
+- **CI** (PR): ruff, mypy, pytest, collector 이미지 스모크(`--help`, `alembic heads`), Spark 이미지 스모크(`--help`에 잡 목록, `spark-class` Master 실행)와 그 이미지 안에서 Spark 테스트(`make test-spark`), Airflow 이미지 빌드 + DAG 무결성 검사(`docker/airflow/check_dags.py`: DB 없이 모든 DAG를 import하고 규칙·`DockerOperator._private_environment` 확인), DB 테스트(compose의 Postgres), backend 검사(`make backend-check`)와 backend 이미지 스모크(컨테이너를 띄워 `/healthz` 요청, 키 없이는 `--check-config`가 실패하는지). PR에서만 새 push가 진행 중인 실행을 취소한다 (main 실행은 배포 도중 끊기지 않게)
+- **바뀐 파일에 따라 job을 고른다** (`changes` job, `dorny/paths-filter`): Python 검사는 `.py`·의존성이 바뀔 때, collector 이미지는 `eonje/`·마이그레이션·Dockerfile, Airflow 이미지는 `dags/`·`docker/airflow/`, DB 테스트는 `eonje/`·`tests/`·`infra/`가 바뀔 때만, backend 검사와 이미지는 `backend/`·`docker/backend/`·`Makefile`이 바뀔 때만. 건너뛴 job은 통과로 친다. `ci.yml`이 바뀌면 전부 돈다
 - **테스트는 PR에서만 돈다** (2026.12.07). main에 올라갈 때는 Python 검사·DB 테스트·Spark 테스트를 건너뛰고 이미지 빌드, 스모크 테스트, DAG 무결성 검사만 한 뒤 푸시·배포한다. 같은 테스트가 PR과 main에서 두 번 돌던 것을 줄였다. 전제는 main에 PR(squash merge)로만 들어간다는 것이다. main에 직접 push하면 검사 없이 배포되므로 하지 않는다. PR 브랜치가 최신 main을 따라가지 않은 채 머지되면 합쳐진 결과는 테스트된 적이 없는 코드가 된다. 혼자 PR을 하나씩 올리는 동안은 감수한다
-- **배포할 것이 없으면 배포하지 않는다**: main push가 `eonje/`·`dags/`·`docker/`·`infra/`·의존성·`deploy.yml`을 건드릴 때만 이미지를 전부 빌드해 푸시하고 배포한다. 문서·테스트만 바뀐 머지는 검사만 돌고 끝난다 (배포마다 Airflow 컨테이너가 새 sha로 다시 만들어지므로 불필요한 재시작을 줄인다). 배포 job은 `publish` 성공만 본다. 조건이 없으면 기본 `success()`가 skipped된 조상 job(예: `.py` 변경이 없어 건너뛴 `check`) 때문에 배포를 건너뛴다 (2026.11.05 #18에서 발견, 그 배포는 수동 실행)
+- **배포할 것이 없으면 배포하지 않는다**: main push가 `eonje/`·`dags/`·`docker/tasks/`·`docker/airflow/`·`infra/`·의존성·`deploy.yml`을 건드릴 때만 (`docker/backend/`는 뺐다. backend 이미지는 아직 푸시·배포하지 않고 PR에서만 빌드한다, 9장. 2026.12.09) 이미지를 전부 빌드해 푸시하고 배포한다. 문서·테스트만 바뀐 머지는 검사만 돌고 끝난다 (배포마다 Airflow 컨테이너가 새 sha로 다시 만들어지므로 불필요한 재시작을 줄인다). 배포 job은 `publish` 성공만 본다. 조건이 없으면 기본 `success()`가 skipped된 조상 job(예: `.py` 변경이 없어 건너뛴 `check`) 때문에 배포를 건너뛴다 (2026.11.05 #18에서 발견, 그 배포는 수동 실행)
 - **이미지 푸시** (main, CI 전부 통과 후): `ghcr.io/jungyu333/eonje-collector`·`eonje-airflow`·`eonje-spark`를 `<sha>`와 `main` 태그로. 배포는 항상 sha로 고른다. 워크플로 기본 권한은 `contents: read`, 푸시 잡만 `packages: write`. 패키지는 서버가 인증 없이 pull하도록 public이어야 한다. 공개 레포에서 워크플로가 처음 푸시한 패키지는 레포를 따라 public으로 생성된다(`eonje-spark`에서 확인, 2026.11.05). private으로 생기면 Package settings에서 public으로 바꾼다
 - **CD** (`.github/workflows/deploy.yml`, CI가 이미지 푸시 뒤 호출. 수동 실행도 가능):
   1. sha 형식과 그 sha의 이미지가 GHCR에 있는지 확인
@@ -797,7 +797,7 @@ Iceberg는 커밋마다 스냅샷을 하나 만들고, 스냅샷은 그때의 �
 ### 8.4 공개와 접근
 
 - 공유기 포트포워딩 없음. 외부에서 들어오는 포트는 0개
-- 공개: Cloudflare Tunnel. `cloudflared`가 Cloudflare로 나가는 연결을 열어 두고, 요청은 그 터널로 `eonje-api`에 전달 (웹을 A에서 돌리면 `eonje-web`에도. 웹 배포 위치는 미결, 12장). DNS·HTTPS·기본 DDoS 방어·정적 캐시는 Cloudflare(무료 플랜). 도메인은 서비스 공개(8단계) 때 구입
+- 공개: Cloudflare Tunnel. `cloudflared`가 Cloudflare로 나가는 연결을 열어 두고, 요청은 그 터널로 `eonje-backend`에 전달 (웹을 A에서 돌리면 `eonje-web`에도. 웹 배포 위치는 미결, 12장). DNS·HTTPS·기본 DDoS 방어·정적 캐시는 Cloudflare(무료 플랜). 도메인은 서비스 공개(8단계) 때 구입
 - 관리: Tailscale. SSH, Airflow·Spark·SeaweedFS UI·Grafana는 tailnet 안에서만. 서버 노드는 키 만료를 끈다
 - SSH: 키 로그인만 (비밀번호·root 로그인 차단)
 
@@ -835,10 +835,32 @@ compose로 시작하고 B 추가 시 k3s를 다시 검토한다 (2026.10.22 결�
 - 1단계 API만 보면 FastAPI가 가볍다. 집계 테이블을 읽는 조회 몇 개가 전부다. 그 차이보다 위의 둘이 크다고 봤다
 
 경계:
-- **Django가 주인인 것**: 마트 테이블(6장), 나중의 계정·관심 충전소·알림 요청. 모델과 마이그레이션이 `api/`에 있다
+- **Django가 주인인 것**: 마트 테이블(6장), 나중의 계정·관심 충전소·알림 요청. 모델과 마이그레이션이 `backend/`에 있다
 - **읽기만 하는 것**: 파이프라인 테이블. Django에서는 관리하지 않는 모델(`managed = False`)로 본다. 스키마는 SQLAlchemy·Alembic이 정한다
-- **`eonje/`와 `api/`는 서로 import하지 않는다.** 둘은 Postgres 테이블로만 만난다. `eonje/`가 Airflow를 모르는 것과 같은 규칙이다
+- **`eonje/`와 `backend/`는 서로 import하지 않는다.** 둘은 Postgres 테이블로만 만난다. `eonje/`가 Airflow를 모르는 것과 같은 규칙이다
 - 감수하는 것: 마이그레이션 도구가 둘이 된다. 스키마를 나눌 때 Django의 방식에 맞춰야 한다 (12장)
+
+**폴더와 이미지 이름은 `backend`다** (2026.12.09). 처음에는 `api/`·`eonje-api`였다. 이 레포에서 "API"는 이미 EvCharger API를 가리키고(`EONJE_API_SERVICE_KEY`, `api_call_log`), Django가 맡는 일이 조회 API만이 아니다(관리 화면, 마트 모델, 로그인). 밖에서 보는 주소의 `/v1/`은 그대로다.
+
+골격의 규칙 (2026.12.09):
+- **설정은 `backend/config/settings.py`에서만 읽는다.** 환경 변수 접두사는 `DJANGO_`다 (`DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`). `EONJE_API_`는 EvCharger API 설정이 쓰고 있어 피했다. `DJANGO_SECRET_KEY`가 비어 있으면 시작할 때 멈춘다. `DJANGO_DEBUG`를 켠 개발 환경만 예외다 (고정된 개발용 키로 돈다)
+  - 읽는 도구는 `eonje/config.py`와 같은 pydantic-settings다 (`Env` 클래스). 알 수 없는 값(`DJANGO_DEBUG=maybe`)은 꺼짐으로 넘어가지 않고 시작할 때 멈춘다. 빈 값은 없는 것으로 본다
+  - 레포 루트의 `.env`도 읽는다. 개발 PC에서 `manage.py`를 바로 돌릴 때 값을 따로 넘기지 않아도 된다. 이미지에는 그 파일이 없어 환경 변수만 쓴다. `Env`를 직접 만드는 테스트는 `Env(_env_file=None)`으로 만들어 이 파일을 읽지 않는다. `config.settings`를 import하는 나머지(mypy, `manage.py check`, 뷰 테스트)는 개발 PC에서 이 파일을 읽는다. 그래서 파일에 틀린 값이 있으면 개발 PC의 `make backend-check`만 멈추고, 파일이 없는 CI에서는 재현되지 않는다
+  - `127.0.0.1`은 `DJANGO_ALLOWED_HOSTS`에 없어도 항상 받는다. 컨테이너 헬스체크가 그 주소로 묻기 때문이다. 목록에 공개 도메인만 넣어도 헬스체크가 400으로 실패하지 않는다 (리뷰에서 발견, 2026.12.09)
+  - `DJANGO_ALLOWED_HOSTS`는 JSON 목록이다 (`["localhost","127.0.0.1"]`, `EONJE_SERVE_ZCODES`와 같은 표기). 디버그가 꺼진 서버는 목록에 없는 Host에 400을 주므로 비워 두면 `/healthz`도 400이다. compose의 기본값은 `["localhost","127.0.0.1","backend"]`다
+- **골격은 DB를 쓰지 않는다.** `auth`·`admin`처럼 테이블이 필요한 앱을 아직 넣지 않고 `migrate`도 돌리지 않는다. Django 테이블이 지금의 `public`에 생기면 `alembic check`가 모르는 테이블로 보고 실패한다. 스키마를 나누는 것과 한 문제라 마트 테이블 PR에서 함께 정한다. 접속 계정(`eonje` 그대로인지 새 역할인지)도 그때 정한다
+- **유일한 주소는 `GET /healthz`다.** DB 없이 200을 준다. compose 헬스체크와 CI의 이미지 확인이 쓴다
+- **포트는 8000이다.** 컨테이너 안에서 gunicorn이 `0.0.0.0:8000`에 붙고, 호스트에는 `${BACKEND_BIND:-127.0.0.1}:8000`으로 연다 (운영은 Tailscale IP, Airflow UI와 같은 방식). 공개 트래픽과 Next 서버는 compose 네트워크 안에서 `http://backend:8000`으로 붙는다. 호스트 포트를 거치지 않는다
+- **운영에는 아직 띄우지 않는다.** compose 서비스를 프로필 `backend` 아래에 두어 운영의 `up`이 건드리지 않고, 이미지는 CI에서 빌드와 확인만 한다 (GHCR에 올리지 않는다). 조회 API가 생기는 PR에서 프로필을 빼고 배포에 넣는다. compose에서 `DJANGO_SECRET_KEY`를 필수(`${VAR:?}`)로 걸지 않는 것도 같은 이유다: 프로필 밖이어도 값이 없으면 운영 노드의 모든 compose 명령이 멈춘다
+- 이미지의 빌드 컨텍스트는 `backend/`다. `eonje/`가 이미지에 들어갈 수 없으므로 서로 import하지 않는 규칙이 구조로 지켜진다
+- 검사는 `backend/`의 환경(`backend/.venv`)에서 따로 돈다: `make backend-check` (ruff, mypy strict + django-stubs, `manage.py check`, pytest). 검사가 설정을 읽으므로 make 타깃이 검사용 키를 넣는다. 루트의 `make check`는 `eonje`만 본다 (ruff만 `backend/`의 파일도 본다)
+
+골격에서 확인한 것 (2026.12.09, 개발 PC에서 측정):
+- 이미지 `eonje-backend`는 364MB다. 안에는 `.venv`·`config/`·`manage.py`만 있고 `eonje`는 import되지 않는다
+- 프로필 없이 도는 `up`은 backend를 띄우지 않고, 프로필 없는 `down`은 떠 있는 backend를 내리지 않는다 (backend 서비스 하나만 둔 compose 파일로 확인). 그래서 `make backend-up`·`make backend-down`을 따로 둔다
+- 비밀 키와 `DJANGO_DEBUG`가 둘 다 비어 있으면 컨테이너는 끝나지 않고 재시작을 되풀이한다 (gunicorn이 `Worker failed to boot`로 끝나고 `restart: unless-stopped`가 다시 띄운다). `up --wait`는 `unhealthy`로 끝나고 이유는 컨테이너 로그에 있다
+- gunicorn에 `--check-config`를 주면 키가 없을 때 종료 코드 1, 있을 때 0이다. CI의 이미지 확인이 이것으로 "키 없이는 뜨지 않는다"를 본다
+- GitHub Actions의 backend 잡은 이 PR에서 처음 돈다. 결과는 여기에 적지 않았다
 
 API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는 호출 1회로 상세 화면 전체(요구사항 FR-04~09)를 받는다. 1단계는 인증 없이 열고, 인증 헤더가 들어갈 자리를 비워 둔다.
 
@@ -873,18 +895,18 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 | 3 | ~~첫 작업: 호환성 확인~~ **완료(2026.11.03, 11/11, 8.2)**. ~~Spark 도입(A에 master·worker, `storage/lake/spark.py`, `iceberg` 스키마, `spark-check`)~~ **완료(2026.11.05, 8.2)**. ~~`storage/lake/iceberg.py` + `ensure-iceberg-tables`(`core.dim_station`·`dim_charger`·`dim_date` 생성, 배포 단계)~~ **완료(2026.11.09)**. ~~`fetch-master` + `ev_master_daily`(수집), 수집 잡 직렬화(pool `evcharger_api`)~~ **완료(2026.11.09)**. ~~`load_dims`(`core.dim_station`·`dim_charger` SCD2, `transform_watermark`, `ev_master_daily`의 두 번째 태스크, pool `spark`)~~ **완료(2026.11.15)**. ~~`dim_date`(공휴일은 특일 정보 API, 잡 `load-dim-date`, `ev_master_daily`의 독립 태스크)~~ **완료(2026.11.15)** | fetch Python, load Spark | A |
 | 4 | ~~관측 (`stg.obs_status`, 잡 `dedupe-load-obs`, DAG `ev_transform_10min`)~~ **완료(2026.11.23)**. ~~전이 (`core.evt_transition`, `charger_state`, 잡 `derive-transitions`, 같은 DAG의 두 번째 태스크)~~ **완료(2026.12.01)**. ~~세션 (`core.fact_session`, 잡 `upsert-sessions`, 같은 DAG의 세 번째 태스크)~~ **완료(2026.12.06)**. 이어서 `lake_maintenance_daily`, 품질 지표. 며칠치 데이터로 검증 (전이 누락률, 세션의 손실 크기) | Spark | A |
 | 5 | 예산 관리자 고도화, 스냅샷 보정, 백필 | Spark | A → 신호가 보이면 B 추가 |
-| 6 | 집계 + API (`eonje-api`) | Spark / Django | A (+B worker) |
+| 6 | 집계 + API (`eonje-backend`) | Spark / Django | A (+B worker) |
 | 7 | 프론트 (`eonje-web`. 개발 PC와 Tailscale 안에서 API에 붙여 확인) | Next | A |
 | 8 | 서비스 공개: FE 배포 방식 결정(12장), 도메인, Cloudflare Tunnel, 출처 표기, 운영자 알림 | — | A |
 | 9 | 예측 (베이스라인 → 모델) | Spark 피처 + LightGBM | 피처 A+B, 학습 B |
 
 **6~8단계의 PR 순서 (2026.12.08).** 위에서부터 하나씩 한다. 끝난 것은 줄을 긋는다.
 
-1. Django 골격: `api/`에 프로젝트, 이미지, compose 서비스, CI 검사. 기능은 없다
+1. ~~Django 골격: `backend/`에 프로젝트, 이미지, compose 서비스, CI 검사. 기능은 없다~~ **완료(2026.12.09, 9장)**
 2. 마트 테이블: Django 모델과 마이그레이션. Postgres 스키마를 나눌지 여기서 정한다
 3. 집계 잡: 점유 패턴을 계산해 마트에 쓴다. "볼 수 있었던 시간"의 판정을 여기서 정한다
 4. 집계 DAG: `ev_aggregate_daily`
-5. API: 충전소 목록과 상세
+5. API: 충전소 목록과 상세. `eonje-backend`를 운영에 처음 띄운다 (9장)
 6. 화면: Next
 7. 공개: 도메인, Tunnel, 방문 측정
 
@@ -912,7 +934,10 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - 마스터에 한 번도 나오지 않는 충전기 1,935대가 무엇인지 (새로 생긴 것, 삭제된 것, 두 API 사이의 불일치). 집계에서는 빠진다 (6장 "마트 규칙"). 세션 테이블에는 닫히지 않는 세션으로 계속 쌓인다 (7장 "검증")
 - "볼 수 있었던 시간"의 판정: 수집 run이 있었던 10분 구간을 세는 방향. 한 시간 중 몇 개가 있어야 그 시간을 봤다고 할지, 마스터만 있고 변경분이 빠진 시간을 어떻게 볼지. 집계 잡을 만들 때 정한다 (7장)
 - "부족" 기준(볼 수 있었던 주 2주 미만)과 집계 기간(4주)의 값: 실제 히트맵을 보고 고친다 (6장)
-- Postgres 스키마 나누기(`ops`·`mart`): 6단계에서. DB 테스트 하네스(임시 스키마 + `search_path`)를 함께 고쳐야 한다 (6장). 마트는 Django가 만들므로 Django 쪽 설정(`search_path`)과 함께 정한다 (9장)
+- backend의 `manage.py check --deploy` 경고 6건 (CSRF·clickjacking 미들웨어, HSTS, SSL 리다이렉트, 짧은 비밀 키, 빈 `ALLOWED_HOSTS`): 세션과 폼이 없는 골격이라 넣지 않았다. 관리 화면을 넣을 때와 공개할 때 정한다. HTTPS는 Cloudflare가 끝내므로 리다이렉트·HSTS를 어느 쪽에 둘지도 그때 (9장)
+- backend의 `TIME_ZONE`: 지금은 `UTC`다. API 응답의 시각 표기(UTC인지 KST인지)는 조회 API를 만들 때 정한다
+- backend만 바뀐 PR에서도 루트 `check` 잡이 돈다 (`python` 필터가 `**/*.py`). 틀린 동작은 아니고 몇 분이 더 든다. 거슬리면 필터에서 `backend/`를 뺀다 (8.3)
+- Postgres 스키마 나누기(`ops`·`mart`): 6단계에서. Django가 붙는 계정(`eonje` 그대로인지 새 역할인지)과 Django 테이블을 `alembic check`가 보지 않게 하는 것도 여기서. DB 테스트 하네스(임시 스키마 + `search_path`)를 함께 고쳐야 한다 (6장). 마트는 Django가 만들므로 Django 쪽 설정(`search_path`)과 함께 정한다 (9장)
 - 유지보수로 줄어든 디스크: 세션의 옛 버전과 합치기 전 파일은 3일이 지나야 지워진다. 2026.12.10 이후 실행 뒤에 디스크와 SeaweedFS 용량을 재서 "3일을 남기면 옛 버전이 약 7.5GB"라는 계산값을 실제 값으로 바꾼다. 실패한 쓰기가 남긴 데이터 파일을 고아로 찾아 지우는 것도 아직 못 봤다 (`data=`가 0이 아닌 실행). 7장 `lake_maintenance_daily`
 - 셔플 조각 수(`spark.sql.shuffle.partitions`, 기본 200): 전이 계산의 평소 회차와 Spark 테스트에서 작은 데이터를 200조각으로 나눠 돈다. 줄였을 때 평소 회차와 하루치 묶음(약 250만 행)이 각각 어떻게 되는지 재고 정한다 (7장 "전이 계산")
 - Spark 앱별 자원(`spark.executor.memory`, `spark.cores.max`): 지금은 지정하지 않아 기본값으로 돈다(executor 1g, worker의 코어 전부). 차원 적재(52만 행)는 이대로 충분했다. 관측 적재도 하루치 묶음(원본 203만 행)까지 힙 1g로 돌았다 (로컬 측정, 7장). 8.2의 3g 요청은 전이·세션 변환에서 측정하고 정한다

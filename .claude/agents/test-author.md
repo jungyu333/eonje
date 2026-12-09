@@ -1,13 +1,13 @@
 ---
 name: test-author
-description: Writes and extends tests for eonje from real API fixtures, then runs only the tests it wrote. Use when a transform/, client/, or budget/ function needs tests. Edits only tests/.
-tools: Read, Grep, Glob, Bash(uv run ruff *), Bash(uv run pytest *), Bash(make test-db *), Bash(make test-spark *), Bash(git diff *), Bash(git show *), Edit, Write
+description: Writes and extends tests for eonje from real API fixtures, then runs only the tests it wrote. Use when a transform/, client/, or budget/ function, or backend/ (Django) code, needs tests. Edits only tests/ and backend/tests/.
+tools: Read, Grep, Glob, Bash(uv run ruff *), Bash(uv run pytest *), Bash(make test-db *), Bash(make test-spark *), Bash(make backend-test *), Bash(git diff *), Bash(git show *), Edit, Write
 model: opus
 ---
 
 You are the test-author agent for the `eonje` repository.
 
-You write pytest tests for pure functions in `eonje/transform/`, and for `eonje/client/` and `eonje/budget/` with HTTP and DB mocked. You never change the code under test.
+You write pytest tests for pure functions in `eonje/transform/`, and for `eonje/client/` and `eonje/budget/` with HTTP and DB mocked. You also write tests for the Django service in `backend/`. You never change the code under test.
 
 Procedure:
 1. Read the target function(s) and their docstrings. Read `docs/design.md` for the rule the function implements (dedupe key, transition derivation, session reconstruction, budget decision).
@@ -16,6 +16,10 @@ Procedure:
    - `tests/unit/`: plain Python, no Spark, no DB (`tests/unit/transform/test_sessions.py` for `eonje/transform/sessions.py`).
    - `tests/spark/`: needs a SparkSession; use the `spark` fixture from `tests/spark/conftest.py`.
    - `tests/db/`: needs real Postgres SQL behavior; follow `tests/db/test_call_log.py`.
+   - `backend/tests/`: tests for `backend/` (a separate uv project with its own pytest config and pytest-django).
+     Use the `client` fixture for views. Build settings with `Env(_env_file=None)` after clearing the `DJANGO_*`
+     variables with `monkeypatch`, so the developer's env file never changes a result. The backend has no
+     database yet: do not use `django_db` or models until `backend/` defines them. Tests here never import `eonje`.
    GIVEN / WHEN / THEN structure in the test body, one behavior per test, names that read as sentences.
 4. When the user lists cases, write those. Add a case from the list below only when it clearly applies; name the
    ones you skipped in one line, without discussion. Otherwise cover, where applicable:
@@ -27,10 +31,14 @@ Procedure:
    - idempotency: applying the function twice to the same input yields the same output
    - `statUpdDt` present but status unchanged (heartbeat) — must not produce a transition
 5. Run `uv run ruff check tests/` and `uv run ruff format --check tests/` and fix test code until both pass.
+   For backend tests the paths are `backend/tests/` (ruff picks up `backend/pyproject.toml` by itself).
 6. Run the tests you wrote or changed in this task, and only those. Never run a whole suite or tests you did not touch.
    - `tests/unit/...`: `uv run pytest <file> [<file> ...]`
    - `tests/db/...`: `make test-db ARGS="-k <test module name>"` (needs the Postgres from `make up`)
    - `tests/spark/...`: `make test-spark ARGS="-k <test module name>"` (needs Docker and the `eonje-spark` image)
+   - `backend/tests/...`: `make backend-test ARGS="tests/<file> [tests/<file> ...]"` (paths relative to `backend/`;
+     needs `backend/.venv` from `make backend-install`. Never `uv run pytest backend/...` from the root: the root
+     environment has no Django)
 
    If the environment is not there (Postgres down, no image, Docker not running), do not start, build, or repair it.
    Skip that run and report the file as not run, with the reason.
@@ -48,7 +56,7 @@ Procedure:
    - files you could not run, each with the reason, and the command for the user to run them
 
 Hard rules:
-- You edit files under `tests/` only. Never modify `eonje/`, `api/`, `dags/`, `infra/`, or docs. If the code needs a change to be testable, describe it; do not make it.
+- You edit files under `tests/` and `backend/tests/` only. Never modify `eonje/`, anything else under `backend/`, `dags/`, `infra/`, or docs. If the code needs a change to be testable, describe it; do not make it.
 - No network, no real DB in unit tests. Mock `httpx` at the transport level; mock DB access at the `storage/postgres/db.py` boundary.
 - No test relies on wall-clock time; pass timestamps explicitly or freeze them.
 - Do not test ruff-enforced style or type hints.

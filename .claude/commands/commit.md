@@ -54,7 +54,7 @@ build: pin pandas and pyarrow versions
 | `transform` | `eonje/transform/**` |
 | `codes` | `eonje/codes/**` |
 | `cli` | `eonje/cli/**` (app, registry, jobs) |
-| `api` | `api/**` |
+| `backend` | `backend/**` |
 | `dags` | `dags/**` |
 | `infra` | `infra/**`, `docker/**` |
 | `web` | `web/**` |
