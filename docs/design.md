@@ -774,10 +774,10 @@ Iceberg는 커밋마다 스냅샷을 하나 만들고, 스냅샷은 그때의 �
 배치를 개발 PC와 같게 둔 이유: compose가 `../.env`(scheduler `env_file`)와 `../dags`를 상대 경로로 쓴다. 운영에서 `dags/`는 빈 폴더이고 DAG는 GitDagBundle로 온다.
 
 - 코드는 이미지에, DAG는 Git에, 설정 파일(`init.sh` 등)은 compose `configs:`에 넣는다
-- **CI** (PR): ruff, mypy, pytest, collector 이미지 스모크(`--help`, `alembic heads`), Spark 이미지 스모크(`--help`에 잡 목록, `spark-class` Master 실행)와 그 이미지 안에서 Spark 테스트(`make test-spark`), Airflow 이미지 빌드 + DAG 무결성 검사(`docker/airflow/check_dags.py`: DB 없이 모든 DAG를 import하고 규칙·`DockerOperator._private_environment` 확인), DB 테스트(compose의 Postgres). PR에서만 새 push가 진행 중인 실행을 취소한다 (main 실행은 배포 도중 끊기지 않게)
-- **바뀐 파일에 따라 job을 고른다** (`changes` job, `dorny/paths-filter`): Python 검사는 `.py`·의존성이 바뀔 때, collector 이미지는 `eonje/`·마이그레이션·Dockerfile, Airflow 이미지는 `dags/`·`docker/airflow/`, DB 테스트는 `eonje/`·`tests/`·`infra/`가 바뀔 때만. 건너뛴 job은 통과로 친다. `ci.yml`이 바뀌면 전부 돈다
+- **CI** (PR): ruff, mypy, pytest, collector 이미지 스모크(`--help`, `alembic heads`), Spark 이미지 스모크(`--help`에 잡 목록, `spark-class` Master 실행)와 그 이미지 안에서 Spark 테스트(`make test-spark`), Airflow 이미지 빌드 + DAG 무결성 검사(`docker/airflow/check_dags.py`: DB 없이 모든 DAG를 import하고 규칙·`DockerOperator._private_environment` 확인), DB 테스트(compose의 Postgres), backend 검사(`make backend-check`)와 backend 이미지 스모크(컨테이너를 띄워 `/healthz` 요청, 키 없이는 `--check-config`가 실패하는지). PR에서만 새 push가 진행 중인 실행을 취소한다 (main 실행은 배포 도중 끊기지 않게)
+- **바뀐 파일에 따라 job을 고른다** (`changes` job, `dorny/paths-filter`): Python 검사는 `.py`·의존성이 바뀔 때, collector 이미지는 `eonje/`·마이그레이션·Dockerfile, Airflow 이미지는 `dags/`·`docker/airflow/`, DB 테스트는 `eonje/`·`tests/`·`infra/`가 바뀔 때만, backend 검사와 이미지는 `backend/`·`docker/backend/`·`Makefile`이 바뀔 때만. 건너뛴 job은 통과로 친다. `ci.yml`이 바뀌면 전부 돈다
 - **테스트는 PR에서만 돈다** (2026.12.07). main에 올라갈 때는 Python 검사·DB 테스트·Spark 테스트를 건너뛰고 이미지 빌드, 스모크 테스트, DAG 무결성 검사만 한 뒤 푸시·배포한다. 같은 테스트가 PR과 main에서 두 번 돌던 것을 줄였다. 전제는 main에 PR(squash merge)로만 들어간다는 것이다. main에 직접 push하면 검사 없이 배포되므로 하지 않는다. PR 브랜치가 최신 main을 따라가지 않은 채 머지되면 합쳐진 결과는 테스트된 적이 없는 코드가 된다. 혼자 PR을 하나씩 올리는 동안은 감수한다
-- **배포할 것이 없으면 배포하지 않는다**: main push가 `eonje/`·`dags/`·`docker/`·`infra/`·의존성·`deploy.yml`을 건드릴 때만 이미지를 전부 빌드해 푸시하고 배포한다. 문서·테스트만 바뀐 머지는 검사만 돌고 끝난다 (배포마다 Airflow 컨테이너가 새 sha로 다시 만들어지므로 불필요한 재시작을 줄인다). 배포 job은 `publish` 성공만 본다. 조건이 없으면 기본 `success()`가 skipped된 조상 job(예: `.py` 변경이 없어 건너뛴 `check`) 때문에 배포를 건너뛴다 (2026.11.05 #18에서 발견, 그 배포는 수동 실행)
+- **배포할 것이 없으면 배포하지 않는다**: main push가 `eonje/`·`dags/`·`docker/tasks/`·`docker/airflow/`·`infra/`·의존성·`deploy.yml`을 건드릴 때만 (`docker/backend/`는 뺐다. backend 이미지는 아직 푸시·배포하지 않고 PR에서만 빌드한다, 9장. 2026.12.09) 이미지를 전부 빌드해 푸시하고 배포한다. 문서·테스트만 바뀐 머지는 검사만 돌고 끝난다 (배포마다 Airflow 컨테이너가 새 sha로 다시 만들어지므로 불필요한 재시작을 줄인다). 배포 job은 `publish` 성공만 본다. 조건이 없으면 기본 `success()`가 skipped된 조상 job(예: `.py` 변경이 없어 건너뛴 `check`) 때문에 배포를 건너뛴다 (2026.11.05 #18에서 발견, 그 배포는 수동 실행)
 - **이미지 푸시** (main, CI 전부 통과 후): `ghcr.io/jungyu333/eonje-collector`·`eonje-airflow`·`eonje-spark`를 `<sha>`와 `main` 태그로. 배포는 항상 sha로 고른다. 워크플로 기본 권한은 `contents: read`, 푸시 잡만 `packages: write`. 패키지는 서버가 인증 없이 pull하도록 public이어야 한다. 공개 레포에서 워크플로가 처음 푸시한 패키지는 레포를 따라 public으로 생성된다(`eonje-spark`에서 확인, 2026.11.05). private으로 생기면 Package settings에서 public으로 바꾼다
 - **CD** (`.github/workflows/deploy.yml`, CI가 이미지 푸시 뒤 호출. 수동 실행도 가능):
   1. sha 형식과 그 sha의 이미지가 GHCR에 있는지 확인
@@ -843,12 +843,23 @@ compose로 시작하고 B 추가 시 k3s를 다시 검토한다 (2026.10.22 결�
 **폴더와 이미지 이름은 `backend`다** (2026.12.09). 처음에는 `api/`·`eonje-api`였다. 이 레포에서 "API"는 이미 EvCharger API를 가리키고(`EONJE_API_SERVICE_KEY`, `api_call_log`), Django가 맡는 일이 조회 API만이 아니다(관리 화면, 마트 모델, 로그인). 밖에서 보는 주소의 `/v1/`은 그대로다.
 
 골격의 규칙 (2026.12.09):
-- **설정은 `backend/config/settings.py`에서만 읽는다.** 환경 변수 접두사는 `DJANGO_`다 (`DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`). `EONJE_API_`는 EvCharger API 설정이 쓰고 있어 피했다. `DJANGO_SECRET_KEY`가 비어 있으면 시작할 때 멈춘다. `DJANGO_DEBUG`를 켠 개발 환경만 예외다
+- **설정은 `backend/config/settings.py`에서만 읽는다.** 환경 변수 접두사는 `DJANGO_`다 (`DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`). `EONJE_API_`는 EvCharger API 설정이 쓰고 있어 피했다. `DJANGO_SECRET_KEY`가 비어 있으면 시작할 때 멈춘다. `DJANGO_DEBUG`를 켠 개발 환경만 예외다 (고정된 개발용 키로 돈다)
+  - 읽는 도구는 `eonje/config.py`와 같은 pydantic-settings다 (`Env` 클래스). 알 수 없는 값(`DJANGO_DEBUG=maybe`)은 꺼짐으로 넘어가지 않고 시작할 때 멈춘다. 빈 값은 없는 것으로 본다
+  - 레포 루트의 `.env`도 읽는다. 개발 PC에서 `manage.py`를 바로 돌릴 때 값을 따로 넘기지 않아도 된다. 이미지에는 그 파일이 없어 환경 변수만 쓴다. 그래서 테스트는 `Env(_env_file=None)`으로 만든다
+  - `DJANGO_ALLOWED_HOSTS`는 JSON 목록이다 (`["localhost","127.0.0.1"]`, `EONJE_SERVE_ZCODES`와 같은 표기). 디버그가 꺼진 서버는 목록에 없는 Host에 400을 주므로 비워 두면 `/healthz`도 400이다. compose의 기본값은 `["localhost","127.0.0.1","backend"]`다
 - **골격은 DB를 쓰지 않는다.** `auth`·`admin`처럼 테이블이 필요한 앱을 아직 넣지 않고 `migrate`도 돌리지 않는다. Django 테이블이 지금의 `public`에 생기면 `alembic check`가 모르는 테이블로 보고 실패한다. 스키마를 나누는 것과 한 문제라 마트 테이블 PR에서 함께 정한다. 접속 계정(`eonje` 그대로인지 새 역할인지)도 그때 정한다
 - **유일한 주소는 `GET /healthz`다.** DB 없이 200을 준다. compose 헬스체크와 CI의 이미지 확인이 쓴다
 - **포트는 8000이다.** 컨테이너 안에서 gunicorn이 `0.0.0.0:8000`에 붙고, 호스트에는 `${BACKEND_BIND:-127.0.0.1}:8000`으로 연다 (운영은 Tailscale IP, Airflow UI와 같은 방식). 공개 트래픽과 Next 서버는 compose 네트워크 안에서 `http://backend:8000`으로 붙는다. 호스트 포트를 거치지 않는다
 - **운영에는 아직 띄우지 않는다.** compose 서비스를 프로필 `backend` 아래에 두어 운영의 `up`이 건드리지 않고, 이미지는 CI에서 빌드와 확인만 한다 (GHCR에 올리지 않는다). 조회 API가 생기는 PR에서 프로필을 빼고 배포에 넣는다. compose에서 `DJANGO_SECRET_KEY`를 필수(`${VAR:?}`)로 걸지 않는 것도 같은 이유다: 프로필 밖이어도 값이 없으면 운영 노드의 모든 compose 명령이 멈춘다
 - 이미지의 빌드 컨텍스트는 `backend/`다. `eonje/`가 이미지에 들어갈 수 없으므로 서로 import하지 않는 규칙이 구조로 지켜진다
+- 검사는 `backend/`의 환경(`backend/.venv`)에서 따로 돈다: `make backend-check` (ruff, mypy strict + django-stubs, `manage.py check`, pytest). 검사가 설정을 읽으므로 make 타깃이 검사용 키를 넣는다. 루트의 `make check`는 `eonje`만 본다 (ruff만 `backend/`의 파일도 본다)
+
+골격에서 확인한 것 (2026.12.09, 개발 PC에서 측정):
+- 이미지 `eonje-backend`는 364MB다. 안에는 `.venv`·`config/`·`manage.py`만 있고 `eonje`는 import되지 않는다
+- 프로필 없이 도는 `up`은 backend를 띄우지 않고, 프로필 없는 `down`은 떠 있는 backend를 내리지 않는다 (backend 서비스 하나만 둔 compose 파일로 확인). 그래서 `make backend-up`·`make backend-down`을 따로 둔다
+- 비밀 키와 `DJANGO_DEBUG`가 둘 다 비어 있으면 컨테이너는 끝나지 않고 재시작을 되풀이한다 (gunicorn이 `Worker failed to boot`로 끝나고 `restart: unless-stopped`가 다시 띄운다). `up --wait`는 `unhealthy`로 끝나고 이유는 컨테이너 로그에 있다
+- gunicorn에 `--check-config`를 주면 키가 없을 때 종료 코드 1, 있을 때 0이다. CI의 이미지 확인이 이것으로 "키 없이는 뜨지 않는다"를 본다
+- GitHub Actions의 backend 잡은 이 PR에서 처음 돈다. 결과는 여기에 적지 않았다
 
 API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는 호출 1회로 상세 화면 전체(요구사항 FR-04~09)를 받는다. 1단계는 인증 없이 열고, 인증 헤더가 들어갈 자리를 비워 둔다.
 
@@ -890,7 +901,7 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 
 **6~8단계의 PR 순서 (2026.12.08).** 위에서부터 하나씩 한다. 끝난 것은 줄을 긋는다.
 
-1. Django 골격: `backend/`에 프로젝트, 이미지, compose 서비스, CI 검사. 기능은 없다
+1. ~~Django 골격: `backend/`에 프로젝트, 이미지, compose 서비스, CI 검사. 기능은 없다~~ **완료(2026.12.09, 9장)**
 2. 마트 테이블: Django 모델과 마이그레이션. Postgres 스키마를 나눌지 여기서 정한다
 3. 집계 잡: 점유 패턴을 계산해 마트에 쓴다. "볼 수 있었던 시간"의 판정을 여기서 정한다
 4. 집계 DAG: `ev_aggregate_daily`
@@ -922,7 +933,10 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - 마스터에 한 번도 나오지 않는 충전기 1,935대가 무엇인지 (새로 생긴 것, 삭제된 것, 두 API 사이의 불일치). 집계에서는 빠진다 (6장 "마트 규칙"). 세션 테이블에는 닫히지 않는 세션으로 계속 쌓인다 (7장 "검증")
 - "볼 수 있었던 시간"의 판정: 수집 run이 있었던 10분 구간을 세는 방향. 한 시간 중 몇 개가 있어야 그 시간을 봤다고 할지, 마스터만 있고 변경분이 빠진 시간을 어떻게 볼지. 집계 잡을 만들 때 정한다 (7장)
 - "부족" 기준(볼 수 있었던 주 2주 미만)과 집계 기간(4주)의 값: 실제 히트맵을 보고 고친다 (6장)
-- Postgres 스키마 나누기(`ops`·`mart`): 6단계에서. DB 테스트 하네스(임시 스키마 + `search_path`)를 함께 고쳐야 한다 (6장). 마트는 Django가 만들므로 Django 쪽 설정(`search_path`)과 함께 정한다 (9장)
+- backend의 `manage.py check --deploy` 경고 6건 (CSRF·clickjacking 미들웨어, HSTS, SSL 리다이렉트, 짧은 비밀 키, 빈 `ALLOWED_HOSTS`): 세션과 폼이 없는 골격이라 넣지 않았다. 관리 화면을 넣을 때와 공개할 때 정한다. HTTPS는 Cloudflare가 끝내므로 리다이렉트·HSTS를 어느 쪽에 둘지도 그때 (9장)
+- backend의 `TIME_ZONE`: 지금은 `UTC`다. API 응답의 시각 표기(UTC인지 KST인지)는 조회 API를 만들 때 정한다
+- backend만 바뀐 PR에서도 루트 `check` 잡이 돈다 (`python` 필터가 `**/*.py`). 틀린 동작은 아니고 몇 분이 더 든다. 거슬리면 필터에서 `backend/`를 뺀다 (8.3)
+- Postgres 스키마 나누기(`ops`·`mart`): 6단계에서. Django가 붙는 계정(`eonje` 그대로인지 새 역할인지)과 Django 테이블을 `alembic check`가 보지 않게 하는 것도 여기서. DB 테스트 하네스(임시 스키마 + `search_path`)를 함께 고쳐야 한다 (6장). 마트는 Django가 만들므로 Django 쪽 설정(`search_path`)과 함께 정한다 (9장)
 - 유지보수로 줄어든 디스크: 세션의 옛 버전과 합치기 전 파일은 3일이 지나야 지워진다. 2026.12.10 이후 실행 뒤에 디스크와 SeaweedFS 용량을 재서 "3일을 남기면 옛 버전이 약 7.5GB"라는 계산값을 실제 값으로 바꾼다. 실패한 쓰기가 남긴 데이터 파일을 고아로 찾아 지우는 것도 아직 못 봤다 (`data=`가 0이 아닌 실행). 7장 `lake_maintenance_daily`
 - 셔플 조각 수(`spark.sql.shuffle.partitions`, 기본 200): 전이 계산의 평소 회차와 Spark 테스트에서 작은 데이터를 200조각으로 나눠 돈다. 줄였을 때 평소 회차와 하루치 묶음(약 250만 행)이 각각 어떻게 되는지 재고 정한다 (7장 "전이 계산")
 - Spark 앱별 자원(`spark.executor.memory`, `spark.cores.max`): 지금은 지정하지 않아 기본값으로 돈다(executor 1g, worker의 코어 전부). 차원 적재(52만 행)는 이대로 충분했다. 관측 적재도 하루치 묶음(원본 203만 행)까지 힙 1g로 돌았다 (로컬 측정, 7장). 8.2의 3g 요청은 전이·세션 변환에서 측정하고 정한다

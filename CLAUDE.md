@@ -46,6 +46,8 @@ eonje/        # Pure Python package. Never imports airflow.
               #   text.py holds the raw-string cleanup shared by dims.py and observations.py.
   codes/      # Versioned code tables (YAML) + loader
 backend/      # Django + DRF. Owns the serving (mart) tables: models and migrations. Reads pipeline tables as unmanaged models.
+              #   Separate uv project. config/ (settings.py: Env via pydantic-settings, urls.py, views.py: /healthz, wsgi.py),
+              #   tests/ (pytest-django). Skeleton only: no database, no apps that need tables yet.
 web/          # Next (TypeScript). Calls the API only; no business logic.
 dags/         # Thin Airflow DAGs (a plain folder, no __init__.py). DockerOperator running eonje.cli in a runtime image;
               #   EONJE_* settings are read at execution time and passed as private_environment. GitDagBundle in prod.
@@ -66,7 +68,10 @@ docs/         # design.md, requirements.md
 - **`eonje/` and `backend/` never import each other.** They meet only in Postgres tables. `eonje/` never imports Django.
   `backend/` is its own uv project (`backend/pyproject.toml`, `backend/uv.lock`); its image is built from the
   `backend/` context, so `eonje/` cannot be in it. Django settings are read in `backend/config/settings.py` only,
-  from `DJANGO_*` env vars (`EONJE_API_*` already means the EvCharger API).
+  from `DJANGO_*` env vars (`EONJE_API_*` already means the EvCharger API). `DJANGO_ALLOWED_HOSTS` is a JSON list.
+  Backend tests build settings with `Env(_env_file=None)` so the developer's env file never changes a result.
+  Run backend commands through the `backend-*` make targets: the root environment has no Django, and the targets
+  pass the check-only secret key that loading settings needs.
 - **External I/O lives only in `client/` and `storage/`.** `transform/` is pure: no HTTP, no DB, no filesystem.
   SparkSession creation, s3a reads, and JDBC writes belong in `storage/`.
 - **API vocabulary (`statId`, `chgerId`, `stat`, ...) is translated once in `transform/`** (`observations.py` for status
@@ -207,6 +212,11 @@ make test-spark ARGS="-k dims"   # Spark tests inside the eonje-spark image (mak
                                  # SPARK_TEST_WORKERS parallel workers (default 2), one Spark each
 make build        # build runtime images under docker/ (eonje-collector:dev)
 make run JOB=fetch-delta RUN_ID=manual__x RUN_AFTER=2026-10-28T01:10:00+00:00
+make backend-install   # backend/ has its own environment (backend/.venv)
+make backend-check     # backend: ruff + mypy + manage.py check + pytest — same as CI
+make backend-test ARGS="tests/test_health.py"   # paths relative to backend/
+make backend-run       # Django dev server on 127.0.0.1:8000 (DJANGO_DEBUG=1)
+make backend-up        # backend container (compose profile `backend`); make backend-down removes it
 ```
 
 ## Output Language

@@ -163,6 +163,32 @@ make lake-remove-orphans  # 위 목록 중 3일 넘은 파일을 지운다
 - DAG는 `dags/`가 마운트돼 있어 저장하면 바로 다시 읽힌다(이미지 재빌드 불필요). 태스크 코드(`eonje/`)를 바꾸면 `make build`
 - 이미지 안의 마이그레이션을 운영과 같은 방식으로 적용하려면 `make migrate-image`
 
+## 백엔드 돌려 보기
+
+`backend/`는 조회 API가 들어갈 Django 프로젝트다. 지금은 골격만 있고 주소는 `GET /healthz` 하나다
+([설계 §9](docs/design.md#9-서빙-초안)). `eonje/`와 의존성이 따로라 가상환경도 따로 쓴다 (`backend/.venv`).
+
+```bash
+make backend-install   # backend 의존성 설치
+make backend-check     # ruff, mypy, manage.py check, pytest (CI와 같음)
+make backend-run       # 개발 서버. 저장하면 다시 읽는다. http://127.0.0.1:8000/healthz
+```
+
+이미지로 띄우려면 `.env`에 `DJANGO_DEBUG=1`을 넣는다 (또는 `DJANGO_SECRET_KEY`에 값).
+
+```bash
+make build             # eonje-backend:dev 포함
+make backend-up        # 컨테이너 시작, 헬스체크 대기
+curl http://127.0.0.1:8000/healthz   # {"status": "ok"}
+make backend-down
+```
+
+- `make up`·`make down`은 backend를 건드리지 않는다. compose 프로필 `backend` 아래에 있어서다. 운영 배포도 같은 이유로 아직 띄우지 않는다
+- `make backend-up`이 `unhealthy`로 끝나면 `docker logs eonje-backend-1`을 본다. `DJANGO_SECRET_KEY is empty`면 `.env`에 위 값이 없는 것이다.
+  그대로 두면 컨테이너가 재시작을 되풀이하므로 값을 넣고 다시 띄우거나 `make backend-down`으로 내린다
+- `DJANGO_ALLOWED_HOSTS`는 JSON 목록이다: `["localhost","127.0.0.1","backend"]` (없으면 이 값)
+- 루트 가상환경이 켜진 터미널에서는 uv가 `VIRTUAL_ENV ... does not match` 경고를 낸다. 무시해도 된다
+
 ## 운영 노드 (eonje-a)
 
 main에 머지되면 CI가 이미지를 GHCR에 푸시하고 eonje-a에 배포한다 ([설계 §8.3](docs/design.md#83-배포-cicd)).
@@ -186,7 +212,8 @@ main에 머지되면 CI가 이미지를 GHCR에 푸시하고 eonje-a에 배포�
 (`core.dim_station`·`core.dim_charger`)에 SCD2로 적재한다. 날짜 차원(`core.dim_date`)은 공휴일과 함께
 매일 맞춘다. 수집한 상태는 10분마다 관측 테이블(`stg.obs_status`)로 적재하고, 이어서 관측을 직전 상태와 비교해
 상태 전이(`core.evt_transition`)를 만들고, 전이에서 충전기가 점유된 구간(`core.fact_session`)을 만든다.
-다음은 Iceberg 유지보수와 집계다
+Iceberg 테이블은 매일 정리한다(`lake_maintenance_daily`). 서빙 쪽은 Django 골격(`backend/`)까지 있다.
+다음은 마트 테이블과 집계다
 ([설계 §11](docs/design.md#11-구현-순서-우선순위)).
 
 ## 데이터 출처
