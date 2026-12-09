@@ -11,5 +11,6 @@ logs/
 docs/
 tests/
 web/
+backend/
 infra/
 !infra/migrations/
