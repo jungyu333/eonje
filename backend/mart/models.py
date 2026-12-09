@@ -50,6 +50,10 @@ class Station(models.Model):
 class Charger(models.Model):
     """충전기. core.dim_charger의 현재 버전을 복사한 것이다."""
 
+    class Speed(models.TextChoices):
+        FAST = "fast"
+        SLOW = "slow"
+
     station = models.ForeignKey(
         Station,
         on_delete=models.DO_NOTHING,
@@ -65,11 +69,15 @@ class Charger(models.Model):
     floor_type = models.TextField(null=True)
     floor_num = models.TextField(null=True)
     del_yn = models.TextField(null=True)
+    speed = models.TextField(null=True, choices=Speed.choices)
 
     class Meta:
         db_table = "charger"
         constraints = [
             models.UniqueConstraint(fields=["station", "charger_id"], name="charger_key_uniq"),
+            models.CheckConstraint(
+                condition=Q(speed__in=["fast", "slow"]), name="charger_speed_known"
+            ),
         ]
 
     def __str__(self) -> str:

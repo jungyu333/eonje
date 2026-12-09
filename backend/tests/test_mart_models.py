@@ -173,6 +173,48 @@ def test_station_chargers_returns_the_chargers_of_that_station() -> None:
     assert charger_ids == ["01", "02"]
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("speed", ["fast", "slow"])
+def test_charger_with_a_known_speed_is_stored(speed: str) -> None:
+    # GIVEN a speed the copy-dims job derives from output_kw
+    # WHEN a charger with it is inserted
+    Charger.objects.create(station_id=STAT_ID, charger_id="01", speed=speed)
+
+    # THEN the row is stored with that speed
+    stored = Charger.objects.values_list("speed", flat=True).get()
+    assert stored == speed
+
+
+@pytest.mark.django_db
+def test_charger_inserted_without_speed_is_stored_with_null_speed() -> None:
+    # GIVEN a charger with unknown output, so no speed is given
+    # WHEN it is inserted without speed
+    Charger.objects.create(station_id=STAT_ID, charger_id="01")
+
+    # THEN the row is stored with NULL speed
+    stored = Charger.objects.values_list("speed", flat=True).get()
+    assert stored is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("speed", ["medium", ""], ids=["medium", "empty"])
+def test_charger_speed_other_than_fast_or_slow_raises_integrity_error(speed: str) -> None:
+    # GIVEN a speed that is neither fast nor slow
+    # WHEN a charger with it is inserted
+    # THEN the check constraint rejects it
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Charger.objects.create(station_id=STAT_ID, charger_id="01", speed=speed)
+
+
+def test_charger_speed_values_are_exactly_fast_and_slow() -> None:
+    # GIVEN the speed values the copy-dims job writes (design.md section 6)
+    # WHEN the model's speed choices are read
+    values = sorted(Charger.Speed.values)
+
+    # THEN they are exactly fast and slow
+    assert values == ["fast", "slow"]
+
+
 @pytest.mark.parametrize(
     ("model", "table"),
     [
