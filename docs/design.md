@@ -481,7 +481,13 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 | `ops.ml_model` | `name, version` | 추가 | 모델 파일 경로(SeaweedFS), 학습 구간, 정확도, 운영 버전 여부 (9단계) |
 | `ref_code_*` | 코드, 버전 | 버전 추가 | 상태·충전기타입·지역·시설·기관 코드표. Spark는 JDBC로 읽는다 |
 
-**Postgres는 아직 스키마를 나누지 않았다** (2026.12.01 결정). 표의 `ops.`·`mart.`는 목표 이름이고, 지금 있는 테이블(`api_call_log`, `transform_watermark`, `charger_state`)은 기본 스키마에 있다. DB 테스트가 세션마다 임시 스키마를 만들고 `search_path`로 그곳을 보게 하는 방식이라, 모델에 스키마 이름을 적으면 테스트 하네스를 함께 고쳐야 한다. 마트 테이블을 만드는 6단계에서 나눈다.
+**마트만 `mart` 스키마에 둔다** (2026.12.09 결정). 주인이 둘이라 경계도 둘로 한다: `mart`는 Django가 만들고 고치고, 파이프라인 테이블(`api_call_log`, `transform_watermark`, `charger_state`)은 SQLAlchemy·Alembic이 맡아 지금 자리(기본 스키마 `public`)에 그대로 둔다. 표의 `ops.`는 여전히 목표 이름이다.
+- 파이프라인 테이블을 `ops`로 옮기지 않은 이유: 얻는 것은 이름 정리뿐인데 모델에 스키마 이름을 적고, 10분마다 쓰이는 운영 테이블을 옮기고, DB 테스트 하네스(임시 스키마 + `search_path`)를 다시 짜야 한다. 필요해지면 따로 한다 (12장)
+- Alembic은 고치지 않는다. 기본 스키마만 비교하므로 `mart`의 테이블은 `alembic check`에 보이지 않는다
+- 계정은 `eonje` 하나를 같이 쓴다. DB의 주인이라 스키마와 테이블을 만들 수 있고, Spark도 같은 계정으로 마트에 쓴다. `init.sh`와 운영 DB의 역할을 건드리지 않는다
+- Django 쪽의 방법(`search_path`, 스키마를 만드는 명령, 테스트)은 9장
+
+처음 결정(2026.12.01)은 "스키마를 나누지 않고 6단계에서 나눈다"였다.
 
 규칙:
 - 시각: 저장은 UTC, 날짜 파티션과 요일·시간대 계산은 KST
@@ -851,7 +857,7 @@ compose로 시작하고 B 추가 시 k3s를 다시 검토한다 (2026.10.22 결�
 - **골격은 DB를 쓰지 않는다.** `auth`·`admin`처럼 테이블이 필요한 앱을 아직 넣지 않고 `migrate`도 돌리지 않는다. Django 테이블이 지금의 `public`에 생기면 `alembic check`가 모르는 테이블로 보고 실패한다. 스키마를 나누는 것과 한 문제라 마트 테이블 PR에서 함께 정한다. 접속 계정(`eonje` 그대로인지 새 역할인지)도 그때 정한다
 - **유일한 주소는 `GET /healthz`다.** DB 없이 200을 준다. compose 헬스체크와 CI의 이미지 확인이 쓴다
 - **포트는 8000이다.** 컨테이너 안에서 gunicorn이 `0.0.0.0:8000`에 붙고, 호스트에는 `${BACKEND_BIND:-127.0.0.1}:8000`으로 연다 (운영은 Tailscale IP, Airflow UI와 같은 방식). 공개 트래픽과 Next 서버는 compose 네트워크 안에서 `http://backend:8000`으로 붙는다. 호스트 포트를 거치지 않는다
-- **운영에는 아직 띄우지 않는다.** compose 서비스를 프로필 `backend` 아래에 두어 운영의 `up`이 건드리지 않고, 이미지는 CI에서 빌드와 확인만 한다 (GHCR에 올리지 않는다). 조회 API가 생기는 PR에서 프로필을 빼고 배포에 넣는다. compose에서 `DJANGO_SECRET_KEY`를 필수(`${VAR:?}`)로 걸지 않는 것도 같은 이유다: 프로필 밖이어도 값이 없으면 운영 노드의 모든 compose 명령이 멈춘다
+- **운영에는 아직 띄우지 않는다.** compose 서비스를 프로필 `backend` 아래에 두어 운영의 `up`이 건드리지 않고, 이미지는 CI에서 빌드와 확인만 한다 (GHCR에 올리지 않는다). 이미지를 올리는 것은 운영에 마트 마이그레이션을 적용하는 PR에서, 프로필을 빼고 서비스를 띄우는 것은 조회 API가 생기는 PR에서 한다 (11장). compose에서 `DJANGO_SECRET_KEY`를 필수(`${VAR:?}`)로 걸지 않는 것도 같은 이유다: 프로필 밖이어도 값이 없으면 운영 노드의 모든 compose 명령이 멈춘다
 - 이미지의 빌드 컨텍스트는 `backend/`다. `eonje/`가 이미지에 들어갈 수 없으므로 서로 import하지 않는 규칙이 구조로 지켜진다
 - 검사는 `backend/`의 환경(`backend/.venv`)에서 따로 돈다: `make backend-check` (ruff, mypy strict + django-stubs, `manage.py check`, pytest). 검사가 설정을 읽으므로 make 타깃이 검사용 키를 넣는다. 루트의 `make check`는 `eonje`만 본다 (ruff만 `backend/`의 파일도 본다)
 
@@ -860,7 +866,16 @@ compose로 시작하고 B 추가 시 k3s를 다시 검토한다 (2026.10.22 결�
 - 프로필 없이 도는 `up`은 backend를 띄우지 않고, 프로필 없는 `down`은 떠 있는 backend를 내리지 않는다 (backend 서비스 하나만 둔 compose 파일로 확인). 그래서 `make backend-up`·`make backend-down`을 따로 둔다
 - 비밀 키와 `DJANGO_DEBUG`가 둘 다 비어 있으면 컨테이너는 끝나지 않고 재시작을 되풀이한다 (gunicorn이 `Worker failed to boot`로 끝나고 `restart: unless-stopped`가 다시 띄운다). `up --wait`는 `unhealthy`로 끝나고 이유는 컨테이너 로그에 있다
 - gunicorn에 `--check-config`를 주면 키가 없을 때 종료 코드 1, 있을 때 0이다. CI의 이미지 확인이 이것으로 "키 없이는 뜨지 않는다"를 본다
-- GitHub Actions의 backend 잡은 이 PR에서 처음 돈다. 결과는 여기에 적지 않았다
+- GitHub Actions의 backend 잡은 #38에서 처음 돌아 둘 다 통과했다 (로그에서 읽음): `backend-check` 12초, `backend-image` 33초
+
+DB 접속과 마트 스키마 (2026.12.09 결정, 6장 "마트만 `mart` 스키마에 둔다"):
+- **Django의 접속은 `search_path`가 `mart,public`이다.** Django가 만드는 테이블은 전부 앞의 `mart`에 생긴다 (`django_migrations` 포함). 뒤의 `public`은 파이프라인 테이블을 읽기 전용 모델로 보기 위한 것이다. 모델에는 스키마 이름을 적지 않는다
+- **`mart` 스키마는 backend가 만든다.** 관리 명령 `ensure_schema`(`CREATE SCHEMA IF NOT EXISTS`)를 `migrate` 앞에 돌린다. 스키마가 없으면 Postgres는 오류 없이 `search_path`의 다음 스키마(`public`)에 테이블을 만들기 때문에 순서가 중요하다. Alembic으로 만들지 않은 것은 backend의 스키마가 `eonje/` 쪽 마이그레이션에 기대지 않게 하려는 것이다
+- **DB 주소는 `EONJE_DATABASE_URL`을 같이 읽는다.** 계정과 DB가 같으므로 주소를 한 곳에만 둔다. `DJANGO_` 접두사 규칙의 유일한 예외다
+- **테스트는 임시 스키마에서 돈다.** 세션마다 `eonje` DB 안에 `test_<무작위>` 스키마를 만들어 마이그레이션을 적용하고 끝나면 지운다. `tests/db`의 하네스와 같은 방식이다. Django 기본 방식(테스트용 DB를 새로 만든다)을 쓰지 않는 것은 `eonje` 역할에 DB를 만들 권한이 없어서다 (개발 DB에서 확인: `rolcreatedb = false`). 권한을 주려면 `init.sh`를 고치고 이미 있는 DB마다 손으로 바꿔야 한다
+  - 테스트 중의 `search_path`는 임시 스키마 하나뿐이다. `public`을 넣지 않아 개발 DB의 실제 데이터가 테스트에 보이지 않는다
+- **운영 DB에는 아직 적용하지 않는다.** 마이그레이션은 개발 PC(`make backend-migrate`)와 CI에서만 돈다. 운영에 적용하려면 `eonje-backend` 이미지를 GHCR에 올리고, 배포 스크립트에 `ensure_schema`·`migrate`를 넣고, 운영 `.env`에 `DJANGO_SECRET_KEY`를 넣어야 한다. 집계 DAG 앞의 PR로 뗐다 (11장)
+- 나중에 넣을 `auth`·`admin` 테이블도 같은 접속이면 `mart`에 생긴다. 계정 기능(2단계)에서 접속을 하나 더 두어 나눌지 정한다 (12장)
 
 API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는 호출 1회로 상세 화면 전체(요구사항 FR-04~09)를 받는다. 1단계는 인증 없이 열고, 인증 헤더가 들어갈 자리를 비워 둔다.
 
@@ -905,10 +920,11 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 1. ~~Django 골격: `backend/`에 프로젝트, 이미지, compose 서비스, CI 검사. 기능은 없다~~ **완료(2026.12.09, 9장)**
 2. 마트 테이블: Django 모델과 마이그레이션. Postgres 스키마를 나눌지 여기서 정한다
 3. 집계 잡: 점유 패턴을 계산해 마트에 쓴다. "볼 수 있었던 시간"의 판정을 여기서 정한다
-4. 집계 DAG: `ev_aggregate_daily`
-5. API: 충전소 목록과 상세. `eonje-backend`를 운영에 처음 띄운다 (9장)
-6. 화면: Next
-7. 공개: 도메인, Tunnel, 방문 측정
+4. 운영에 마트 마이그레이션 적용: `eonje-backend` 이미지를 GHCR에 올리고, 배포 스크립트에 `ensure_schema`·`migrate`를 넣는다. 머지 전에 운영 `.env`에 `DJANGO_SECRET_KEY`를 넣는다. 서비스는 아직 띄우지 않는다 (9장. 2026.12.09에 추가)
+5. 집계 DAG: `ev_aggregate_daily`
+6. API: 충전소 목록과 상세. `eonje-backend`를 운영에 처음 띄운다 (9장)
+7. 화면: Next
+8. 공개: 도메인, Tunnel, 방문 측정
 
 ## 12. 미결
 
@@ -937,7 +953,9 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - backend의 `manage.py check --deploy` 경고 6건 (CSRF·clickjacking 미들웨어, HSTS, SSL 리다이렉트, 짧은 비밀 키, 빈 `ALLOWED_HOSTS`): 세션과 폼이 없는 골격이라 넣지 않았다. 관리 화면을 넣을 때와 공개할 때 정한다. HTTPS는 Cloudflare가 끝내므로 리다이렉트·HSTS를 어느 쪽에 둘지도 그때 (9장)
 - backend의 `TIME_ZONE`: 지금은 `UTC`다. API 응답의 시각 표기(UTC인지 KST인지)는 조회 API를 만들 때 정한다
 - backend만 바뀐 PR에서도 루트 `check` 잡이 돈다 (`python` 필터가 `**/*.py`). 틀린 동작은 아니고 몇 분이 더 든다. 거슬리면 필터에서 `backend/`를 뺀다 (8.3)
-- Postgres 스키마 나누기(`ops`·`mart`): 6단계에서. Django가 붙는 계정(`eonje` 그대로인지 새 역할인지)과 Django 테이블을 `alembic check`가 보지 않게 하는 것도 여기서. DB 테스트 하네스(임시 스키마 + `search_path`)를 함께 고쳐야 한다 (6장). 마트는 Django가 만들므로 Django 쪽 설정(`search_path`)과 함께 정한다 (9장)
+- 파이프라인 테이블을 `ops` 스키마로 옮길지: 마트만 `mart`로 나눴고 파이프라인 테이블은 `public`에 남겼다 (6장, 2026.12.09). 옮기려면 모델에 스키마 이름, 운영 테이블 이동, DB 테스트 하네스 수정이 함께 든다. 옮길 이유가 생기기 전에는 하지 않는다
+- Django의 `auth`·`admin` 테이블을 어느 스키마에 둘지: 지금 접속(`search_path=mart,public`)이면 `mart`에 생긴다. 관리 화면이나 계정을 넣을 때 접속을 하나 더 둘지 정한다 (9장)
+- 파이프라인 테이블을 읽는 backend 코드의 테스트: 테스트의 `search_path`에 `public`이 없어 그 테이블이 보이지 않는다. 임시 스키마 안에 테스트용으로 만들어 줘야 한다. 조회 API를 만들 때 정한다 (9장)
 - 유지보수로 줄어든 디스크: 세션의 옛 버전과 합치기 전 파일은 3일이 지나야 지워진다. 2026.12.10 이후 실행 뒤에 디스크와 SeaweedFS 용량을 재서 "3일을 남기면 옛 버전이 약 7.5GB"라는 계산값을 실제 값으로 바꾼다. 실패한 쓰기가 남긴 데이터 파일을 고아로 찾아 지우는 것도 아직 못 봤다 (`data=`가 0이 아닌 실행). 7장 `lake_maintenance_daily`
 - 셔플 조각 수(`spark.sql.shuffle.partitions`, 기본 200): 전이 계산의 평소 회차와 Spark 테스트에서 작은 데이터를 200조각으로 나눠 돈다. 줄였을 때 평소 회차와 하루치 묶음(약 250만 행)이 각각 어떻게 되는지 재고 정한다 (7장 "전이 계산")
 - Spark 앱별 자원(`spark.executor.memory`, `spark.cores.max`): 지금은 지정하지 않아 기본값으로 돈다(executor 1g, worker의 코어 전부). 차원 적재(52만 행)는 이대로 충분했다. 관측 적재도 하루치 묶음(원본 203만 행)까지 힙 1g로 돌았다 (로컬 측정, 7장). 8.2의 3g 요청은 전이·세션 변환에서 측정하고 정한다

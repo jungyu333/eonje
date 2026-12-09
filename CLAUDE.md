@@ -136,8 +136,12 @@ docs/         # design.md, requirements.md
   against `charger_state`. Once an observation is a transition, its `at` is `stat_upd_dt` when that lies after the
   previous observation and not after `observed_at`, else `observed_at`: the time the new status was reported, not
   the exact transition time.
-- Postgres tables are not split into schemas yet (`ops.`/`mart.` in the docs are target names). Keep table names
-  unqualified in models and SQL: DB tests run in a temporary schema through `search_path`.
+- Postgres has two schemas with one owner each. `mart` belongs to Django (`backend/`): its connection uses
+  `search_path=mart,public`, `manage.py ensure_schema` creates the schema, and it must run before `migrate`
+  (without the schema Postgres silently creates the tables in `public`). The pipeline tables stay in `public`
+  under Alembic (`ops.` in the docs is still a target name). Keep table names unqualified in models and SQL on
+  both sides: both test harnesses run in a temporary schema through `search_path`. Alembic compares the default
+  schema only, so it never sees `mart`. One role (`eonje`) for both; do not add roles or grants.
 - Timestamps collected from Spark to the driver are naive in the Python process's timezone. Select
   `unix_micros(...)` and rebuild a UTC datetime (see `storage/lake/transitions.py`).
 - All timestamps are timezone-aware. Naive datetimes are rejected at the storage boundary; stored values are UTC.
@@ -183,7 +187,8 @@ docs/         # design.md, requirements.md
   `eonje-backend`, `eonje-web`).
   Same entrypoint for every task image: `python -m eonje.cli <job> --run-id <id> --run-after <iso8601>`. Airflow's image never contains eonje or Spark.
   `eonje-backend` runs gunicorn on port 8000. Its compose service sits behind the `backend` profile and the image is
-  not published until the read API ships (design.md section 9).
+  not published yet (design.md section 9, PR order in section 11). Its database address is `EONJE_DATABASE_URL`,
+  the one setting it shares with the pipeline.
 - Images are pushed to GHCR tagged with the git sha. **No code on servers**: a node holds only `compose.yaml`, `.env`,
   and volumes; nobody runs `git pull` or `pip install` there. DAGs reach Airflow via GitDagBundle tracking the `deploy` ref, which CD moves after images are pushed.
 - Node A (always on): Airflow, Postgres, SeaweedFS (S3), collector, API, cloudflared, Spark master (+worker until B).
