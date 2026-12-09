@@ -142,14 +142,20 @@ docs/         # design.md, requirements.md
   (without the schema Postgres silently creates the tables in `public`). The pipeline tables stay in `public`
   under Alembic (`ops.` in the docs is still a target name). Keep table names unqualified in the models
   of both sides and in pipeline SQL for pipeline tables: both test harnesses run in a temporary schema through
-  `search_path`. How `eonje/` names a mart table when it writes over JDBC is still open (design.md section 12):
-  the pipeline connection's `search_path` is `public`, so a bare `station` is not `mart.station`. Alembic compares the default
+  `search_path`. `eonje/` reaches a mart table through `EONJE_MART_SCHEMA` (default `mart`), given to the
+  connection (`currentSchema` for Spark JDBC, `search_path` for the driver), never as a prefix in SQL: the pipeline
+  connection's own `search_path` is `public`, so a bare `station` there is not `mart.station`. Alembic compares the default
   schema only, so it never sees `mart`. One role (`eonje`) for both; do not add roles or grants.
 - **Mart table names and columns are the contract between `eonje/` and `backend/`** (`backend/mart/models.py`).
   Every model sets `db_table` (Django's default would be `mart_<model>`) and keeps the DW's internal column names.
   Code values are stored as received. Keys are a surrogate `id` plus a unique constraint on the natural key; the `id`
   changes on every reload, so never expose it. No database foreign keys between mart tables (`db_constraint=False`):
   the aggregate job replaces whole tables. `dow` is 1=Mon ... 7=Sun, as in `core.dim_date` (design.md section 6).
+- **Mart tables are replaced whole, never written in place.** Spark writes a staging table (`<table>__stg`) over
+  JDBC; the driver then runs `TRUNCATE` + `INSERT ... SELECT` + drop staging in one transaction with a
+  `lock_timeout`, leaving `id` out of the column list. Tables written by one job are swapped in the same
+  transaction. A job with zero rows to write fails and leaves the mart as it was. `TRUNCATE` blocks readers until
+  commit (61 s at 12.8M rows), so the method for the large aggregate tables is still open (design.md sections 6, 12).
 - A model change needs its migration in the same commit (`make backend-check` runs `makemigrations --check`). Run
   `uv run ruff format backend/mart/migrations` on a new migration before `make format`: generated lines are too
   long and the check step stops first. A new Django app also needs its `COPY` line in `docker/backend/Dockerfile`.
