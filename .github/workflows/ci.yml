@@ -257,7 +257,8 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
-      - run: make backend-install
+      # --locked: fail if backend/uv.lock is behind backend/pyproject.toml (the image installs with --frozen)
+      - run: cd backend && uv sync --locked
       - run: make backend-check
 
   # Pull requests only: the image is not published or deployed yet (design.md section 9),
@@ -293,7 +294,13 @@ jobs:
             sleep 1
           done
           curl -fs http://127.0.0.1:8000/healthz | grep -q '"status": "ok"'
-          ! docker run --rm eonje-backend:ci --check-config
+          if out=$(docker run --rm eonje-backend:ci --check-config 2>&1); then
+            echo "$out"
+            echo "the app loaded without a secret key"
+            exit 1
+          fi
+          echo "$out"
+          grep -q "DJANGO_SECRET_KEY is empty" <<< "$out"
       - name: backend logs on failure
         if: failure()
         run: docker logs backend
