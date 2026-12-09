@@ -397,6 +397,7 @@ services:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-}
       DJANGO_DEBUG: ${DJANGO_DEBUG:-}
       DJANGO_ALLOWED_HOSTS: '${DJANGO_ALLOWED_HOSTS:-["localhost","127.0.0.1","backend"]}'
+      EONJE_DATABASE_URL: postgresql+psycopg://eonje:${EONJE_DB_PASSWORD:?set EONJE_DB_PASSWORD in .env}@postgres:5432/eonje
     ports:
       - "${BACKEND_BIND:-127.0.0.1}:8000:8000"
     healthcheck:
