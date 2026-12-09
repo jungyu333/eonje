@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks lint format typecheck test check build run ensure-iceberg-tables test-pdb test-debug up down psql migrate migration test-db migration-check buckets migrate-image airflow-recreate dags-check dag-test dag-pause dags-verify spark-check test-spark load-dims load-dim-date dedupe-load-obs derive-transitions upsert-sessions lake-compact lake-expire lake-list-orphans lake-remove-orphans backend-install backend-lint backend-typecheck backend-test backend-django-check backend-check backend-run backend-up backend-down
+.PHONY: help install hooks lint format typecheck test check build run ensure-iceberg-tables test-pdb test-debug up down psql migrate migration test-db migration-check buckets migrate-image airflow-recreate dags-check dag-test dag-pause dags-verify spark-check test-spark load-dims load-dim-date dedupe-load-obs derive-transitions upsert-sessions lake-compact lake-expire lake-list-orphans lake-remove-orphans backend-install backend-lint backend-typecheck backend-test backend-django-check backend-check backend-run backend-up backend-down backend-migrate backend-migration-check
 
 TAG ?= dev
 # Spark 테스트를 나눠 돌릴 워커 수. 0이면 나누지 않는다. CI는 러너의 코어 수에 맞춰 넘긴다
@@ -140,7 +140,7 @@ lake-remove-orphans: ## 어느 스냅샷에도 없는 3일 넘은 파일을 지�
 
 # backend는 별도 uv 프로젝트다 (backend/.venv). 검사가 Django 설정을 읽으므로 비밀 키가 필요하다.
 # 아래 값은 검사용이고 비밀이 아니다. 환경에 이미 값이 있으면 그것을 쓴다
-backend-typecheck backend-test backend-django-check backend-check: export DJANGO_SECRET_KEY ?= check-only-not-a-secret
+backend-typecheck backend-test backend-django-check backend-check backend-migrate backend-migration-check: export DJANGO_SECRET_KEY ?= check-only-not-a-secret
 # 개발 서버는 디버그로 띄운다 (비밀 키 없이 돌고, 코드를 저장하면 다시 읽는다)
 backend-run: export DJANGO_DEBUG ?= 1
 
@@ -159,7 +159,13 @@ backend-test:    ## backend pytest. 예: make backend-test ARGS="-k health"
 backend-django-check: ## backend Django 설정·URL 검사 (manage.py check)
 	cd backend && uv run python manage.py check
 
-backend-check: backend-lint backend-typecheck backend-django-check backend-test ## backend 검사 전부 (CI와 같음)
+backend-migrate: ## backend 마이그레이션 적용: mart 스키마를 만들고 migrate (make up 필요)
+	cd backend && uv run python manage.py ensure_schema && uv run python manage.py migrate
+
+backend-migration-check: ## backend 모델과 마이그레이션이 일치하는지
+	cd backend && uv run python manage.py makemigrations --check --dry-run
+
+backend-check: backend-lint backend-typecheck backend-django-check backend-migration-check backend-test ## backend 검사 전부 (CI와 같음)
 
 backend-run:     ## backend 개발 서버. http://127.0.0.1:8000/healthz
 	cd backend && uv run python manage.py runserver

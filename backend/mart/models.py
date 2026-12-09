@@ -1,0 +1,154 @@
+"""마트 테이블. 집계 잡(Spark)이 쓰고 조회 API가 읽는다.
+
+테이블 이름과 컬럼이 eonje(파이프라인)와 backend가 만나는 유일한 지점이다. 그래서 이름을
+db_table로 고정하고, 컬럼 이름은 DW의 내부 이름(stat_id, charger_id, ...)을 그대로 쓴다.
+코드 값(kind, chger_type, Y/N)은 받은 그대로 두고 뜻은 응답을 만들 때 붙인다.
+
+테이블 사이에 DB 외래 키 제약을 두지 않는다 (db_constraint=False). 집계 잡이 테이블을 통째로
+교체하므로 순서와 TRUNCATE가 제약에 걸리지 않게 한다. id는 교체 때마다 바뀌므로 밖으로
+내보내지 않는다 (design.md 6장).
+"""
+
+from django.db import models
+from django.db.models import Q
+
+
+class Station(models.Model):
+    """충전소. core.dim_station의 현재 버전을 복사한 것이다."""
+
+    stat_id = models.TextField(primary_key=True)
+    stat_nm = models.TextField(null=True)
+    addr = models.TextField(null=True)
+    addr_detail = models.TextField(null=True)
+    location = models.TextField(null=True)
+    lat = models.FloatField(null=True)
+    lng = models.FloatField(null=True)
+    zcode = models.TextField(null=True)
+    zscode = models.TextField(null=True)
+    kind = models.TextField(null=True)
+    kind_detail = models.TextField(null=True)
+    busi_id = models.TextField(null=True)
+    busi_nm = models.TextField(null=True)
+    busi_call = models.TextField(null=True)
+    use_time = models.TextField(null=True)
+    parking_free = models.TextField(null=True)
+    limit_yn = models.TextField(null=True)
+    limit_detail = models.TextField(null=True)
+    note = models.TextField(null=True)
+
+    class Meta:
+        db_table = "station"
+        indexes = [
+            models.Index(fields=["zscode"], name="station_zscode_idx"),
+            models.Index(fields=["kind"], name="station_kind_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return self.stat_id
+
+
+class Charger(models.Model):
+    """충전기. core.dim_charger의 현재 버전을 복사한 것이다."""
+
+    station = models.ForeignKey(
+        Station,
+        on_delete=models.DO_NOTHING,
+        db_column="stat_id",
+        db_constraint=False,
+        db_index=False,
+        related_name="chargers",
+    )
+    charger_id = models.TextField()
+    chger_type = models.TextField(null=True)
+    output_kw = models.IntegerField(null=True)
+    method = models.TextField(null=True)
+    floor_type = models.TextField(null=True)
+    floor_num = models.TextField(null=True)
+    del_yn = models.TextField(null=True)
+
+    class Meta:
+        db_table = "charger"
+        constraints = [
+            models.UniqueConstraint(fields=["station", "charger_id"], name="charger_key_uniq"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.station_id}/{self.charger_id}"
+
+
+class HourlyMeasures(models.Model):
+    """요일×시간 칸 하나의 값. 두 집계 테이블이 같이 쓴다.
+
+    dow는 1=월 ... 7=일 (ISO, core.dim_date.day_of_week와 같다). hour는 KST 0~23.
+    점유율은 저장하지 않는다: occupied_seconds / observable_seconds.
+    """
+
+    dow = models.PositiveSmallIntegerField()
+    hour = models.PositiveSmallIntegerField()
+    occupied_seconds = models.PositiveBigIntegerField()
+    observable_seconds = models.PositiveBigIntegerField()
+    observable_weeks = models.PositiveSmallIntegerField()
+    session_count = models.PositiveIntegerField()
+    avg_session_seconds = models.PositiveIntegerField(null=True)
+
+    class Meta:
+        abstract = True
+
+
+def _cell_checks(prefix: str) -> list[models.CheckConstraint]:
+    return [
+        models.CheckConstraint(condition=Q(dow__gte=1, dow__lte=7), name=f"{prefix}_dow_range"),
+        models.CheckConstraint(condition=Q(hour__gte=0, hour__lte=23), name=f"{prefix}_hour_range"),
+    ]
+
+
+class AggOccupancyHourly(HourlyMeasures):
+    """충전기 × 요일 × 시간. 최근 N주를 하루 한 번 통째로 다시 계산한다."""
+
+    station = models.ForeignKey(
+        Station,
+        on_delete=models.DO_NOTHING,
+        db_column="stat_id",
+        db_constraint=False,
+        db_index=False,
+        related_name="+",
+    )
+    charger_id = models.TextField()
+
+    class Meta:
+        db_table = "agg_occupancy_hourly"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["station", "charger_id", "dow", "hour"],
+                name="agg_occupancy_hourly_key_uniq",
+            ),
+            *_cell_checks("agg_occupancy_hourly"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.station_id}/{self.charger_id} dow={self.dow} hour={self.hour}"
+
+
+class AggStationHourly(HourlyMeasures):
+    """충전소 × 요일 × 시간. 충전기의 시간을 합친 값이다 (점유율의 평균이 아니다)."""
+
+    station = models.ForeignKey(
+        Station,
+        on_delete=models.DO_NOTHING,
+        db_column="stat_id",
+        db_constraint=False,
+        db_index=False,
+        related_name="+",
+    )
+
+    class Meta:
+        db_table = "agg_station_hourly"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["station", "dow", "hour"], name="agg_station_hourly_key_uniq"
+            ),
+            *_cell_checks("agg_station_hourly"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.station_id} dow={self.dow} hour={self.hour}"

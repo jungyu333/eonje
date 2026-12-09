@@ -47,7 +47,8 @@ eonje/        # Pure Python package. Never imports airflow.
   codes/      # Versioned code tables (YAML) + loader
 backend/      # Django + DRF. Owns the serving (mart) tables: models and migrations. Reads pipeline tables as unmanaged models.
               #   Separate uv project. config/ (settings.py: Env via pydantic-settings, urls.py, views.py: /healthz, wsgi.py),
-              #   tests/ (pytest-django). Skeleton only: no database, no apps that need tables yet.
+              #   mart/ (models.py: the mart tables, migrations/, management/commands/ensure_schema.py),
+              #   tests/ (pytest-django; conftest.py runs DB tests in a throwaway schema). No auth/admin apps yet.
 web/          # Next (TypeScript). Calls the API only; no business logic.
 dags/         # Thin Airflow DAGs (a plain folder, no __init__.py). DockerOperator running eonje.cli in a runtime image;
               #   EONJE_* settings are read at execution time and passed as private_environment. GitDagBundle in prod.
@@ -136,8 +137,22 @@ docs/         # design.md, requirements.md
   against `charger_state`. Once an observation is a transition, its `at` is `stat_upd_dt` when that lies after the
   previous observation and not after `observed_at`, else `observed_at`: the time the new status was reported, not
   the exact transition time.
-- Postgres tables are not split into schemas yet (`ops.`/`mart.` in the docs are target names). Keep table names
-  unqualified in models and SQL: DB tests run in a temporary schema through `search_path`.
+- Postgres has two schemas with one owner each. `mart` belongs to Django (`backend/`): its connection uses
+  `search_path=mart,public`, `manage.py ensure_schema` creates the schema, and it must run before `migrate`
+  (without the schema Postgres silently creates the tables in `public`). The pipeline tables stay in `public`
+  under Alembic (`ops.` in the docs is still a target name). Keep table names unqualified in the models
+  of both sides and in pipeline SQL for pipeline tables: both test harnesses run in a temporary schema through
+  `search_path`. How `eonje/` names a mart table when it writes over JDBC is still open (design.md section 12):
+  the pipeline connection's `search_path` is `public`, so a bare `station` is not `mart.station`. Alembic compares the default
+  schema only, so it never sees `mart`. One role (`eonje`) for both; do not add roles or grants.
+- **Mart table names and columns are the contract between `eonje/` and `backend/`** (`backend/mart/models.py`).
+  Every model sets `db_table` (Django's default would be `mart_<model>`) and keeps the DW's internal column names.
+  Code values are stored as received. Keys are a surrogate `id` plus a unique constraint on the natural key; the `id`
+  changes on every reload, so never expose it. No database foreign keys between mart tables (`db_constraint=False`):
+  the aggregate job replaces whole tables. `dow` is 1=Mon ... 7=Sun, as in `core.dim_date` (design.md section 6).
+- A model change needs its migration in the same commit (`make backend-check` runs `makemigrations --check`). Run
+  `uv run ruff format backend/mart/migrations` on a new migration before `make format`: generated lines are too
+  long and the check step stops first. A new Django app also needs its `COPY` line in `docker/backend/Dockerfile`.
 - Timestamps collected from Spark to the driver are naive in the Python process's timezone. Select
   `unix_micros(...)` and rebuild a UTC datetime (see `storage/lake/transitions.py`).
 - All timestamps are timezone-aware. Naive datetimes are rejected at the storage boundary; stored values are UTC.
@@ -183,7 +198,8 @@ docs/         # design.md, requirements.md
   `eonje-backend`, `eonje-web`).
   Same entrypoint for every task image: `python -m eonje.cli <job> --run-id <id> --run-after <iso8601>`. Airflow's image never contains eonje or Spark.
   `eonje-backend` runs gunicorn on port 8000. Its compose service sits behind the `backend` profile and the image is
-  not published until the read API ships (design.md section 9).
+  not published yet (design.md section 9, PR order in section 11). Its database address is `EONJE_DATABASE_URL`,
+  the one setting it shares with the pipeline.
 - Images are pushed to GHCR tagged with the git sha. **No code on servers**: a node holds only `compose.yaml`, `.env`,
   and volumes; nobody runs `git pull` or `pip install` there. DAGs reach Airflow via GitDagBundle tracking the `deploy` ref, which CD moves after images are pushed.
 - Node A (always on): Airflow, Postgres, SeaweedFS (S3), collector, API, cloudflared, Spark master (+worker until B).
@@ -215,7 +231,9 @@ make test-spark ARGS="-k dims"   # Spark tests inside the eonje-spark image (mak
 make build        # build runtime images under docker/ (eonje-collector:dev)
 make run JOB=fetch-delta RUN_ID=manual__x RUN_AFTER=2026-10-28T01:10:00+00:00
 make backend-install   # backend/ has its own environment (backend/.venv)
-make backend-check     # backend: ruff + mypy + manage.py check + pytest — same as CI
+make backend-migrate   # create the mart schema, then migrate (make up first)
+make backend-check     # backend: ruff + mypy + manage.py check + makemigrations --check + pytest — same as CI
+                       # (tests need Postgres: make up first)
 make backend-test ARGS="tests/test_health.py"   # paths relative to backend/
 make backend-run       # Django dev server on 127.0.0.1:8000 (DJANGO_DEBUG=1)
 make backend-up        # backend container (compose profile `backend`); make backend-down removes it

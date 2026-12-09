@@ -1,12 +1,18 @@
 import pytest
 from pydantic import ValidationError
 
-from config.settings import Env
+from config.settings import Env, database_config
 
 
 @pytest.fixture(autouse=True)
 def _clear_django_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("DJANGO_DEBUG", "DJANGO_SECRET_KEY", "DJANGO_ALLOWED_HOSTS"):
+    for name in (
+        "DJANGO_DEBUG",
+        "DJANGO_SECRET_KEY",
+        "DJANGO_ALLOWED_HOSTS",
+        "DJANGO_DATABASE_URL",
+        "EONJE_DATABASE_URL",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -125,3 +131,99 @@ def test_unset_allowed_hosts_is_an_empty_list(monkeypatch: pytest.MonkeyPatch) -
 
     # THEN no host is allowed
     assert env.allowed_hosts == []
+
+
+def test_database_config_takes_name_user_password_host_and_port_from_the_url() -> None:
+    # GIVEN a SQLAlchemy-style Postgres URL
+    url = "postgresql+psycopg://user:pw@host:5432/name"
+
+    # WHEN it is turned into a Django database entry
+    config = database_config(url, search_path="mart,public")
+
+    # THEN each part lands in its key, and the port is a string
+    assert config["ENGINE"] == "django.db.backends.postgresql"
+    assert config["NAME"] == "name"
+    assert config["USER"] == "user"
+    assert config["PASSWORD"] == "pw"
+    assert config["HOST"] == "host"
+    assert config["PORT"] == "5432"
+
+
+def test_database_config_decodes_a_percent_encoded_password() -> None:
+    # GIVEN a password with an encoded "@"
+    url = "postgresql+psycopg://user:p%40ss@host:5432/name"
+
+    # WHEN it is turned into a Django database entry
+    config = database_config(url, search_path="mart,public")
+
+    # THEN the password is decoded
+    assert config["PASSWORD"] == "p@ss"
+
+
+def test_database_config_without_port_has_an_empty_port() -> None:
+    # GIVEN a URL without a port
+    url = "postgresql+psycopg://user:pw@host/name"
+
+    # WHEN it is turned into a Django database entry
+    config = database_config(url, search_path="mart,public")
+
+    # THEN the port is an empty string (Django falls back to the default)
+    assert config["PORT"] == ""
+
+
+def test_database_config_puts_search_path_into_connection_options() -> None:
+    # GIVEN a URL and a search path
+    url = "postgresql+psycopg://user:pw@host:5432/name"
+
+    # WHEN it is turned into a Django database entry
+    config = database_config(url, search_path="mart,public")
+
+    # THEN the search path is set as a connection option
+    assert config["OPTIONS"] == {"options": "-c search_path=mart,public"}
+
+
+def test_database_config_rejects_a_non_postgresql_url() -> None:
+    # GIVEN a URL of another database
+    url = "mysql://user:pw@host:3306/name"
+
+    # WHEN it is turned into a Django database entry
+    # THEN it is rejected
+    with pytest.raises(ValueError):
+        database_config(url, search_path="mart,public")
+
+
+def test_database_url_is_read_from_eonje_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    # GIVEN EONJE_DATABASE_URL and a secret key
+    monkeypatch.setenv("EONJE_DATABASE_URL", "postgresql+psycopg://a:b@db:5432/x")
+    monkeypatch.setenv("DJANGO_SECRET_KEY", "given-key")
+
+    # WHEN the settings are built
+    env = Env(_env_file=None)
+
+    # THEN the URL is the one given
+    assert env.database_url.get_secret_value() == "postgresql+psycopg://a:b@db:5432/x"
+
+
+def test_django_database_url_is_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    # GIVEN only DJANGO_DATABASE_URL and a secret key
+    monkeypatch.setenv("DJANGO_DATABASE_URL", "postgresql+psycopg://a:b@other:5432/x")
+    monkeypatch.setenv("DJANGO_SECRET_KEY", "given-key")
+
+    # WHEN the settings are built
+    env = Env(_env_file=None)
+
+    # THEN the URL is not taken from it
+    assert "other" not in env.database_url.get_secret_value()
+
+
+def test_database_url_does_not_appear_in_repr(monkeypatch: pytest.MonkeyPatch) -> None:
+    # GIVEN a database URL with a password
+    monkeypatch.setenv("EONJE_DATABASE_URL", "postgresql+psycopg://a:very-secret-pw@db:5432/x")
+    monkeypatch.setenv("DJANGO_SECRET_KEY", "given-key")
+
+    # WHEN the settings are built and rendered with repr
+    text = repr(Env(_env_file=None))
+
+    # THEN neither the URL nor its password is shown
+    assert "very-secret-pw" not in text
+    assert "db:5432" not in text

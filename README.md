@@ -165,14 +165,28 @@ make lake-remove-orphans  # 위 목록 중 3일 넘은 파일을 지운다
 
 ## 백엔드 돌려 보기
 
-`backend/`는 조회 API가 들어갈 Django 프로젝트다. 지금은 골격만 있고 주소는 `GET /healthz` 하나다
+`backend/`는 조회 API가 들어갈 Django 프로젝트다. 지금은 마트 테이블(모델·마이그레이션)과 `GET /healthz`가 있다
 ([설계 §9](docs/design.md#9-서빙-초안)). `eonje/`와 의존성이 따로라 가상환경도 따로 쓴다 (`backend/.venv`).
 
 ```bash
 make backend-install   # backend 의존성 설치
-make backend-check     # ruff, mypy, manage.py check, pytest (CI와 같음)
+make up                # Postgres. 마이그레이션과 테스트가 쓴다
+make backend-migrate   # mart 스키마를 만들고 마이그레이션 적용
+make backend-check     # ruff, mypy, manage.py check, 마이그레이션 누락 검사, pytest (CI와 같음)
 make backend-run       # 개발 서버. 저장하면 다시 읽는다. http://127.0.0.1:8000/healthz
 ```
+
+마트 테이블은 `eonje` DB의 `mart` 스키마에 생긴다 (파이프라인 테이블은 `public`, Alembic). 모델(`backend/mart/models.py`)을 바꾸면:
+
+```bash
+cd backend && uv run python manage.py makemigrations mart && cd ..
+uv run ruff format backend/mart/migrations   # make format보다 먼저. 생성된 파일은 줄이 길어 검사에서 멈춘다
+make format
+make backend-migrate
+```
+
+- 테스트는 개발 DB 안의 임시 스키마(`test_<무작위>`)에서 돌고 끝나면 지운다. `mart`와 `public`의 데이터는 건드리지 않는다
+- `migrate`를 직접 돌리지 않는다. `mart` 스키마가 없으면 테이블이 오류 없이 `public`에 생긴다. `make backend-migrate`가 스키마를 먼저 만든다
 
 이미지로 띄우려면 `.env`에 `DJANGO_DEBUG=1`을 넣는다 (또는 `DJANGO_SECRET_KEY`에 값).
 
@@ -212,7 +226,7 @@ main에 머지되면 CI가 이미지를 GHCR에 푸시하고 eonje-a에 배포�
 (`core.dim_station`·`core.dim_charger`)에 SCD2로 적재한다. 날짜 차원(`core.dim_date`)은 공휴일과 함께
 매일 맞춘다. 수집한 상태는 10분마다 관측 테이블(`stg.obs_status`)로 적재하고, 이어서 관측을 직전 상태와 비교해
 상태 전이(`core.evt_transition`)를 만들고, 전이에서 충전기가 점유된 구간(`core.fact_session`)을 만든다.
-Iceberg 테이블은 매일 정리한다(`lake_maintenance_daily`). 서빙 쪽은 Django 골격(`backend/`)까지 있다.
+Iceberg 테이블은 매일 정리한다(`lake_maintenance_daily`). 서빙 쪽은 Django 프로젝트(`backend/`)와 마트 테이블까지 있다.
 다음은 마트 테이블과 집계다
 ([설계 §11](docs/design.md#11-구현-순서-우선순위)).
 
