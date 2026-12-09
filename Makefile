@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks lint format typecheck test check build run ensure-iceberg-tables test-pdb test-debug up down psql migrate migration test-db migration-check buckets migrate-image airflow-recreate dags-check dag-test dag-pause dags-verify spark-check test-spark load-dims load-dim-date dedupe-load-obs derive-transitions upsert-sessions lake-compact lake-expire lake-list-orphans lake-remove-orphans backend-install backend-lint backend-typecheck backend-test backend-django-check backend-check backend-run backend-up backend-down backend-migrate backend-migration-check
+.PHONY: help install hooks lint format typecheck test check build run ensure-iceberg-tables test-pdb test-debug up down psql migrate migration test-db migration-check buckets migrate-image airflow-recreate dags-check dag-test dag-pause dags-verify spark-check test-spark load-dims load-dim-date dedupe-load-obs derive-transitions upsert-sessions copy-dims lake-compact lake-expire lake-list-orphans lake-remove-orphans backend-install backend-lint backend-typecheck backend-test backend-django-check backend-check backend-run backend-up backend-down backend-migrate backend-migration-check
 
 TAG ?= dev
 # Spark 테스트를 나눠 돌릴 워커 수. 0이면 나누지 않는다. CI는 러너의 코어 수에 맞춰 넘긴다
@@ -125,6 +125,9 @@ derive-transitions: ## 관측에서 전이(core.evt_transition)를 만들고 cha
 
 upsert-sessions: ## 전이에서 세션(core.fact_session)을 만든다 (make derive-transitions 후)
 	$(COMPOSE) run --rm -T upsert-sessions < /dev/null
+
+copy-dims:	## 차원의 현재 버전을 마트(station, charger)로 복사한다 (make load-dims, make backend-migrate 후)
+	$(COMPOSE) run --rm -T copy-dims < /dev/null
 
 lake-compact:    ## 관측·전이의 지난 날짜 파일을 합친다 (용량은 lake-expire까지 가야 준다)
 	$(COMPOSE) run --rm -T -e LAKE_JOB=lake-compact lake-maintenance < /dev/null
