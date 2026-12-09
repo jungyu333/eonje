@@ -140,8 +140,10 @@ docs/         # design.md, requirements.md
 - Postgres has two schemas with one owner each. `mart` belongs to Django (`backend/`): its connection uses
   `search_path=mart,public`, `manage.py ensure_schema` creates the schema, and it must run before `migrate`
   (without the schema Postgres silently creates the tables in `public`). The pipeline tables stay in `public`
-  under Alembic (`ops.` in the docs is still a target name). Keep table names unqualified in models and SQL on
-  both sides: both test harnesses run in a temporary schema through `search_path`. Alembic compares the default
+  under Alembic (`ops.` in the docs is still a target name). Keep table names unqualified in the models
+  of both sides and in pipeline SQL for pipeline tables: both test harnesses run in a temporary schema through
+  `search_path`. How `eonje/` names a mart table when it writes over JDBC is still open (design.md section 12):
+  the pipeline connection's `search_path` is `public`, so a bare `station` is not `mart.station`. Alembic compares the default
   schema only, so it never sees `mart`. One role (`eonje`) for both; do not add roles or grants.
 - **Mart table names and columns are the contract between `eonje/` and `backend/`** (`backend/mart/models.py`).
   Every model sets `db_table` (Django's default would be `mart_<model>`) and keeps the DW's internal column names.

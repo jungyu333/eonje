@@ -892,6 +892,7 @@ DB 접속과 마트 스키마 (2026.12.09 결정, 6장 "마트만 `mart` 스키�
 - **테스트 하네스가 실수를 잡았다.** `conftest.py`에서 `search_path`를 임시 스키마로 바꾸는 한 줄이 빠진 채로 쓰였는데, 테스트는 오류 없이 개발 DB의 `mart`에서 돌았다. "현재 스키마가 `test_`로 시작하고 `search_path`에 `public`이 없다"를 보는 테스트가 실패해서 알았다. 마이그레이션이 없던 때라 남은 테이블은 없었다. 이 테스트(`test_ensure_schema.py`)는 하네스를 지키는 것이므로 지우지 않는다
 - 테스트 뒤 개발 DB에 `test_` 스키마가 남지 않고 `mart.station`은 0행이다 (조회해서 확인). 테스트는 56개다 (`make backend-check`의 출력, 0.3초쯤)
 - **이미지에 앱 폴더를 복사해야 한다.** Dockerfile이 `manage.py`와 `config/`만 복사하고 있어서, 설정에 `mart` 앱을 넣은 뒤의 이미지는 `ModuleNotFoundError: No module named 'mart'`로 뜨지 못했다 (개발 PC에서 빌드해 확인). 앱을 더할 때마다 `COPY` 한 줄이 따라간다. 고친 이미지는 385MB다 (psycopg가 더해졌다)
+- **compose의 backend 서비스에 DB 주소를 넘겨야 한다.** 설정의 기본 주소는 개발 PC용(`localhost`)이라, compose가 `EONJE_DATABASE_URL`을 넘기지 않으면 컨테이너는 오류 없이 뜨고 자기 안의 `localhost`에 붙으려 한다. `/healthz`는 DB에 묻지 않아 헬스체크로는 드러나지 않고, DB를 쓰는 명령에서 처음 `Connection refused`로 끝난다 (리뷰에서 발견, 이미지에서 재현). 다른 서비스와 같은 주소(`@postgres:5432`)를 넘기도록 고친 뒤 컨테이너 안에서 `showmigrations`가 `[X] 0001_initial`을 보여 준다 (개발 PC에서 확인)
 - 모델을 바꾸고 마이그레이션을 빠뜨리면 `makemigrations --check --dry-run`이 종료 코드 1로 끝나고 파일은 만들지 않는다 (임시 복사본에서 컬럼을 하나 더해 확인). `make backend-check`에 넣었다
 - **새 마이그레이션은 `ruff format`을 먼저 돌린다.** Django가 만든 파일은 한 줄이 190~382자인데, `make format`은 검사를 먼저 하므로 줄 길이(E501)에서 멈추고 포맷까지 가지 못한다 (예상하지 못했고 실행해서 알았다). `uv run ruff format backend/mart/migrations` 뒤에 `make format`을 돌리면 통과한다
 - Django는 문자 기본 키에 `LIKE` 검색용 인덱스를 하나 더 만든다 (`station_stat_id_…_like`). 그대로 둔다
@@ -976,7 +977,7 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - Django의 `auth`·`admin` 테이블을 어느 스키마에 둘지: 지금 접속(`search_path=mart,public`)이면 `mart`에 생긴다. 관리 화면이나 계정을 넣을 때 접속을 하나 더 둘지 정한다 (9장)
 - 집계 기간을 어디에 적을지 (FR-10 "집계 기간을 화면에 표시"): 마트의 행마다 넣으면 같은 값이 칸 수만큼 반복된다. 집계 잡이 무엇을 쓰는지 정해지는 PR에서 작은 테이블로 둘지 정한다 (6장)
 - 급속/완속 구분을 마트에 어떻게 둘지 (FR-01·13): `chger_type` 코드에서 나오는 값이고 코드표는 `eonje/codes/`에 있다. backend는 `eonje`를 import할 수 없으므로 Spark가 계산해 마트에 써야 한다. 집계 잡 PR에서 컬럼을 더한다
-- Spark가 JDBC로 마트에 쓰는 방법은 아직 해 보지 않았다: 자동 증가 `id`를 비워 두고 넣는 것, 통째 교체를 한 트랜잭션으로 하는 것(스테이징 테이블 → `TRUNCATE` + `INSERT`), 교체 중의 조회. 집계 잡 PR에서 확인한다
+- Spark가 JDBC로 마트에 쓰는 방법은 아직 해 보지 않았다: 자동 증가 `id`를 비워 두고 넣는 것, 통째 교체를 한 트랜잭션으로 하는 것(스테이징 테이블 → `TRUNCATE` + `INSERT`), 교체 중의 조회. 그리고 테이블을 어떻게 가리킬지: 파이프라인 접속의 `search_path`는 기본값(`public`)이라 `station`을 스키마 없이 쓰면 `mart.station`이 아니다. `mart.`를 설정값으로 붙이거나 접속을 `currentSchema=mart`로 열어야 하고, `tests/db` 하네스(임시 스키마 하나만 본다)에서 어떻게 시험할지도 같이 정해야 한다 (리뷰에서 지적, 2026.12.09). 집계 잡 PR에서 확인한다
 - 파이프라인 테이블을 읽는 backend 코드의 테스트: 테스트의 `search_path`에 `public`이 없어 그 테이블이 보이지 않는다. 임시 스키마 안에 테스트용으로 만들어 줘야 한다. 조회 API를 만들 때 정한다 (9장)
 - 유지보수로 줄어든 디스크: 세션의 옛 버전과 합치기 전 파일은 3일이 지나야 지워진다. 2026.12.10 이후 실행 뒤에 디스크와 SeaweedFS 용량을 재서 "3일을 남기면 옛 버전이 약 7.5GB"라는 계산값을 실제 값으로 바꾼다. 실패한 쓰기가 남긴 데이터 파일을 고아로 찾아 지우는 것도 아직 못 봤다 (`data=`가 0이 아닌 실행). 7장 `lake_maintenance_daily`
 - 셔플 조각 수(`spark.sql.shuffle.partitions`, 기본 200): 전이 계산의 평소 회차와 Spark 테스트에서 작은 데이터를 200조각으로 나눠 돈다. 줄였을 때 평소 회차와 하루치 묶음(약 250만 행)이 각각 어떻게 되는지 재고 정한다 (7장 "전이 계산")
