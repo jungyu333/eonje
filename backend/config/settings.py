@@ -2,13 +2,17 @@
 
 from pathlib import Path
 from typing import Self
+from urllib.parse import unquote, urlsplit
 
-from pydantic import SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 레포 루트의 .env. 개발 PC에서 manage.py를 바로 돌릴 때 읽는다. 이미지에는 없고, 없으면 건너뛴다
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 _DEV_SECRET_KEY = "dev-only-not-a-secret"
+
+# Django가 만드는 테이블이 들어가는 스키마 (design.md 6장, 9장)
+MART_SCHEMA = "mart"
 
 
 class Env(BaseSettings):
@@ -22,6 +26,11 @@ class Env(BaseSettings):
     secret_key: SecretStr = SecretStr("")
     # JSON 목록으로 준다: DJANGO_ALLOWED_HOSTS=["localhost","127.0.0.1"]
     allowed_hosts: list[str] = []
+    # 파이프라인과 같이 쓰는 DB 주소. DJANGO_ 접두사가 붙지 않는 유일한 값이다
+    database_url: SecretStr = Field(
+        default=SecretStr("postgresql+psycopg://eonje:eonje@localhost:5432/eonje"),
+        validation_alias="EONJE_DATABASE_URL",
+    )
 
     @model_validator(mode="after")
     def _secret_key_required(self) -> Self:
@@ -32,6 +41,22 @@ class Env(BaseSettings):
             raise ValueError("DJANGO_SECRET_KEY is empty (only allowed with DJANGO_DEBUG=1)")
         self.secret_key = SecretStr(_DEV_SECRET_KEY)
         return self
+
+
+def database_config(url: str, *, search_path: str) -> dict[str, object]:
+    """SQLAlchemy 형식의 주소(postgresql+psycopg://...)를 Django의 DATABASES 항목으로 바꾼다."""
+    parts = urlsplit(url)
+    if not parts.scheme.startswith("postgresql"):
+        raise ValueError("EONJE_DATABASE_URL must be a postgresql URL")
+    return {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": parts.path.lstrip("/"),
+        "USER": unquote(parts.username or ""),
+        "PASSWORD": unquote(parts.password or ""),
+        "HOST": parts.hostname or "",
+        "PORT": str(parts.port or ""),
+        "OPTIONS": {"options": f"-c search_path={search_path}"},
+    }
 
 
 _env = Env()
@@ -45,8 +70,18 @@ ALLOWED_HOSTS = list(dict.fromkeys([*_env.allowed_hosts, "127.0.0.1"]))
 # (design.md 9장)
 INSTALLED_APPS = [
     "rest_framework",
+    "mart",
 ]
-DATABASES: dict[str, dict[str, object]] = {}
+
+# 앞의 mart에 Django의 테이블이 생기고, 뒤의 public은 파이프라인 테이블을 읽기 위한 것이다.
+# mart 스키마가 없으면 테이블이 조용히 public에 생기므로 migrate 앞에 ensure_schema를 돌린다
+DATABASES = {
+    "default": database_config(
+        _env.database_url.get_secret_value(), search_path=f"{MART_SCHEMA},public"
+    )
+}
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
