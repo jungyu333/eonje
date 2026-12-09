@@ -3,7 +3,13 @@ import sys
 
 import pytest
 
-from eonje.cli.jobs import dedupe_load_obs, derive_transitions, lake_maintenance, upsert_sessions
+from eonje.cli.jobs import (
+    copy_dims,
+    dedupe_load_obs,
+    derive_transitions,
+    lake_maintenance,
+    upsert_sessions,
+)
 from eonje.cli.registry import JOBS, Job
 
 
@@ -41,6 +47,14 @@ def test_upsert_sessions_is_registered_and_dispatches_to_its_job() -> None:
     job = JOBS["upsert-sessions"]
     # THEN it is the upsert_sessions job's entrypoint
     assert job is upsert_sessions.run
+
+
+def test_copy_dims_is_registered_and_dispatches_to_its_job() -> None:
+    # GIVEN the job registry
+    # WHEN the CLI name copy-dims is looked up
+    job = JOBS["copy-dims"]
+    # THEN it is the copy_dims job's entrypoint
+    assert job is copy_dims.run
 
 
 @pytest.mark.parametrize(
