@@ -46,6 +46,11 @@ def _clear_sql(tables: Sequence[MartTable]) -> str:
     return "TRUNCATE " + ", ".join(t.name for t in tables)
 
 
+def _set_search_path(session: Session, path: str) -> None:
+    """이 트랜잭션 동안의 search_path. 트랜잭션이 끝나면 접속의 원래 값으로 돌아간다."""
+    session.execute(text("SELECT set_config('search_path', :path, true)"), {"path": path})
+
+
 def replace_tables(
     session: Session, tables: Sequence[MartTable], *, schema: str, lock_timeout: timedelta
 ) -> dict[str, int]:
@@ -58,17 +63,24 @@ def replace_tables(
     - lock_timeout 안에 테이블 잠금을 얻지 못하면 Postgres 오류가 그대로 올라온다. 오래 걸리는
       조회 뒤에서 기다리는 동안 새 조회가 모두 줄을 서는 것을 막는다
     - 끝나면 스테이징 테이블을 지운다
+
+    부르는 쪽의 search_path는 돌려줄 때 원래 값으로 되돌린다. 같은 트랜잭션에서 이어서 다른
+    스키마의 테이블(워터마크 등)을 쓸 수 있다. lock_timeout은 되돌리지 않는다. 트랜잭션이 끝날
+    때까지 남아 뒤따르는 문장에도 걸린다. DB 오류로 끝나면 트랜잭션이 이미 깨져 있어 되돌리는
+    문장을 돌릴 수 없다. 그때는 부르는 쪽의 롤백이 두 값을 모두 원래대로 돌린다.
     """
     if not tables:
         raise ValueError("tables is empty")
 
-    # 트랜잭션이 끝나면 원래 값으로 돌아간다 (is_local = true)
-    session.execute(text("SELECT set_config('search_path', :schema, true)"), {"schema": schema})
+    caller_path = session.execute(text("SELECT current_setting('search_path')")).scalar_one()
+    _set_search_path(session, schema)
     for table in tables:
         staged = session.execute(text(f"SELECT count(*) FROM {table.staging}")).scalar_one()
         if staged == 0:
+            _set_search_path(session, caller_path)
             raise EmptyStagingError(f"{table.staging} is empty: {table.name} is left unchanged")
 
+    # 트랜잭션이 끝나면 원래 값으로 돌아간다 (is_local = true)
     timeout_ms = int(lock_timeout.total_seconds() * 1000)
     session.execute(
         text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": f"{timeout_ms}ms"}
@@ -84,4 +96,5 @@ def replace_tables(
         inserted[table.name] = int(result.rowcount)  # type: ignore[attr-defined]
     for table in tables:
         session.execute(text(f"DROP TABLE {table.staging}"))
+    _set_search_path(session, caller_path)
     return inserted

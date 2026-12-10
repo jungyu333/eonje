@@ -22,6 +22,9 @@ STATION = MartTable(name="station", columns=("stat_id", "name"))
 CHARGER = MartTable(name="charger", columns=("stat_id", "charger_id", "speed"))
 LOCK_TIMEOUT = timedelta(milliseconds=200)
 LOCK_NOT_AVAILABLE = "55P03"
+# The engine's own search_path is the test schema, which is also the mart schema passed to
+# replace_tables. A caller path other than that schema tells a restored path from a leaked one.
+CALLER_PATH = "public"
 
 OLD_STATIONS = {("ST001", "old one"), ("ST002", "old two")}
 OLD_CHARGERS = {("ST001", "01", "slow")}
@@ -76,6 +79,16 @@ def _exists(engine: Engine, schema: str, name: str) -> bool:
     with engine.connect() as conn:
         found = conn.execute(text("SELECT to_regclass(:n)"), {"n": f"{schema}.{name}"}).scalar()
     return found is not None
+
+
+def _search_path(session: Session) -> str:
+    return str(session.execute(text("SELECT current_setting('search_path')")).scalar_one())
+
+
+def _set_caller_path(session: Session) -> str:
+    """Set CALLER_PATH for the session's transaction; return search_path as Postgres reports it."""
+    session.execute(text("SELECT set_config('search_path', :path, true)"), {"path": CALLER_PATH})
+    return _search_path(session)
 
 
 def _replace_and_commit(engine: Engine, schema: str, targets: list[MartTable]) -> dict[str, int]:
@@ -165,6 +178,43 @@ def test_one_empty_staging_table_raises_and_leaves_every_target_and_staging_tabl
     # AND both staging tables are still there
     assert _exists(engine, schema, STATION.staging)
     assert _exists(engine, schema, CHARGER.staging)
+
+
+@pytest.mark.usefixtures("tables")
+def test_the_callers_search_path_is_back_in_the_same_transaction_after_the_replace(
+    engine: Engine, schema: str
+) -> None:
+    # GIVEN a filled staging table
+    _stage(engine, STATION, NEW_STATIONS)
+
+    with Session(engine) as session:
+        # AND a caller transaction whose search_path is not the mart schema
+        before = _set_caller_path(session)
+        assert before != schema
+
+        # WHEN the station table is replaced in that transaction
+        replace_tables(session, [STATION], schema=schema, lock_timeout=LOCK_TIMEOUT)
+
+        # THEN the transaction's search_path is the caller's again
+        assert _search_path(session) == before
+
+
+@pytest.mark.usefixtures("tables")
+def test_the_callers_search_path_is_back_in_the_same_transaction_after_an_empty_staging_error(
+    engine: Engine, schema: str
+) -> None:
+    # GIVEN an empty station staging table
+    with Session(engine) as session:
+        # AND a caller transaction whose search_path is not the mart schema
+        before = _set_caller_path(session)
+        assert before != schema
+
+        # WHEN the replace fails on the empty staging table
+        with pytest.raises(EmptyStagingError):
+            replace_tables(session, [STATION], schema=schema, lock_timeout=LOCK_TIMEOUT)
+
+        # THEN the transaction's search_path is the caller's again
+        assert _search_path(session) == before
 
 
 @pytest.mark.usefixtures("tables")
