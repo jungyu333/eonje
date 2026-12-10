@@ -225,3 +225,8 @@ data/
 logs/
 *.parquet
 .claude/settings.local.json
+
+# web/는 Node 프로젝트다. 위의 Python용 규칙(lib/, build/, dist/)이 web/의 소스 폴더를 가리지 않게 한다
+!web/src/**/lib/
+!web/src/**/build/
+!web/src/**/dist/
