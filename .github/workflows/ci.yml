@@ -33,6 +33,7 @@ jobs:
       spark: ${{ steps.filter.outputs.spark }}
       db: ${{ steps.filter.outputs.db }}
       backend: ${{ steps.filter.outputs.backend }}
+      web: ${{ steps.filter.outputs.web }}
       deploy: ${{ steps.filter.outputs.deploy }}
     steps:
       - uses: actions/checkout@v4
@@ -83,6 +84,11 @@ jobs:
               - docker/backend/**
               - infra/compose.node-a.yaml
               - infra/postgres/**
+              - Makefile
+            web:
+              - *ci
+              - web/**
+              - docker/web/**
               - Makefile
             deploy:
               - eonje/**
@@ -334,6 +340,56 @@ jobs:
       - name: backend logs on failure
         if: failure()
         run: docker logs backend
+
+  web-check:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: web/.nvmrc
+      # Node 26 ships no corepack: install the pnpm version pinned in package.json, as the image does.
+      - run: npm install -g "$(node -p "require('./web/package.json').packageManager")"
+      # --frozen-lockfile (in the target): fail if pnpm-lock.yaml is behind package.json
+      - run: make web-install
+      - run: make web-check
+
+  # Pull requests only: the image is not published or deployed yet (design.md section 9).
+  web-image:
+    runs-on: ubuntu-latest
+    needs: [changes, web-check]
+    if: >-
+      !failure() && !cancelled() &&
+      github.event_name == 'pull_request' && needs.changes.outputs.web == 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: web
+          file: docker/web/Dockerfile
+          tags: eonje-web:ci
+          load: true
+          push: false
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+      # Start the image the way compose does and ask the health URL from the host.
+      # The server must answer on the published port and must not run as root.
+      - name: smoke test
+        run: |
+          docker run -d --name web -p 127.0.0.1:3000:3000 eonje-web:ci
+          for _ in $(seq 20); do
+            curl -fs http://127.0.0.1:3000/healthz > /dev/null && break
+            sleep 1
+          done
+          curl -fs http://127.0.0.1:3000/healthz | grep -q '"status":"ok"'
+          curl -fs http://127.0.0.1:3000/ | grep -q '언제충전'
+          test "$(docker exec web id -u)" != "0"
+      - name: web logs on failure
+        if: failure()
+        run: docker logs web
 
   # main only: push the images that passed every job above, tagged with the commit sha.
   # Deploys pick an image by sha; :main is a moving convenience tag, never deployed by name.
