@@ -1,0 +1,6 @@
+node_modules
+.next
+cache
+tests
+next-env.d.ts
+*.tsbuildinfo
