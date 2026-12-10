@@ -557,7 +557,8 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 
 **`copy-dims` 규칙 (2026.12.09 결정).** 차원의 현재 버전을 `mart.station`·`mart.charger`로 복사한다. 집계는 하지 않는다.
 - 대상: `is_current`인 충전소 중 `zcode`가 `EONJE_SERVE_ZCODES`에 있는 것과, 그 충전소의 `is_current`인 충전기. 목록이 비어 있으면 잡이 실패한다 (빈 목록을 전국으로 읽으면 설정이 빠졌을 때 52만 행을 조용히 복사한다)
-- 충전기는 복사되는 충전소의 것만 넣는다. 마트에는 외래 키 제약이 없어 잡이 이 일관성을 맡는다. 그래서 고른 충전소를 한 번만 계산해 고정하고(`freeze`), 스테이징에 쓸 때와 충전기를 고를 때 같은 결과를 쓴다. 고정하지 않으면 두 번의 Spark 작업이 차원을 따로 읽어, 그 사이에 `load-dims`가 커밋하면 마트에 없는 충전소의 충전기가 들어갈 수 있다 (리뷰에서 지적, 2026.12.10. 그 상황을 재현해 보지는 않았다) 삭제 표시(`del_yn = 'Y'`)는 거르지 않고 그대로 복사한다
+- 충전기는 복사되는 충전소의 것만 넣는다. 마트에는 외래 키 제약이 없어 잡이 이 일관성을 맡는다. 그래서 고른 충전소를 한 번만 계산해 고정하고(`freeze`), 스테이징에 쓸 때와 충전기를 고를 때 같은 결과를 쓴다. 고정하지 않으면 두 번의 Spark 작업이 차원을 따로 읽어, 그 사이에 `load-dims`가 커밋하면 마트에 없는 충전소의 충전기가 들어갈 수 있다 (리뷰에서 지적, 2026.12.10. 그 상황을 재현해 보지는 않았다)
+- 삭제 표시(`del_yn = 'Y'`)는 거르지 않고 그대로 복사한다
 - **급속/완속(`speed`)은 출력으로 나눈다.** `output_kw`가 40 이상이면 `fast`, 40 미만이면 `slow`, NULL이면 NULL. 기준값은 설정이다 (`EONJE_FAST_CHARGER_MIN_KW`, 기본 40). 근거는 환경친화적 자동차의 개발 및 보급 촉진에 관한 법률 시행령 제18조의7이다. 7장 "검증"에서 쓴 구분(11kW 이하 / 12~49kW / 50kW 이상)과 경계가 다르다. 출력을 모르는 충전기는 전국 57대였다 (7장 "검증")
 - `chger_type` 코드표(커넥터 이름)는 쓰지 않는다. 조회 API에서 커넥터 이름을 보여 줄 때 다룬다. `eonje/codes/`는 아직 비어 있다
 - 실행은 하루 한 번이다 (차원이 하루 한 번 바뀐다). 스케줄은 `ev_aggregate_daily`에서 붙인다 (11장). 통째로 교체하므로 몇 번 돌려도 결과가 같다
@@ -897,7 +898,7 @@ compose로 시작하고 B 추가 시 k3s를 다시 검토한다 (2026.10.22 결�
 ### 8.7 용량과 설정
 
 - 용량 추정: 변경분 10분당 ~14k행 × 144 ≈ 200만 행/일(관측). Parquet 압축 시 수십 MB/일. 관측·팩트는 Iceberg(날짜 파티션)에 쌓여 Postgres 크기와 무관하고, Postgres에는 마트·현재 상태·운영 테이블만 남는다
-- 설정값 (`EONJE_` 접두 환경변수, `config.py`): `EONJE_API_DAILY_LIMIT=1000`, `EONJE_STATUS_INTERVAL_MIN=10`, `EONJE_STATUS_PERIOD_MIN=10`, `EONJE_SERVE_ZCODES=["11"]`, `EONJE_PAGE_SIZE=9999`, `EONJE_RAW_BUCKET=eonje-raw`, `EONJE_WAREHOUSE_BUCKET=eonje-warehouse`, `EONJE_ICEBERG_SNAPSHOT_RETENTION_DAYS=3`(스냅샷 보존 기간, 7장 `lake_maintenance_daily`), `EONJE_COLLECT_TIMEOUT_MIN=5`(상태 변경분 수집 태스크의 `execution_timeout`. 1페이지 최악 30초 × 3회 + 백오프를 넘게), `EONJE_MASTER_TIMEOUT_MIN=20`(마스터 수집 태스크의 `execution_timeout`. 이 둘은 변환 잡도 읽어서, 지연 허용치에 더해 run의 완료가 확정되는 시간을 계산한다, 7장), `EONJE_FETCH_MAX_LAG_MIN`, `EONJE_MASTER_MAX_LAG_MIN=60`, `EONJE_MASTER_MIN_ROW_RATIO=0.9`(마스터 run의 행 수가 현재 충전기 수의 이 비율보다 적으면 차원에 반영하지 않는다, 7장), `EONJE_DIM_DATE_FIRST_YEAR=2026`(날짜 차원이 시작하는 해), `EONJE_HOLIDAY_API_BASE_URL`(특일 정보 API, 4장), `EONJE_SPARK_MASTER`, `EONJE_IMAGE_TAG`. Iceberg JDBC 카탈로그는 `EONJE_DATABASE_URL`의 `eonje` DB를 쓰고 스키마 이름(`iceberg`)과 Spark 카탈로그 이름(`lake`)은 코드 상수
+- 설정값 (`EONJE_` 접두 환경변수, `config.py`): `EONJE_API_DAILY_LIMIT=1000`, `EONJE_STATUS_INTERVAL_MIN=10`, `EONJE_STATUS_PERIOD_MIN=10`, `EONJE_SERVE_ZCODES=["11"]`, `EONJE_PAGE_SIZE=9999`, `EONJE_RAW_BUCKET=eonje-raw`, `EONJE_WAREHOUSE_BUCKET=eonje-warehouse`, `EONJE_ICEBERG_SNAPSHOT_RETENTION_DAYS=3`(스냅샷 보존 기간, 7장 `lake_maintenance_daily`), `EONJE_COLLECT_TIMEOUT_MIN=5`(상태 변경분 수집 태스크의 `execution_timeout`. 1페이지 최악 30초 × 3회 + 백오프를 넘게), `EONJE_MASTER_TIMEOUT_MIN=20`(마스터 수집 태스크의 `execution_timeout`. 이 둘은 변환 잡도 읽어서, 지연 허용치에 더해 run의 완료가 확정되는 시간을 계산한다, 7장), `EONJE_FETCH_MAX_LAG_MIN`, `EONJE_MASTER_MAX_LAG_MIN=60`, `EONJE_MASTER_MIN_ROW_RATIO=0.9`(마스터 run의 행 수가 현재 충전기 수의 이 비율보다 적으면 차원에 반영하지 않는다, 7장), `EONJE_DIM_DATE_FIRST_YEAR=2026`(날짜 차원이 시작하는 해), `EONJE_HOLIDAY_API_BASE_URL`(특일 정보 API, 4장), `EONJE_MART_SCHEMA=mart`(마트 테이블이 있는 스키마. Django가 테이블을 만드는 곳과 같아야 한다, 6장), `EONJE_MART_LOCK_TIMEOUT_SEC=10`(마트 교체가 테이블 잠금을 기다리는 최대 시간. 10초는 근거 없이 고른 출발값이다, 6장), `EONJE_FAST_CHARGER_MIN_KW=40`(이 출력 이상이면 급속, 6장 "`copy-dims` 규칙"), `EONJE_SPARK_MASTER`, `EONJE_IMAGE_TAG`. Iceberg JDBC 카탈로그는 `EONJE_DATABASE_URL`의 `eonje` DB를 쓰고 스키마 이름(`iceberg`)과 Spark 카탈로그 이름(`lake`)은 코드 상수
 - 시크릿: 서비스 키는 노드 `.env` → 태스크 컨테이너 환경변수로 주입. 레포에 넣지 않음
 
 ## 9. 서빙 (초안)
