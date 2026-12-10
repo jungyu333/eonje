@@ -25,6 +25,8 @@ CATALOG_SCHEMA = "iceberg"  # eonje DB 안에서 Iceberg JDBC 카탈로그 테�
 _REGION = "us-east-1"
 _TIMEZONE = "Asia/Seoul"
 _DEFAULT_PG_PORT = 5432
+# Spark의 JDBC 읽기·쓰기에 넘기는 드라이버 클래스 (jar는 eonje-spark 이미지에 있다)
+PG_DRIVER = "org.postgresql.Driver"
 
 
 def jdbc_url(database_url: str, *, schema: str | None = CATALOG_SCHEMA) -> tuple[str, str, str]:

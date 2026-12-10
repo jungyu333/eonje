@@ -9,13 +9,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from eonje.storage.lake.iceberg import DIM_CHARGER, DIM_STATION
-from eonje.storage.lake.spark import jdbc_url
+from eonje.storage.lake.spark import PG_DRIVER, jdbc_url
 from eonje.storage.postgres.mart import MartTable
 
 if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
-
-_PG_DRIVER = "org.postgresql.Driver"
 
 
 def read_stations(spark: SparkSession) -> DataFrame:
@@ -34,7 +32,7 @@ def write_staging(rows: DataFrame, table: MartTable, *, database_url: str, schem
     아니라 조회가 보지 않는 스테이징에 쓴다 (design.md 6장 "마트에 쓰는 방법").
     """
     url, user, password = jdbc_url(database_url, schema=schema)
-    properties = {"user": user, "password": password, "driver": _PG_DRIVER}
+    properties = {"user": user, "password": password, "driver": PG_DRIVER}
     rows.select(*table.columns).write.jdbc(
         url, table.staging, mode="overwrite", properties=properties
     )
