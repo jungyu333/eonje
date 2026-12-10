@@ -164,7 +164,7 @@ eonje/
     tasks/ml/Dockerfile   # 9단계
     backend/Dockerfile
     web/Dockerfile
-  web/                    # Next (TypeScript). API만 호출하고 로직은 없다
+  web/                    # Next (TypeScript). API만 호출하고 로직은 없다. 따로 선 Node 프로젝트 (pnpm). 지금은 골격만 있다 (9장)
   docs/                   # 이 문서들
   infra/
     compose.node-a.yaml   # 상시 노드: airflow, postgres, seaweedfs, spark master·worker, eonje-backend, eonje-web(A에 둘지는 미결, 12장), cloudflared. 개발 PC도 이것을 사용
@@ -293,7 +293,7 @@ flowchart TB
 | 자연어 요약 | 외부 LLM API | 자체 호스팅 안 함. 생성한 문장만 저장 |
 | 분석 | Jupyter + DuckDB, PyIceberg | 원본 Parquet·Iceberg 테이블 탐색·검증. 변환·서빙 경로에는 안 씀 |
 | API | Django, Django REST framework | `/v1/` 버전 고정. 응답 스키마 = 웹·모바일 공통 계약. 선택 이유는 9장 |
-| 프론트 | Next (React + TypeScript) | 공개 페이지는 서버에서 그린다(검색 노출). API만 호출, 로직 없음. 배포 방식은 미결(12장) |
+| 프론트 | Next (React + TypeScript) | 공개 페이지는 서버에서 그린다(검색 노출). API만 호출, 로직 없음. 노드 A의 컨테이너로 돌린다 (9장) |
 | 지도 | Kakao Maps JS SDK | 국내 지도 품질·무료 쿼터. 모바일은 네이티브 SDK로 교체, 데이터는 동일 |
 | 차트 | Apache ECharts | 히트맵 내장. 7×24 격자 |
 | 공개·TLS | Cloudflare Tunnel + Cloudflare DNS (무료 플랜) | 포트포워딩·고정 IP·인증서 관리 없음. 집 IP 비노출, 기본 DDoS 방어 |
@@ -871,7 +871,7 @@ Iceberg는 커밋마다 스냅샷을 하나 만들고, 스냅샷은 그때의 �
 ### 8.4 공개와 접근
 
 - 공유기 포트포워딩 없음. 외부에서 들어오는 포트는 0개
-- 공개: Cloudflare Tunnel. `cloudflared`가 Cloudflare로 나가는 연결을 열어 두고, 요청은 그 터널로 `eonje-backend`에 전달 (웹을 A에서 돌리면 `eonje-web`에도. 웹 배포 위치는 미결, 12장). DNS·HTTPS·기본 DDoS 방어·정적 캐시는 Cloudflare(무료 플랜). 도메인은 서비스 공개(8단계) 때 구입
+- 공개: Cloudflare Tunnel. `cloudflared`가 Cloudflare로 나가는 연결을 열어 두고, 요청은 그 터널로 `eonje-web`에 전달한다 (웹은 A의 컨테이너다, 9장. 2026.12.11). API는 같은 도메인의 `/v1`로 `eonje-backend`에 보낸다. DNS·HTTPS·기본 DDoS 방어·정적 캐시는 Cloudflare(무료 플랜). 도메인은 서비스 공개(8단계) 때 구입
 - 관리: Tailscale. SSH, Airflow·Spark·SeaweedFS UI·Grafana는 tailnet 안에서만. 서버 노드는 키 만료를 끈다
 - SSH: 키 로그인만 (비밀번호·root 로그인 차단)
 
@@ -966,6 +966,30 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 
 **웹은 Next** (2026.12.08 확정). 초안은 정적 SPA(React + Vite)였다. 충전소 상세 페이지는 계정 없이 누구나 보고, 들어오는 길이 검색과 링크 공유다. 그래서 공개 페이지는 서버에서 그려 내보낸다: 충전소마다 고유한 주소, 페이지별 제목·설명, 사이트맵, 링크 미리보기. 로그인 뒤의 계정 페이지는 브라우저에서 그려도 된다. Node 서버가 하나 늘어난다.
 
+**웹은 노드 A의 컨테이너로 돌린다** (2026.12.11 결정). 공개는 Cloudflare Tunnel이 `eonje-web`으로 보내고, 도메인은 하나다.
+- 페이지를 그리는 서버가 API 옆에 있어야 한다. Next 서버는 페이지마다 API를 부르는데, 같은 compose 네트워크면 `http://backend:8000`으로 바로 붙는다. 외부 호스팅에 두면 그 호출이 인터넷과 터널을 거쳐 집 서버까지 왕복하고, 그 왕복 때문에 API를 밖에 열어야 한다
+- 데이터가 전부 A에 있어 A가 내려가면 어느 쪽이든 서비스가 안 된다. 외부에 두어 얻는 가용성이 없다
+- 배포 경로가 하나로 남는다 (sha 태그의 이미지, compose, 8.3). 서버에 Node와 코드를 두지 않는다
+- 도메인이 하나라 2단계의 로그인(쿠키)에서 CORS와 쿠키 설정이 거의 필요 없다. API는 같은 도메인의 `/v1`이다. 1단계에서는 브라우저가 API를 직접 부르지 않고 Next 서버가 부르는 것을 기본으로 한다
+- 약점과 대응: 집 회선으로 나가는 정적 파일(`/_next/static/`, 이름에 해시가 붙는다)은 Cloudflare가 캐시한다. HTML을 얼마 동안 캐시할지와 A의 메모리 여유는 미결이다 (12장)
+- 페이지를 전부 미리 만들어 정적 파일로 올리는 방법은 쓰지 않는다. 상세 화면의 현재 상태(FR-09)가 10분마다 바뀌어 브라우저가 API를 직접 불러야 하고, 빌드가 API에 닿아야 해서 결국 A에서 빌드하게 된다
+- 되돌리기 쉽다. Next의 `standalone` 이미지는 어디서나 돈다. 옮기게 되면 `web/`은 그대로 두고 API 공개와 배포 경로만 바뀐다
+
+웹 골격 (2026.12.11 결정. 화면보다 먼저, API보다도 먼저 만든다. 11장):
+- **`web/`은 따로 선 Node 프로젝트다** (`web/package.json`, `web/pnpm-lock.yaml`). 패키지 관리자는 pnpm이고 버전은 `package.json`의 `packageManager`에 고정한다. 두 개발 PC, CI, 이미지가 corepack으로 같은 버전을 쓴다. 이미지의 빌드 컨텍스트는 `web/`이라 `eonje/`와 `backend/`가 들어갈 수 없다
+- **`web/`은 API로만 다른 덩어리와 만난다.** DB에 붙지 않고, `eonje`와 `backend`의 코드를 읽지 않는다. 계산(점유율, "부족" 판정)은 API가 하고 웹은 받은 값을 그린다
+- App Router, TypeScript strict. 코드는 `web/src/` 아래에 둔다. 공개 페이지는 서버 컴포넌트로 그린다
+- **환경 변수는 한 파일에서만 읽는다** (`web/src/env.ts`. `eonje/config.py`, `backend/config/settings.py`와 같은 규칙). 골격은 읽는 값이 없다. API 주소가 첫 값이 된다. 브라우저에 내보내는 값(`NEXT_PUBLIC_`)은 빌드할 때 이미지에 박히므로 비밀 값을 넣지 않는다
+- **주소는 둘이다.** `/`(확인용 한 줄)와 `GET /healthz`(`{"status": "ok"}`, API를 부르지 않는다). compose 헬스체크와 CI의 이미지 확인이 쓴다
+- **포트는 3000이다.** 호스트에는 `${WEB_BIND:-127.0.0.1}:3000`으로 연다 (backend의 `BACKEND_BIND`와 같은 방식)
+- **운영에는 아직 띄우지 않는다.** compose 서비스를 프로필 `web` 아래에 두고, 이미지는 CI에서 빌드와 확인만 한다 (GHCR에 올리지 않는다). 띄우는 것은 화면 PR에서 한다
+- 이미지는 Next의 `standalone` 출력으로 만든다. root가 아닌 사용자로 돈다. 개발은 컨테이너 없이 PC에서 개발 서버를 띄운다 (`make web-run`). 컨테이너는 배포될 이미지를 확인할 때만 쓴다 (`make web-up`)
+- **스타일 도구와 지도·차트 라이브러리는 골격에 넣지 않는다.** 화면을 만들 때 디자인과 함께 정한다 (12장)
+- **Next의 사용 통계 전송을 끈다** (`NEXT_TELEMETRY_DISABLED=1`. make 타깃, 이미지, CI). 기본값은 Vercel로 보낸다
+- 프로젝트는 `create-next-app`으로 만들지 않고 파일을 직접 쓴다. 생성기가 넣는 것(스타일 도구, 예제 페이지, 그림 파일)을 지우는 일이 더 많다
+- 검사는 `make web-check` (ESLint, Prettier 확인, 타입 검사, Vitest, 빌드)이고 CI가 같은 것을 돈다
+- 루트 `.gitignore`는 Python용이라 `lib/`와 `build/`를 무시한다. `web/src/lib/` 같은 폴더가 조용히 커밋에서 빠지지 않게 `web/`에 예외를 둔다
+
 **계정(2단계)은 소셜 로그인만 둔다.** 비밀번호를 저장하지 않는다 (FR-50). 첫 번째는 카카오다. 로그인은 Django가 맡고 Next에는 계정을 두지 않는다. 계정이 두 곳에 생기면 모바일 앱이 붙을 때 꼬인다. 각 서비스의 앱 등록에는 서비스 주소와 개인정보 처리방침이 필요하므로 1단계를 공개한 뒤에 한다.
 
 
@@ -999,12 +1023,14 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 1. ~~Django 골격: `backend/`에 프로젝트, 이미지, compose 서비스, CI 검사. 기능은 없다~~ **완료(2026.12.09, 9장)**
 2. ~~마트 테이블: Django 모델과 마이그레이션. Postgres 스키마를 나눌지 여기서 정한다~~ **완료(2026.12.09, 6장 "마트 테이블의 모양", 9장)**
 3. 집계 잡. 둘로 나눈다 (2026.12.09): 마트에 쓰는 경로와 "볼 수 있었던 시간"의 판정이 서로 다른 문제다
-   1. 마트 쓰기 경로 + `copy-dims`: 충전소·충전기 정보를 마트로 복사한다 (6장 "마트에 쓰는 방법")
+   1. ~~마트 쓰기 경로 + `copy-dims`: 충전소·충전기 정보를 마트로 복사한다 (6장 "마트에 쓰는 방법")~~ **완료(2026.12.10, #40)**
    2. `agg_occupancy`: 점유 패턴을 계산해 마트에 쓴다 (6장 "집계 규칙"). 큰 테이블의 교체 방식을 여기서 정한다
 4. 운영에 마트 마이그레이션 적용: `eonje-backend` 이미지를 GHCR에 올리고, 배포 스크립트에 `ensure_schema`·`migrate`를 넣는다. 머지 전에 운영 `.env`에 `DJANGO_SECRET_KEY`를 넣는다. 서비스는 아직 띄우지 않는다 (9장. 2026.12.09에 추가)
 5. 집계 DAG: `ev_aggregate_daily`
 6. API: 충전소 목록과 상세. `eonje-backend`를 운영에 처음 띄운다 (9장)
-7. 화면: Next
+7. 화면: Next. 둘로 나눈다 (2026.12.11)
+   1. 웹 골격: `web/`에 프로젝트, 이미지, compose 서비스, CI 검사. 화면은 없다. API나 데이터에 기대지 않아 순서와 상관없이 먼저 한다 (9장 "웹 골격")
+   2. 화면: 충전소 목록과 상세. API(6번) 뒤에 한다. `eonje-web`을 운영에 처음 띄운다
 8. 공개: 도메인, Tunnel, 방문 측정
 
 ## 12. 미결
@@ -1017,7 +1043,9 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - 운영계정 전환 시점과 요건 (서비스 URL 필요 여부)
 - 공공누리 유형과 출처 표기 문구
 - 도메인 (`eonje.kr` 등 확인)
-- 웹 배포: Next 서버를 A의 컨테이너로 돌리고 Cloudflare Tunnel로 여는 방식 vs 외부 호스팅. 서버에서 그린 페이지를 얼마 동안 캐시할지 (집계가 하루 한 번 바뀐다). API를 같은 도메인의 `/v1`로 둘지 `api.` 서브도메인으로 둘지 (CORS, 쿠키)
+- 웹: 배포 위치는 정했다 (A의 컨테이너, 같은 도메인의 `/v1`. 9장, 2026.12.11). 남은 것은 서버에서 그린 페이지를 얼마 동안 캐시할지(집계가 하루 한 번 바뀌고 현재 상태는 10분마다 바뀐다), Next 서버가 A에서 쓰는 메모리(골격을 띄워서 잰다), 터널이 같은 도메인의 `/v1`을 backend로 나눠 보내는 방법(터널의 경로 규칙인지 Next가 넘겨주는지. 공개할 때 정한다)
+- 웹의 스타일 도구와 지도·차트 라이브러리: 골격에 넣지 않았다. 화면 PR에서 정한다. 지도(FR-01)는 카카오나 네이버의 SDK가 필요하고 서비스 주소를 등록한 키가 있어야 한다
+- 웹 도구의 버전: 2026.12.11의 최신은 Next 16.5, React 19.3, TypeScript 7.0, ESLint 10.16, Vitest 5.1, pnpm 12.28이다 (npm 레지스트리에서 읽음). TypeScript 7과 ESLint 10은 메이저가 바뀐 지 얼마 안 됐다. 서로 맞물리는지 설치해서 확인하고 되는 조합으로 고정한다
 - DAG에 이미지 태그를 전달하는 방식 (Airflow Variable vs DAG 내 상수) — 2단계 CD 설계 때
 - 공식 Airflow 이미지에 git provider 포함 여부 (없으면 얇은 이미지)
 - 오프사이트 백업 대상 (R2 vs B2)
