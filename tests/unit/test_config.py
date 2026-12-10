@@ -688,6 +688,94 @@ def test_non_positive_iceberg_snapshot_retention_is_rejected(
     assert "iceberg_snapshot_retention_days" in str(exc.value)
 
 
+def test_mart_and_fast_charger_defaults_apply_when_unset(api_key_env: str) -> None:
+    # GIVEN no EONJE_MART_* and no EONJE_FAST_CHARGER_MIN_KW
+    # WHEN settings are loaded
+    settings = Settings()  # type: ignore[call-arg]
+
+    # THEN the mart lives in "mart", a lock is awaited for 10 seconds, and 40 kW is fast
+    assert settings.mart_schema == "mart"
+    assert settings.mart_lock_timeout_sec == 10
+    assert settings.fast_charger_min_kw == 40
+
+
+def test_mart_schema_is_read_from_prefixed_env_var(
+    api_key_env: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GIVEN a mart schema shaped like the temporary schema a test creates
+    monkeypatch.setenv("EONJE_MART_SCHEMA", "test_0a1b2c3d4e5f")
+
+    # WHEN settings are loaded
+    settings = Settings()  # type: ignore[call-arg]
+
+    # THEN the schema name is used as given
+    assert settings.mart_schema == "test_0a1b2c3d4e5f"
+
+
+@pytest.mark.parametrize("value", ["mart,public", "mart; DROP", "Mart", "1mart", "mart.x", ""])
+def test_mart_schema_outside_the_name_rule_is_rejected(
+    api_key_env: str, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    # GIVEN a schema value that would change currentSchema/search_path beyond one plain name
+    # (a list, injected SQL, upper case, a leading digit, a qualified name, or nothing)
+    monkeypatch.setenv("EONJE_MART_SCHEMA", value)
+
+    # WHEN / THEN loading fails on the schema field
+    with pytest.raises(ValidationError) as exc:
+        Settings()  # type: ignore[call-arg]
+    assert "mart_schema" in str(exc.value)
+
+
+def test_mart_lock_timeout_is_read_as_seconds(
+    api_key_env: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GIVEN a mart lock timeout of 30 seconds under the EONJE_ prefix
+    monkeypatch.setenv("EONJE_MART_LOCK_TIMEOUT_SEC", "30")
+
+    # WHEN settings are loaded
+    settings = Settings()  # type: ignore[call-arg]
+
+    # THEN the timedelta is 30 seconds
+    assert settings.mart_lock_timeout == timedelta(seconds=30)
+
+
+def test_zero_mart_lock_timeout_is_rejected(
+    api_key_env: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GIVEN a zero lock timeout, which Postgres reads as "wait forever"
+    monkeypatch.setenv("EONJE_MART_LOCK_TIMEOUT_SEC", "0")
+
+    # WHEN / THEN loading fails on the timeout field
+    with pytest.raises(ValidationError) as exc:
+        Settings()  # type: ignore[call-arg]
+    assert "mart_lock_timeout_sec" in str(exc.value)
+
+
+def test_fast_charger_min_kw_is_read_from_prefixed_env_var(
+    api_key_env: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GIVEN a fast-charger threshold of 50 kW under the EONJE_ prefix
+    monkeypatch.setenv("EONJE_FAST_CHARGER_MIN_KW", "50")
+
+    # WHEN settings are loaded
+    settings = Settings()  # type: ignore[call-arg]
+
+    # THEN the threshold follows the override
+    assert settings.fast_charger_min_kw == 50
+
+
+def test_zero_fast_charger_min_kw_is_rejected(
+    api_key_env: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GIVEN a zero threshold, which would make every charger with a known output fast
+    monkeypatch.setenv("EONJE_FAST_CHARGER_MIN_KW", "0")
+
+    # WHEN / THEN loading fails on the threshold field
+    with pytest.raises(ValidationError) as exc:
+        Settings()  # type: ignore[call-arg]
+    assert "fast_charger_min_kw" in str(exc.value)
+
+
 def test_database_url_is_read_from_prefixed_env_var(
     api_key_env: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

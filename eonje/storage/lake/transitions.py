@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from eonje.storage.lake.iceberg import EVT_TRANSITION, OBS_STATUS
 from eonje.storage.lake.merge import insert_missing
-from eonje.storage.lake.spark import jdbc_url
+from eonje.storage.lake.spark import PG_DRIVER, jdbc_url
 from eonje.storage.postgres.charger_state import StateRow
 from eonje.storage.postgres.models import ChargerState
 from eonje.storage.postgres.watermark import Watermark
@@ -23,7 +23,6 @@ if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-_PG_DRIVER = "org.postgresql.Driver"
 _FETCH_SIZE = "10000"
 
 
@@ -58,7 +57,7 @@ def read_state(spark: SparkSession, database_url: str) -> DataFrame:
     properties = {
         "user": user,
         "password": password,
-        "driver": _PG_DRIVER,
+        "driver": PG_DRIVER,
         "fetchsize": _FETCH_SIZE,
     }
     state = spark.read.jdbc(url, ChargerState.__tablename__, properties=properties)

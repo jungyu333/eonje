@@ -115,6 +115,7 @@ eonje/
       observations.py     # 원본 run(delta·full) → stg.obs_status. 묶음마다 변환 → MERGE → 워터마크
       transitions.py      # stg.obs_status → core.evt_transition, charger_state. 날짜 묶음마다 전이 MERGE → 상태·워터마크 반영
       sessions.py         # core.evt_transition → core.fact_session. 날짜 묶음마다 열린 세션 읽기 → 세션 MERGE → 워터마크
+      mart_dims.py        # 차원의 현재 버전 → mart.station·mart.charger. 행 고르기 → 스테이징 쓰기 → 한 트랜잭션으로 교체. 워터마크 없음. 스테이징 쓰기와 교체는 주입받는다
     storage/              # 저장소마다 하위 패키지 하나 (2026.11.05 정리)
       postgres/
         models.py         # SQLAlchemy ORM 모델 (파이프라인 테이블의 단일 출처. Alembic autogenerate 대상. 마트는 backend/mart/models.py)
@@ -123,6 +124,7 @@ eonje/
         watermark.py      # 변환 워터마크 읽기·올리기 (뒤로 가지 않는다)
         charger_state.py  # charger_state 반영: 임시 테이블에 COPY → 더 새로운 관측만 INSERT ... ON CONFLICT
         lock.py           # advisory lock (같은 잡의 동시 실행 방지)
+        mart.py           # 마트 테이블 통째 교체: 스테이징 → 대상을 한 트랜잭션으로 (비우기, INSERT ... SELECT, 스테이징 삭제). 빈 스테이징이면 건드리지 않는다
       raw/                # 원본 (SeaweedFS Parquet) — pyarrow + s3fs
         fs.py             # S3 파일시스템, 접속 키 확인
         paths.py          # 원본 경로 규칙 (run 단위 prefix, 페이지·manifest 경로)
@@ -138,6 +140,7 @@ eonje/
         maintenance.py    # Iceberg 유지보수 프로시저 호출: 합치기, 스냅샷 만료, 고아 파일 삭제
         transitions.py    # 전이 계산의 읽기·쓰기: 구간의 관측 고르기, 날짜별 워터마크, charger_state 읽기(JDBC), 전이 MERGE
         sessions.py       # 세션 적재의 읽기·쓰기: 구간의 전이 고르기, 열린 세션 읽기, 세션 MERGE
+        mart.py           # 마트 복사의 읽기·쓰기: 차원 읽기, 마트 스키마의 스테이징 테이블에 JDBC로 쓰기 (대상 테이블은 건드리지 않는다)
     transform/            # 순수 함수. Spark DataFrame in → DataFrame out. I/O 없음
       dims.py             # 마스터 필드 → 차원 행(충전소·충전기: 내부 어휘, 타입, row_hash), SCD2 비교·갱신 행 생성
       dates.py            # 기간 + 공휴일 → dim_date 행 (요일·주말·공휴일). Spark를 쓰지 않는 순수 파이썬
@@ -145,6 +148,7 @@ eonje/
       observations.py     # API 어휘 → 내부 어휘, 타입 변환, run 안 중복 제거 (observed_at = run의 collected_at)
       transitions.py      # charger_state보다 새로운 관측을 시간순으로 비교 → 전이 행, 새 상태 (마스터에서 찾은 전이는 reconciled)
       sessions.py         # 열린 세션 + 새 전이 → 세션 행 (3으로 들어오면 열고 나가면 닫는다)
+      mart_dims.py        # 차원의 현재 버전 → 마트의 충전소·충전기 행 (서빙 지역만, 급속/완속 계산). 마트에 넣는 컬럼 목록을 가진다
       aggregate.py        # 점유·비정상·품질 지표
     codes/                # 코드표 (버전별 YAML) + 로더
   backend/                # Django + DRF. 서빙 테이블(마트)의 주인: 모델·마이그레이션. 파이프라인 테이블은 읽기만 한다. eonje 패키지와 서로 import하지 않고 Postgres 테이블로만 만난다
@@ -475,7 +479,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 | `ops.quality_metrics` | `metric, at` | 추가만 | 결측 구간, 불일치 비율, 미지 코드 수, 페이징 드리프트 |
 | `mart.agg_occupancy_hourly` | `stat_id, charger_id, dow, hour` | 하루 한 번 전체 재계산 | 최근 N주(기본 4)의 요일×시간 칸마다: 점유된 시간(`occupied_seconds`), 볼 수 있었던 시간(`observable_seconds`), 볼 수 있었던 주 수(`observable_weeks`), 세션 수(`session_count`), 평균 세션 길이(`avg_session_seconds`, 세션이 없으면 NULL). 점유율 = 점유된 시간 ÷ 볼 수 있었던 시간 (저장하지 않는다) |
 | `mart.agg_station_hourly` | `stat_id, dow, hour` | 하루 한 번 전체 재계산 | 충전소 단위 (충전기의 시간을 합산해서 나눈다. 충전기 점유율의 평균이 아니다) |
-| `mart.station`·`mart.charger` | `stat_id` / `stat_id, charger_id` | 하루 한 번 통째로 교체 | 서빙하는 지역의 충전소·충전기 정보 (이름, 주소, 좌표, 운영기관, 타입, 출력). 차원(`core.dim_*`)의 현재 버전을 복사한 것이다. API는 Postgres만 읽는데 차원은 Iceberg에 있어서 둔다 |
+| `mart.station`·`mart.charger` | `stat_id` / `stat_id, charger_id` | 하루 한 번 통째로 교체 (잡 `copy-dims`) | 서빙하는 지역의 충전소·충전기 정보 (이름, 주소, 좌표, 운영기관, 타입, 출력, 급속/완속). 차원(`core.dim_*`)의 현재 버전을 복사한 것이다. API는 Postgres만 읽는데 차원은 Iceberg에 있어서 둔다 |
 | `mart.agg_abnormal` | `stat_id, charger_id` | 하루 한 번 재계산 | 비정상 상태(1·4·5·9) 시작 시각, 지속 일수 |
 | `mart.pred_*` | 대상별 | 매시 재계산 | 배치 추론 결과. API는 이 테이블만 읽음 (9단계) |
 | `ops.ml_model` | `name, version` | 추가 | 모델 파일 경로(SeaweedFS), 학습 구간, 정확도, 운영 버전 여부 (9단계) |
@@ -493,7 +497,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 - **테이블 이름과 컬럼이 `eonje/`와 `backend/`가 만나는 유일한 지점이다.** 그래서 이름을 모델의 `db_table`로 고정한다 (Django의 기본 이름은 `mart_station`처럼 앱 이름이 붙는다). 컬럼 이름은 DW의 내부 이름(`stat_id`, `charger_id`, `stat_nm`…)을 그대로 쓴다. Spark가 차원을 복사할 때 이름을 바꾸지 않는다
 - **코드 값은 받은 그대로 둔다** (`kind`, `chger_type`, `parking_free`의 `Y`/`N`). 뜻은 응답을 만들 때 붙인다. 문자 컬럼은 길이 제한이 없는 `text`다. 모르는 코드나 긴 값이 와도 쓰기가 실패하지 않는다
 - `station`: 키는 `stat_id`. 이름·주소(`stat_nm`, `addr`, `addr_detail`, `location`), 좌표(`lat`, `lng`), 지역·시설(`zcode`, `zscode`, `kind`, `kind_detail`), 운영기관(`busi_id`, `busi_nm`, `busi_call`), 이용 조건(`use_time`, `parking_free`, `limit_yn`, `limit_detail`, `note`). 키 말고는 NULL을 허용한다. `zscode`와 `kind`에 인덱스. 차원에서 뺀 것: `bnm`, `traffic_yn`, SCD2 컬럼 (요구사항에 쓰는 곳이 없다)
-- `charger`: `(stat_id, charger_id)`가 유일. `chger_type`, `output_kw`, `method`, `floor_type`, `floor_num`, `del_yn`. 차원에서 뺀 것: `power_type`, `maker`, `install_year`, `del_detail`
+- `charger`: `(stat_id, charger_id)`가 유일. `chger_type`, `output_kw`, `method`, `floor_type`, `floor_num`, `del_yn`, 그리고 출력에서 계산한 `speed`(`fast`/`slow`/NULL, 아래 "`copy-dims` 규칙"). 차원에서 뺀 것: `power_type`, `maker`, `install_year`, `del_detail`
 - 집계 둘: `dow`는 1=월 … 7=일(`core.dim_date.day_of_week`와 같은 ISO), `hour`는 KST 0~23. 범위는 DB의 체크 제약으로 막는다. 초와 건수는 0 이상이다
 - **키는 대리 키(`id`) + 자연 키의 유니크 제약이다** (`station`만 `stat_id`가 기본 키). Django 5.2의 복합 기본 키는 관리 화면이 지원하지 않는다. `id`는 테이블을 교체할 때마다 바뀌므로 밖으로 내보내지 않는다. 주소에는 `stat_id`·`charger_id`를 쓴다
 - **테이블 사이에 DB 외래 키 제약을 두지 않는다.** `stat_id`는 Django에서 `station`으로 가는 관계로 선언하되 `db_constraint=False`다. ORM의 조인은 그대로 쓰고, 집계 잡이 테이블을 통째로 교체할 때 순서와 `TRUNCATE`가 제약에 걸리지 않는다. 없는 충전소를 가리키는 행을 DB가 막아 주지 않으므로, 차원의 현재 버전과 조인해서 쓰는 집계 잡이 그 일관성을 맡는다 (아래 "마트 규칙")
@@ -512,6 +516,61 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 - **긴 세션은 그대로 넣는다.** 완속 세션의 4.9%가 하루를 넘는데 실제 점유인지 가릴 수 없다. 임의로 자르지 않는다. 화면에 점유 기준임을 밝힌다
 - **패턴은 하루 한 번 다시 계산한다.** 4주 평균은 한 시간 사이에 거의 바뀌지 않는다. "지금 상태"(FR-08·09)는 집계가 아니라 `charger_state`에서 읽는다 (10분마다 갱신)
 - **"부족"은 볼 수 있었던 주 수로 정한다** (기본 2주 미만, 설정값). 2주는 근거 없이 고른 출발값이다. 실제 히트맵을 보고 고친다 (12장)
+
+**마트에 쓰는 방법 (2026.12.09 결정, 구현은 `copy-dims`부터).**
+- **Spark는 스테이징 테이블에만 쓰고, 교체는 드라이버가 한 트랜잭션으로 한다.** Spark가 JDBC로 스테이징 테이블(`<테이블>__stg`)을 새로 만들어 쓴다. 그 뒤 드라이버가 접속 하나로 `TRUNCATE 대상` → `INSERT INTO 대상 (컬럼들) SELECT 컬럼들 FROM 스테이징` → 스테이징 삭제를 한 트랜잭션에 한다. 중간에 실패하면 마트는 이전 내용 그대로다. Spark의 JDBC 쓰기는 파티션마다 따로 커밋하므로, 대상 테이블에 바로 쓰면 반만 바뀐 테이블이 조회에 보인다
+- `id`는 `INSERT`의 컬럼 목록에 넣지 않는다. DB가 채운다. 스테이징 테이블에는 `id`가 없다
+- 한 잡이 쓰는 테이블은 같은 트랜잭션에서 함께 바꾼다 (`station`과 `charger`). 조회가 새 충전소와 옛 충전기를 같이 보지 않는다
+- **마트 스키마는 설정값이다** (`EONJE_MART_SCHEMA`, 기본 `mart`). Spark의 JDBC 주소(`currentSchema`)와 드라이버 접속의 `search_path`에 이 값을 준다. SQL의 테이블 이름에는 스키마를 붙이지 않는다 (파이프라인 테이블과 같은 규칙). 테스트는 이 값을 임시 스키마로 돌린다
+- **교체 트랜잭션에 `lock_timeout`을 건다** (`EONJE_MART_LOCK_TIMEOUT_SEC`). `TRUNCATE`는 진행 중인 조회가 끝나기를 기다리고, 그동안 새로 들어온 조회는 모두 그 뒤에 줄을 선다. 오래 걸리는 조회 하나가 조회 API 전체를 멈출 수 있다. 시간 안에 잠금을 얻지 못하면 잡이 실패하고 마트는 어제 내용으로 남는다
+- **빈 결과로는 교체하지 않는다.** 쓸 행이 0이면 잡이 실패하고 마트를 그대로 둔다. 차원이 비었거나 지역 설정이 틀렸을 때 서빙 테이블을 비우지 않기 위해서다
+- 테스트의 한계: `tests/db`의 임시 스키마에는 Alembic만 적용되어 마트 테이블이 없다. 픽스처가 대상 테이블을 직접 만든다 (`eonje/`는 `backend/`를 import할 수 없다). Django 모델과 어긋나도 테스트는 알지 못하므로, 실제 `mart`에 쓰는 개발 실행이 그 확인을 맡는다. Spark가 JDBC로 스테이징에 쓰는 부분은 어느 하네스에도 걸리지 않는다 (Spark 테스트에는 Postgres가 없고 DB 테스트에는 Spark가 없다)
+
+교체 방식을 잰 값 (2026.12.09, 개발 PC에서 측정. Postgres 16.13, `agg_occupancy_hourly`와 같은 컬럼·제약의 테이블, 서울 충전기 76,005대 × 168칸 = 12,768,840행. 교체하는 동안 다른 접속이 충전소 하나를 50ms마다 조회했다):
+
+| | `TRUNCATE` + `INSERT` | `DELETE` + `INSERT` |
+|---|---|---|
+| 전체 시간 | 61.5초 | 145.3초 |
+| 조회가 기다린 최대 시간 | 61.0초 | 0초 (2,403회 조회) |
+| 빈 결과를 본 조회 | 없음 | 없음 |
+| 교체 뒤 테이블 크기 | 1,930MB | 3,859MB |
+
+- `TRUNCATE`는 커밋까지 조회를 막는다. `TRUNCATE` 자체는 0.24초였고 나머지는 `INSERT`다. 제약이 있는 테이블에 넣는 속도는 초당 약 21만 행이다 (첫 적재 58.8초에서 계산)
+- **`station`·`charger`는 `TRUNCATE` + `INSERT`로 한다.** 큰 쪽이 7만 6천 행이라 같은 속도면 0.4초쯤 막는다고 계산했고, 실제 교체에서 조회가 기다린 최대 시간은 0.39초였다 (아래 "행이 있는 차원으로 돌린 결과")
+- 큰 집계 테이블의 방식은 집계 잡 PR에서 정한다 (12장). 비우는 방식은 교체 함수 한 곳에만 둔다
+- `DELETE` 뒤의 `VACUUM`은 `could not resize shared memory segment ... No space left on device`로 실패했다. 디스크가 아니라 컨테이너의 `/dev/shm`(Docker 기본 64MB)이 모자란 것으로 본다 (요청 67,128,704바이트, compose의 postgres에 `shm_size`가 없다). 그래서 `DELETE`를 되풀이했을 때의 크기는 재지 못했다 (12장)
+
+`copy-dims`의 첫 실행에서 확인한 것 (2026.12.10, 차원이 비어 있는 개발 PC에서 `make copy-dims`. 수집과 적재를 한 번도 하지 않은 DB다):
+- **빈 차원에서는 멈추고 마트를 건드리지 않는다.** 잡이 `EmptyStagingError: station__stg is empty: station is left unchanged`로 끝났고 종료 코드는 1이다. `mart.station`은 0행 그대로였다 (실행 뒤 조회)
+- **Spark는 `currentSchema=mart` 접속으로 스테이징 테이블을 `mart`에 만든다.** `mart.station__stg`와 `mart.charger__stg`가 생겼고 `public`에는 생기지 않았다 (조회해서 확인)
+- Spark가 정한 스테이징의 컬럼 타입은 문자가 `text`, `output_kw`가 `integer`다. 대상 테이블과 같다 (`information_schema`에서 읽음)
+- 실패한 실행은 빈 스테이징 테이블 둘을 남긴다. 교체 단계에 가지 못해 지우는 문장이 돌지 않기 때문이다. 다음 실행이 덮어쓰므로 그대로 둔다
+- 행이 있는 실행은 이 실행으로는 보지 못했다. 아래에서 따로 돌렸다
+
+`copy-dims`를 행이 있는 차원으로 돌린 결과 (2026.12.10, 2026.11.12의 마스터까지 적재된 개발 PC에서 `make copy-dims` 세 번. `EONJE_SERVE_ZCODES=["11"]`):
+- **넣은 행은 충전소 13,077곳, 충전기 76,390대다** (잡 로그 `mart dims replaced`). 두 번째 실행도 같은 수였다. 4장의 서울 76,005대는 다른 날 API로 센 값이다
+- 충전소는 모두 `zcode = 11`이고 `stat_id`가 겹치지 않는다. 충전소가 없는 충전기도, 충전기가 없는 충전소도 0건이다 (실행 뒤 조회)
+- **급속/완속**: `fast` 5,782대(40~400kW), `slow` 70,600대(3~30kW), NULL 8대(출력을 모른다). 삭제 표시(`del_yn = 'Y'`)인 755대도 들어 있다 (조회)
+- `id`는 두 번째 실행 뒤 76,391~152,780이다. 교체할 때마다 새 번호를 받는다. 스테이징 테이블은 남지 않았고 `public`에 생긴 테이블도 없다 (조회)
+- 걸린 시간은 Spark가 뜬 뒤 교체 로그까지 약 10초다 (잡 로그의 시각에서 읽음. 두 실행 모두). 테이블 크기는 `station` 5.2MB, `charger` 10MB다 (조회)
+- **교체가 조회를 막은 시간은 최대 0.39초다** (측정). 세 번째 실행 동안 다른 접속이 충전소 하나의 `station`·`charger` 행을 50ms마다 읽었다. 786회 중 가장 오래 걸린 조회가 0.394초였고, 행 수가 다르게 보인 조회(빈 결과 포함)는 없었다. 계산값 0.4초와 같다
+
+**`copy-dims` 규칙 (2026.12.09 결정).** 차원의 현재 버전을 `mart.station`·`mart.charger`로 복사한다. 집계는 하지 않는다.
+- 대상: `is_current`인 충전소 중 `zcode`가 `EONJE_SERVE_ZCODES`에 있는 것과, 그 충전소의 `is_current`인 충전기. 목록이 비어 있으면 잡이 실패한다 (빈 목록을 전국으로 읽으면 설정이 빠졌을 때 52만 행을 조용히 복사한다)
+- 충전기는 복사되는 충전소의 것만 넣는다. 마트에는 외래 키 제약이 없어 잡이 이 일관성을 맡는다. 그래서 고른 충전소를 한 번만 계산해 고정하고(`freeze`), 스테이징에 쓸 때와 충전기를 고를 때 같은 결과를 쓴다. 고정하지 않으면 두 번의 Spark 작업이 차원을 따로 읽어, 그 사이에 `load-dims`가 커밋하면 마트에 없는 충전소의 충전기가 들어갈 수 있다 (리뷰에서 지적, 2026.12.10. 그 상황을 재현해 보지는 않았다)
+- 삭제 표시(`del_yn = 'Y'`)는 거르지 않고 그대로 복사한다
+- **급속/완속(`speed`)은 출력으로 나눈다.** `output_kw`가 40 이상이면 `fast`, 40 미만이면 `slow`, NULL이면 NULL. 기준값은 설정이다 (`EONJE_FAST_CHARGER_MIN_KW`, 기본 40). 근거는 환경친화적 자동차의 개발 및 보급 촉진에 관한 법률 시행령 제18조의7이다. 7장 "검증"에서 쓴 구분(11kW 이하 / 12~49kW / 50kW 이상)과 경계가 다르다. 출력을 모르는 충전기는 전국 57대였다 (7장 "검증")
+- `chger_type` 코드표(커넥터 이름)는 쓰지 않는다. 조회 API에서 커넥터 이름을 보여 줄 때 다룬다. `eonje/codes/`는 아직 비어 있다
+- 실행은 하루 한 번이다 (차원이 하루 한 번 바뀐다). 스케줄은 `ev_aggregate_daily`에서 붙인다 (11장). 통째로 교체하므로 몇 번 돌려도 결과가 같다
+
+**집계 규칙 (2026.12.09 결정, 구현은 집계 잡 PR).**
+- **볼 수 있었던 시간은 완료된 변경분 run이 있는 10분 구간이다.** 출처는 원본의 manifest다. `observable_seconds` = 본 구간 수 × 600초. 예산 상한으로 잘린 run은 일부 충전기를 놓쳤으므로 세지 않는다. 마스터만 있고 변경분이 빠진 시간도 세지 않는다 (마스터는 한 시점의 값이라 길이가 없다)
+- 점유된 시간(분자)도 볼 수 있었던 구간 안의 것만 센다. 점유율이 1을 넘지 않는다
+- 충전기가 차원에 처음 나타나기 전의 시간은 그 충전기의 볼 수 있었던 시간에서 뺀다
+- `observable_weeks`는 그 칸을 절반(1,800초, 설정값) 이상 본 주만 센다
+- 감수하는 것: run이 빠진 동안 바뀐 충전기는 다음 변화나 다음 마스터까지(최대 하루) 틀린 상태로 계산된다. 빠진 구간 수를 잡 로그에 남겨 실제 크기를 보고 더 엄격하게 할지 정한다 (12장)
+- **집계 기간은 한 행짜리 테이블 `agg_period`에 적는다** (FR-10): 기간의 시작과 끝, 주 수, 계산 시각, 그리고 계산에 쓴 "부족" 기준값. API가 같은 값을 읽는다. 집계 테이블과 같은 트랜잭션에서 바꾼다
+- 충전소의 급속/완속별 히트맵(FR-13)은 집계 테이블을 늘리지 않는다. API가 `agg_occupancy_hourly`와 `charger.speed`를 조인해 시간을 합산한다
 
 ## 7. DAG 구성
 
@@ -649,11 +708,11 @@ KST 03:11 (cron `11 18 * * *`, UTC). 한도가 리셋된 직후라 예산이 넉
 초안은 매시간이었다. 패턴이 4주 평균이라 하루 한 번으로 바꿨다 (2026.12.08, 6장 "마트 규칙"). 시각과 세부는 구현하면서 정한다.
 
 1. `agg_occupancy` (S) — `core.fact_session` + 차원의 현재 버전 → `mart.agg_occupancy_hourly`·`agg_station_hourly`. 어제까지의 최근 N주를 통째로 다시 계산한다. **변환 워터마크(`derive_transitions`·`upsert_sessions` 중 이른 쪽)가 어제의 끝을 지난 뒤에만 돈다.** 아직 변환되지 않은 구간을 "비어 있음"으로 세지 않기 위해서다
-2. `copy_dims` (S) — 서빙 지역의 충전소·충전기 정보를 `mart.station`·`mart.charger`로 복사
+2. `copy_dims` (S) — 서빙 지역의 충전소·충전기 정보를 `mart.station`·`mart.charger`로 복사 (잡 `copy-dims`, 6장 "`copy-dims` 규칙")
 3. `agg_abnormal` (S) — `mart.agg_abnormal` 갱신. 기준이 "3일 이상 지속"이라 하루 한 번으로 충분하다
 4. `quality_metrics` (S) — 결측 구간, 불일치 비율, 미지 코드 수, 페이징 드리프트 → `ops.quality_metrics`
 
-"볼 수 있었던 시간"을 무엇으로 판정할지는 아직 정하지 않았다 (12장). 수집 run이 있었던 10분 구간을 세는 방향이다.
+"볼 수 있었던 시간"은 완료된 변경분 run이 있는 10분 구간으로 판정한다 (2026.12.09 결정, 6장 "집계 규칙"). 구현은 집계 잡 PR이다.
 
 ### `lake_maintenance_daily` (1일 1회, 04:30 KST 무렵)
 
@@ -839,7 +898,7 @@ compose로 시작하고 B 추가 시 k3s를 다시 검토한다 (2026.10.22 결�
 ### 8.7 용량과 설정
 
 - 용량 추정: 변경분 10분당 ~14k행 × 144 ≈ 200만 행/일(관측). Parquet 압축 시 수십 MB/일. 관측·팩트는 Iceberg(날짜 파티션)에 쌓여 Postgres 크기와 무관하고, Postgres에는 마트·현재 상태·운영 테이블만 남는다
-- 설정값 (`EONJE_` 접두 환경변수, `config.py`): `EONJE_API_DAILY_LIMIT=1000`, `EONJE_STATUS_INTERVAL_MIN=10`, `EONJE_STATUS_PERIOD_MIN=10`, `EONJE_SERVE_ZCODES=["11"]`, `EONJE_PAGE_SIZE=9999`, `EONJE_RAW_BUCKET=eonje-raw`, `EONJE_WAREHOUSE_BUCKET=eonje-warehouse`, `EONJE_ICEBERG_SNAPSHOT_RETENTION_DAYS=3`(스냅샷 보존 기간, 7장 `lake_maintenance_daily`), `EONJE_COLLECT_TIMEOUT_MIN=5`(상태 변경분 수집 태스크의 `execution_timeout`. 1페이지 최악 30초 × 3회 + 백오프를 넘게), `EONJE_MASTER_TIMEOUT_MIN=20`(마스터 수집 태스크의 `execution_timeout`. 이 둘은 변환 잡도 읽어서, 지연 허용치에 더해 run의 완료가 확정되는 시간을 계산한다, 7장), `EONJE_FETCH_MAX_LAG_MIN`, `EONJE_MASTER_MAX_LAG_MIN=60`, `EONJE_MASTER_MIN_ROW_RATIO=0.9`(마스터 run의 행 수가 현재 충전기 수의 이 비율보다 적으면 차원에 반영하지 않는다, 7장), `EONJE_DIM_DATE_FIRST_YEAR=2026`(날짜 차원이 시작하는 해), `EONJE_HOLIDAY_API_BASE_URL`(특일 정보 API, 4장), `EONJE_SPARK_MASTER`, `EONJE_IMAGE_TAG`. Iceberg JDBC 카탈로그는 `EONJE_DATABASE_URL`의 `eonje` DB를 쓰고 스키마 이름(`iceberg`)과 Spark 카탈로그 이름(`lake`)은 코드 상수
+- 설정값 (`EONJE_` 접두 환경변수, `config.py`): `EONJE_API_DAILY_LIMIT=1000`, `EONJE_STATUS_INTERVAL_MIN=10`, `EONJE_STATUS_PERIOD_MIN=10`, `EONJE_SERVE_ZCODES=["11"]`, `EONJE_PAGE_SIZE=9999`, `EONJE_RAW_BUCKET=eonje-raw`, `EONJE_WAREHOUSE_BUCKET=eonje-warehouse`, `EONJE_ICEBERG_SNAPSHOT_RETENTION_DAYS=3`(스냅샷 보존 기간, 7장 `lake_maintenance_daily`), `EONJE_COLLECT_TIMEOUT_MIN=5`(상태 변경분 수집 태스크의 `execution_timeout`. 1페이지 최악 30초 × 3회 + 백오프를 넘게), `EONJE_MASTER_TIMEOUT_MIN=20`(마스터 수집 태스크의 `execution_timeout`. 이 둘은 변환 잡도 읽어서, 지연 허용치에 더해 run의 완료가 확정되는 시간을 계산한다, 7장), `EONJE_FETCH_MAX_LAG_MIN`, `EONJE_MASTER_MAX_LAG_MIN=60`, `EONJE_MASTER_MIN_ROW_RATIO=0.9`(마스터 run의 행 수가 현재 충전기 수의 이 비율보다 적으면 차원에 반영하지 않는다, 7장), `EONJE_DIM_DATE_FIRST_YEAR=2026`(날짜 차원이 시작하는 해), `EONJE_HOLIDAY_API_BASE_URL`(특일 정보 API, 4장), `EONJE_MART_SCHEMA=mart`(마트 테이블이 있는 스키마. Django가 테이블을 만드는 곳과 같아야 한다, 6장), `EONJE_MART_LOCK_TIMEOUT_SEC=10`(마트 교체가 테이블 잠금을 기다리는 최대 시간. 10초는 근거 없이 고른 출발값이다, 6장), `EONJE_FAST_CHARGER_MIN_KW=40`(이 출력 이상이면 급속, 6장 "`copy-dims` 규칙"), `EONJE_SPARK_MASTER`, `EONJE_IMAGE_TAG`. Iceberg JDBC 카탈로그는 `EONJE_DATABASE_URL`의 `eonje` DB를 쓰고 스키마 이름(`iceberg`)과 Spark 카탈로그 이름(`lake`)은 코드 상수
 - 시크릿: 서비스 키는 노드 `.env` → 태스크 컨테이너 환경변수로 주입. 레포에 넣지 않음
 
 ## 9. 서빙 (초안)
@@ -939,7 +998,9 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 
 1. ~~Django 골격: `backend/`에 프로젝트, 이미지, compose 서비스, CI 검사. 기능은 없다~~ **완료(2026.12.09, 9장)**
 2. ~~마트 테이블: Django 모델과 마이그레이션. Postgres 스키마를 나눌지 여기서 정한다~~ **완료(2026.12.09, 6장 "마트 테이블의 모양", 9장)**
-3. 집계 잡: 점유 패턴을 계산해 마트에 쓴다. "볼 수 있었던 시간"의 판정을 여기서 정한다
+3. 집계 잡. 둘로 나눈다 (2026.12.09): 마트에 쓰는 경로와 "볼 수 있었던 시간"의 판정이 서로 다른 문제다
+   1. 마트 쓰기 경로 + `copy-dims`: 충전소·충전기 정보를 마트로 복사한다 (6장 "마트에 쓰는 방법")
+   2. `agg_occupancy`: 점유 패턴을 계산해 마트에 쓴다 (6장 "집계 규칙"). 큰 테이블의 교체 방식을 여기서 정한다
 4. 운영에 마트 마이그레이션 적용: `eonje-backend` 이미지를 GHCR에 올리고, 배포 스크립트에 `ensure_schema`·`migrate`를 넣는다. 머지 전에 운영 `.env`에 `DJANGO_SECRET_KEY`를 넣는다. 서비스는 아직 띄우지 않는다 (9장. 2026.12.09에 추가)
 5. 집계 DAG: `ev_aggregate_daily`
 6. API: 충전소 목록과 상세. `eonje-backend`를 운영에 처음 띄운다 (9장)
@@ -968,16 +1029,15 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - 충전 시각 컬럼(`now_ts`·`last_te`에서 온 충전 시작·종료): 점유와 충전의 차이를 보려면 필요하다 (완충 후 방치, FR-47). `last_te`가 낡아 보였던 것은 끝난 충전이 필드에 늦게 나타나는 기관이 많아서다 (4장). 기관별로 필드의 뜻을 분류한 뒤에 한다
 - 점유의 끝이 충전의 끝보다 한참 늦은 것(그 밖 기관 95% 값 735분)이 방치인지 보고 지연인지. 충전기 종류(완속·급속)별로 나눠 보면 가려진다 → 나눠 봤다 (2026.12.08, 7장 "검증"): 점유 시간 중간값이 완속 562분, 급속 35분이다. 긴 점유는 완속에서 나온다. 방치라는 해석과 맞지만 보고 지연을 배제한 것은 아니다
 - 마스터에 한 번도 나오지 않는 충전기 1,935대가 무엇인지 (새로 생긴 것, 삭제된 것, 두 API 사이의 불일치). 집계에서는 빠진다 (6장 "마트 규칙"). 세션 테이블에는 닫히지 않는 세션으로 계속 쌓인다 (7장 "검증")
-- "볼 수 있었던 시간"의 판정: 수집 run이 있었던 10분 구간을 세는 방향. 한 시간 중 몇 개가 있어야 그 시간을 봤다고 할지, 마스터만 있고 변경분이 빠진 시간을 어떻게 볼지. 집계 잡을 만들 때 정한다 (7장)
+- "볼 수 있었던 시간": 판정은 정했다 (완료된 변경분 run이 있는 10분 구간, 6장 "집계 규칙"). 남은 것은 run이 빠진 뒤의 처리다. 빠진 동안 바뀐 충전기는 다음 변화나 다음 마스터까지 틀린 상태로 계산된다. 빠진 구간이 실제로 얼마나 되는지 집계 잡의 로그로 보고, 그 뒤 구간까지 "모름"으로 볼지 정한다
 - "부족" 기준(볼 수 있었던 주 2주 미만)과 집계 기간(4주)의 값: 실제 히트맵을 보고 고친다 (6장)
 - backend의 `manage.py check --deploy` 경고 6건 (CSRF·clickjacking 미들웨어, HSTS, SSL 리다이렉트, 짧은 비밀 키, 빈 `ALLOWED_HOSTS`): 세션과 폼이 없는 골격이라 넣지 않았다. 관리 화면을 넣을 때와 공개할 때 정한다. HTTPS는 Cloudflare가 끝내므로 리다이렉트·HSTS를 어느 쪽에 둘지도 그때 (9장)
 - backend의 `TIME_ZONE`: 지금은 `UTC`다. API 응답의 시각 표기(UTC인지 KST인지)는 조회 API를 만들 때 정한다
 - backend만 바뀐 PR에서도 루트 `check` 잡이 돈다 (`python` 필터가 `**/*.py`). 틀린 동작은 아니고 몇 분이 더 든다. 거슬리면 필터에서 `backend/`를 뺀다 (8.3)
 - 파이프라인 테이블을 `ops` 스키마로 옮길지: 마트만 `mart`로 나눴고 파이프라인 테이블은 `public`에 남겼다 (6장, 2026.12.09). 옮기려면 모델에 스키마 이름, 운영 테이블 이동, DB 테스트 하네스 수정이 함께 든다. 옮길 이유가 생기기 전에는 하지 않는다
 - Django의 `auth`·`admin` 테이블을 어느 스키마에 둘지: 지금 접속(`search_path=mart,public`)이면 `mart`에 생긴다. 관리 화면이나 계정을 넣을 때 접속을 하나 더 둘지 정한다 (9장)
-- 집계 기간을 어디에 적을지 (FR-10 "집계 기간을 화면에 표시"): 마트의 행마다 넣으면 같은 값이 칸 수만큼 반복된다. 집계 잡이 무엇을 쓰는지 정해지는 PR에서 작은 테이블로 둘지 정한다 (6장)
-- 급속/완속 구분을 마트에 어떻게 둘지 (FR-01·13): `chger_type` 코드에서 나오는 값이고 코드표는 `eonje/codes/`에 있다. backend는 `eonje`를 import할 수 없으므로 Spark가 계산해 마트에 써야 한다. 집계 잡 PR에서 컬럼을 더한다
-- Spark가 JDBC로 마트에 쓰는 방법은 아직 해 보지 않았다: 자동 증가 `id`를 비워 두고 넣는 것, 통째 교체를 한 트랜잭션으로 하는 것(스테이징 테이블 → `TRUNCATE` + `INSERT`), 교체 중의 조회. 그리고 테이블을 어떻게 가리킬지: 파이프라인 접속의 `search_path`는 기본값(`public`)이라 `station`을 스키마 없이 쓰면 `mart.station`이 아니다. `mart.`를 설정값으로 붙이거나 접속을 `currentSchema=mart`로 열어야 하고, `tests/db` 하네스(임시 스키마 하나만 본다)에서 어떻게 시험할지도 같이 정해야 한다 (리뷰에서 지적, 2026.12.09). 집계 잡 PR에서 확인한다
+- 큰 집계 테이블의 교체 방식: `TRUNCATE` + `INSERT`는 1,277만 행에서 조회를 61초 막고, `DELETE` + `INSERT`는 막지 않지만 145초가 걸리고 테이블이 2배가 된다 (6장 "마트에 쓰는 방법"). 정하기 전에 잴 것: `DELETE`를 날마다 되풀이했을 때 크기가 2배에서 멈추는지, 새 테이블에 넣고 이름을 바꿔 교체하는 방법(조회를 막지 않고 크기도 늘지 않지만 Django가 만든 인덱스·제약 이름을 파이프라인이 다시 맞춰야 한다). 집계 잡 PR에서 정한다
+- postgres 컨테이너의 `/dev/shm`: Docker 기본값 64MB라 1,277만 행 테이블의 수동 `VACUUM`이 `could not resize shared memory segment`로 실패했다 (2026.12.09, 개발 PC). 운영 compose도 같은 설정이다. 병렬 쿼리도 같은 오류를 낼 수 있다. `shm_size`를 얼마로 둘지 정해 따로 고친다
 - 파이프라인 테이블을 읽는 backend 코드의 테스트: 테스트의 `search_path`에 `public`이 없어 그 테이블이 보이지 않는다. 임시 스키마 안에 테스트용으로 만들어 줘야 한다. 조회 API를 만들 때 정한다 (9장)
 - 유지보수로 줄어든 디스크: 세션의 옛 버전과 합치기 전 파일은 3일이 지나야 지워진다. 2026.12.10 이후 실행 뒤에 디스크와 SeaweedFS 용량을 재서 "3일을 남기면 옛 버전이 약 7.5GB"라는 계산값을 실제 값으로 바꾼다. 실패한 쓰기가 남긴 데이터 파일을 고아로 찾아 지우는 것도 아직 못 봤다 (`data=`가 0이 아닌 실행). 7장 `lake_maintenance_daily`
 - 셔플 조각 수(`spark.sql.shuffle.partitions`, 기본 200): 전이 계산의 평소 회차와 Spark 테스트에서 작은 데이터를 200조각으로 나눠 돈다. 줄였을 때 평소 회차와 하루치 묶음(약 250만 행)이 각각 어떻게 되는지 재고 정한다 (7장 "전이 계산")

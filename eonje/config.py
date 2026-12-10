@@ -54,6 +54,14 @@ class Settings(DatabaseSettings):
     s3_secret_key: SecretStr | None = None
     # Iceberg 스냅샷을 남기는 날 수. 이보다 오래된 스냅샷과 그것만 잡고 있던 파일을 지운다
     iceberg_snapshot_retention_days: int = Field(default=3, ge=1)
+    # 마트 (Django가 만든 서빙 테이블, design.md 6장 "마트에 쓰는 방법")
+    # 마트 테이블이 있는 스키마. 접속 옵션(currentSchema, search_path)에
+    # 그대로 들어가므로 이름 규칙을 검사한다
+    mart_schema: str = Field(default="mart", pattern=r"^[a-z_][a-z0-9_]*$")
+    # 마트 교체가 테이블 잠금을 기다리는 최대 시간(초). 넘으면 잡이 실패하고 마트는 그대로 남는다
+    mart_lock_timeout_sec: int = Field(default=10, ge=1)
+    # 출력(kW)이 이 값 이상이면 급속, 미만이면 완속
+    fast_charger_min_kw: int = Field(default=40, gt=0)
 
     # Spark
     # 컨테이너 안(compose)에서는 spark://spark-master:7077. 호스트에서 직접 돌릴 때는 로컬 모드
@@ -80,6 +88,10 @@ class Settings(DatabaseSettings):
     @property
     def iceberg_snapshot_retention(self) -> timedelta:
         return timedelta(days=self.iceberg_snapshot_retention_days)
+
+    @property
+    def mart_lock_timeout(self) -> timedelta:
+        return timedelta(seconds=self.mart_lock_timeout_sec)
 
     @model_validator(mode="after")
     def _lag_within_api_window(self) -> Settings:

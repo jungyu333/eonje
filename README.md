@@ -135,6 +135,8 @@ make load-dim-date  # 공휴일을 받아 날짜 차원을 맞춘다. 처음엔 
 make dedupe-load-obs  # 원본 run을 관측(stg.obs_status)으로 적재. 날짜 묶음마다 "loaded ...", 다시 돌리면 그 줄이 없다
 make derive-transitions  # 관측에서 전이(core.evt_transition)를 만들고 charger_state 갱신. 날짜마다 "derived ...", 다시 돌리면 "nothing to derive"
 make upsert-sessions  # 전이에서 세션(core.fact_session)을 만든다. 날짜마다 "sessions ...", 다시 돌리면 그 줄이 없다
+make copy-dims    # 차원의 현재 버전을 마트(mart.station, mart.charger)로 복사. "mart dims replaced: N stations, M chargers"
+                  # 먼저 make backend-migrate(마트 테이블)와 make load-dims(차원). 차원이 비었으면 EmptyStagingError로 끝나고 마트는 그대로다
 make lake-compact  # 관측·전이의 지난 날짜 파일을 합친다. 테이블마다 "compacted ... N files -> M"
 make lake-expire   # 3일 넘은 Iceberg 스냅샷과 그 파일을 지운다. 테이블마다 "expired ..."
 make lake-list-orphans  # 어느 스냅샷에도 없는 파일의 목록만 본다 (지우지 않는다)
