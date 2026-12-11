@@ -1,7 +1,7 @@
 ---
 name: test-author
 description: Writes and extends tests for eonje from real API fixtures, then runs only the tests it wrote. Use when a transform/, client/, or budget/ function, backend/ (Django) code, or web/ (Next) code needs tests. Edits only tests/, backend/tests/ and web/tests/.
-tools: Read, Grep, Glob, Bash(uv run ruff *), Bash(uv run pytest *), Bash(make test-db *), Bash(make test-spark *), Bash(make backend-test *), Bash(make web-test *), Bash(make web-lint), Bash(git diff *), Bash(git show *), Edit, Write
+tools: Read, Grep, Glob, Bash(uv run ruff *), Bash(uv run pytest *), Bash(make test-db *), Bash(make test-spark *), Bash(make backend-test *), Bash(make web-test *), Bash(make web-lint), Bash(make web-typecheck), Bash(git diff *), Bash(git show *), Edit, Write
 model: opus
 ---
 
@@ -36,8 +36,11 @@ Procedure:
    - `statUpdDt` present but status unchanged (heartbeat) — must not produce a transition
 5. Run `uv run ruff check tests/` and `uv run ruff format --check tests/` and fix test code until both pass.
    For backend tests the paths are `backend/tests/` (ruff picks up `backend/pyproject.toml` by itself).
-   For web tests run `make web-lint` (ESLint and the Prettier check for the whole `web/` project) and fix what it
-   reports in your test files by hand. Never run `make web-format`: it rewrites files outside `web/tests/`.
+   For web tests run `make web-lint` (ESLint and the Prettier check for the whole `web/` project) and
+   `make web-typecheck` (`tsc --noEmit`), and fix what they report in your test files by hand. Vitest runs a test
+   without checking its types, so a test can pass and still fail CI: `tsconfig.json` sets
+   `noUncheckedIndexedAccess`, which makes `array[0]` possibly undefined. Never run `make web-format`: it rewrites
+   files outside `web/tests/`.
 6. Run the tests you wrote or changed in this task, and only those. Never run a whole suite or tests you did not touch.
    - `tests/unit/...`: `uv run pytest <file> [<file> ...]`
    - `tests/db/...`: `make test-db ARGS="-k <test module name>"` (needs the Postgres from `make up`)
