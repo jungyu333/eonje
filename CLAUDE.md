@@ -90,8 +90,9 @@ docs/         # design.md, requirements.md
   make targets (they turn Next telemetry off). TypeScript 6 and ESLint 9 are pinned on purpose: `eslint-config-next`
   does not accept TypeScript 7 or ESLint 10 yet. The `@/` alias lives in both `tsconfig.json` and `vitest.config.mts`.
   The image sets `HOSTNAME=0.0.0.0`; without it the standalone server is unreachable on `127.0.0.1` in a container.
-  The root `.gitignore` ignores `lib/` and `build/`: check
-  `git status` after adding a folder with such a name under `web/` (design.md section 9, "웹 골격").
+  The root `.gitignore` is Python's (`lib/`, `build/`, `data/`, ...); `!web/**/` switches its folder rules off under
+  `web/`, and `web/.gitignore` decides what is ignored there, including Next's env files (design.md section 9,
+  "웹 골격"). `/healthz` is `force-dynamic`: a prerendered answer is cached for a year and would hide a dead server.
 - **External I/O lives only in `client/` and `storage/`.** `transform/` is pure: no HTTP, no DB, no filesystem.
   SparkSession creation, s3a reads, and JDBC writes belong in `storage/`.
 - **API vocabulary (`statId`, `chgerId`, `stat`, ...) is translated once in `transform/`** (`observations.py` for status

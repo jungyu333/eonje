@@ -989,17 +989,19 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - 프로젝트는 `create-next-app`으로 만들지 않고 파일을 직접 쓴다. 생성기가 넣는 것(스타일 도구, 예제 페이지, 그림 파일)을 지우는 일이 더 많다
 - 검사는 `make web-check` (ESLint, Prettier 확인, 타입 검사, Vitest, 빌드)이고 CI가 같은 것을 돈다 (`web-check`). CI의 `web-image`는 이미지를 빌드해 띄우고 `/healthz`와 `/`를 부르고 root가 아닌지 본다. 둘 다 PR에서만 돈다
 - 테스트는 `web/tests/`에 소스 경로를 따라 둔다 (`web/tests/app/healthz.test.ts`). 코드는 `@/`로 가져온다. 이 별칭은 `tsconfig.json`의 `paths`와 `vitest.config.mts`의 `alias` 두 곳에 있고 같아야 한다
-- 루트 `.gitignore`는 Python용이라 `lib/`와 `build/`를 무시한다. `web/src/lib/` 같은 폴더가 조용히 커밋에서 빠지지 않게 `web/`에 예외를 둔다
+- 루트 `.gitignore`는 Python용이라 `lib/`, `build/`, `data/`, `downloads/` 같은 폴더를 무시한다. `web/src/data/` 같은 폴더가 조용히 커밋에서 빠지지 않게 `!web/**/` 한 줄로 `web/` 아래에서는 그 폴더 규칙을 끈다. `web/`에서 무엇을 무시할지는 `web/.gitignore`가 정한다. 처음에는 `web/src/` 아래의 `lib/`·`build/`·`dist/` 세 이름만 풀었는데 `web/src/data/`와 `web/tests/lib/`가 여전히 무시됐다 (`git check-ignore`로 확인, 리뷰에서 발견)
+- **`web/`의 환경 파일은 커밋하지 않고 이미지에도 넣지 않는다.** 루트 `.gitignore`는 `.env`라는 이름만 막아서 Next가 읽는 `.env.local`, `.env.production`은 걸러지지 않는다. `web/.gitignore`와 `web/.dockerignore`에 `.env*`를 둔다. 빌드에 들어가면 `NEXT_PUBLIC_` 값이 이미지에 박힌다
+- **`/healthz`는 요청마다 답한다** (`force-dynamic`). 미리 만든 응답은 `s-maxage=31536000`으로 나가서, 공개한 뒤 Cloudflare를 거쳐 보면 서버가 죽어도 캐시된 `ok`가 나올 수 있다
 
 웹 골격을 만들며 확인한 것 (2026.12.11, 개발 PC(맥)와 `node:26-slim` 컨테이너에서 돌려서 확인):
 - **고정한 버전**: Next 16.5.1, React 19.3.1, TypeScript 6.0.3, ESLint 9.39.5, Prettier 3.10.2, Vitest 5.1.2, pnpm 12.28.0, Node 26.15.0
-- **TypeScript 7과 ESLint 10은 쓰지 못한다.** 최신으로 설치하면 Next의 린트 설정이 받지 않는다: `eslint-config-next`가 쓰는 플러그인이 ESLint 9 이하를, `typescript-eslint`가 TypeScript 6.1 미만을 요구한다. 한 메이저씩 낮추니 의존성 충돌이 없다 (`pnpm peers check`). ESLint 9는 설치할 때 deprecated로 표시된다. `eslint-config-next`가 10을 받으면 둘을 함께 올린다
+- **TypeScript 7과 ESLint 10은 쓰지 못한다.** 최신으로 설치하면 Next의 린트 설정이 받지 않는다: `eslint-config-next`가 쓰는 플러그인이 ESLint 9 이하를, `typescript-eslint`가 TypeScript 6.1 미만을 요구한다. 한 메이저씩 낮추니 의존성 충돌이 없다 (`pnpm peers check`). TypeScript는 `~6.0.3`으로 적어 6.1이 들어오지 않게 한다. ESLint 9는 설치할 때 deprecated로 표시된다. `eslint-config-next`가 10을 받으면 둘을 함께 올린다
 - **pnpm 12의 잠금 파일은 YAML 문서 둘이다** (앞은 pnpm 자신의 의존성, 뒤는 프로젝트의 의존성). 커밋 훅의 `check-yaml`은 문서 하나만 받아서 이 파일만 검사에서 뺐다 (`.pre-commit-config.yaml`). 저장소 전체에 다중 문서를 허용하지 않은 것은 compose나 워크플로에 잘못 들어간 `---`를 놓치지 않기 위해서다. pnpm 9는 이 파일을 읽지 못한다 (`ERR_PNPM_BROKEN_LOCKFILE`)
 - **Next의 standalone 서버는 `HOSTNAME`의 주소에 붙는다.** Docker가 이 값을 컨테이너 ID로 넣어서, 그대로 두면 컨테이너 안의 `127.0.0.1`로 붙지 않고 헬스체크가 `ECONNREFUSED`로 실패한다. 이미지에 `HOSTNAME=0.0.0.0`을 둔다
 - Vitest 설정 파일은 `.mts`다. `.ts`로 두면 Vite가 "ESM syntax in a file loaded as CommonJS" 경고를 낸다 (`package.json`에 `"type": "module"`이 없어서다)
 - 이미지는 440MB다 (`docker images`). 그중 390MB가 기본 이미지 `node:26-slim`이고, `.next/standalone`은 37MB, `.next/static`은 584KB다 (`du`)
 - 컨테이너의 메모리는 54MiB다 (`docker stats`, 요청이 거의 없는 상태의 골격. 화면이 생기면 다시 잰다)
-- 페이지 셋(`/`, `/_not-found`, `/healthz`)이 모두 빌드 때 정적으로 만들어진다. `/`의 응답은 `Cache-Control: s-maxage=31536000`이다 (헤더에서 읽음). API를 부르는 화면이 생기면 캐시 시간을 정해야 한다 (12장)
+- `/`와 `/_not-found`는 빌드 때 정적으로 만들어진다 (`/healthz`는 요청마다 답한다). `/`의 응답은 `Cache-Control: s-maxage=31536000`이다 (헤더에서 읽음). API를 부르는 화면이 생기면 캐시 시간을 정해야 한다 (12장)
 - 의존성 설치는 잠금 파일 그대로 6초다 (맥, 캐시가 있는 상태). CI에는 의존성 캐시를 넣지 않았다
 - 빌드하면 `web/cache/`라는 빈 폴더가 생긴다. 무엇이 만드는지는 찾지 못했다. `web/.gitignore`와 `web/.dockerignore`에 넣었다
 
