@@ -205,6 +205,36 @@ make backend-down
 - `DJANGO_ALLOWED_HOSTS`는 JSON 목록이다: `["localhost","127.0.0.1","backend"]` (없으면 이 값)
 - 루트 가상환경이 켜진 터미널에서는 uv가 `VIRTUAL_ENV ... does not match` 경고를 낸다. 무시해도 된다
 
+## 웹 돌려 보기
+
+`web/`은 화면이 들어갈 Next 프로젝트다. 지금은 골격만 있다: 확인용 첫 페이지와 `GET /healthz`
+([설계 §9](docs/design.md#9-서빙-초안)). Python 쪽과 따로 선 Node 프로젝트라 Node 26과 pnpm 12가 필요하다.
+
+```bash
+nvm install 26                 # 한 번. web/ 안에서는 nvm use (web/.nvmrc)
+npm install -g pnpm@12.28.0    # 한 번. 버전은 web/package.json의 packageManager와 같게
+make web-install               # 의존성 설치 (잠금 파일 그대로)
+make web-check                 # ESLint, Prettier, 타입 검사, Vitest, 빌드 (CI와 같음)
+make web-run                   # 개발 서버. 저장하면 바로 반영된다. http://127.0.0.1:3000
+```
+
+- `make web-check`가 Prettier에서 멈추면 `make web-format`으로 고친다
+- pnpm 9 이하는 잠금 파일을 읽지 못한다 (`ERR_PNPM_BROKEN_LOCKFILE`). `pnpm -v`가 12인지 본다. Homebrew의 pnpm이 먼저 잡히면 `brew upgrade pnpm`
+- Node 26에는 corepack이 없다. pnpm은 위처럼 npm으로 설치한다
+- 의존성을 바꾸면 `cd web && pnpm install`로 잠금 파일을 함께 고쳐 커밋한다
+
+이미지로 띄우려면:
+
+```bash
+make build             # eonje-web:dev 포함
+make web-up            # 컨테이너 시작, 헬스체크 대기
+curl http://127.0.0.1:3000/healthz   # {"status":"ok"}
+make web-down
+```
+
+- `make up`·`make down`은 web을 건드리지 않는다. compose 프로필 `web` 아래에 있어서다. 운영에도 아직 띄우지 않는다
+- 개발은 컨테이너 없이 `make web-run`으로 한다. 컨테이너는 배포될 이미지를 확인할 때만 쓴다
+
 ## 운영 노드 (eonje-a)
 
 main에 머지되면 CI가 이미지를 GHCR에 푸시하고 eonje-a에 배포한다 ([설계 §8.3](docs/design.md#83-배포-cicd)).
@@ -228,7 +258,8 @@ main에 머지되면 CI가 이미지를 GHCR에 푸시하고 eonje-a에 배포�
 (`core.dim_station`·`core.dim_charger`)에 SCD2로 적재한다. 날짜 차원(`core.dim_date`)은 공휴일과 함께
 매일 맞춘다. 수집한 상태는 10분마다 관측 테이블(`stg.obs_status`)로 적재하고, 이어서 관측을 직전 상태와 비교해
 상태 전이(`core.evt_transition`)를 만들고, 전이에서 충전기가 점유된 구간(`core.fact_session`)을 만든다.
-Iceberg 테이블은 매일 정리한다(`lake_maintenance_daily`). 서빙 쪽은 Django 프로젝트(`backend/`)와 마트 테이블까지 있다.
+Iceberg 테이블은 매일 정리한다(`lake_maintenance_daily`). 서빙 쪽은 Django 프로젝트(`backend/`)와 마트 테이블,
+웹 프로젝트의 골격(`web/`)까지 있다.
 다음은 마트 테이블과 집계다
 ([설계 §11](docs/design.md#11-구현-순서-우선순위)).
 

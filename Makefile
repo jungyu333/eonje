@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks lint format typecheck test check build run ensure-iceberg-tables test-pdb test-debug up down psql migrate migration test-db migration-check buckets migrate-image airflow-recreate dags-check dag-test dag-pause dags-verify spark-check test-spark load-dims load-dim-date dedupe-load-obs derive-transitions upsert-sessions copy-dims lake-compact lake-expire lake-list-orphans lake-remove-orphans backend-install backend-lint backend-typecheck backend-test backend-django-check backend-check backend-run backend-up backend-down backend-migrate backend-migration-check
+.PHONY: help install hooks lint format typecheck test check build run ensure-iceberg-tables test-pdb test-debug up down psql migrate migration test-db migration-check buckets migrate-image airflow-recreate dags-check dag-test dag-pause dags-verify spark-check test-spark load-dims load-dim-date dedupe-load-obs derive-transitions upsert-sessions copy-dims lake-compact lake-expire lake-list-orphans lake-remove-orphans backend-install backend-lint backend-typecheck backend-test backend-django-check backend-check backend-run backend-up backend-down backend-migrate backend-migration-check web-install web-lint web-format web-typecheck web-test web-build web-check web-run web-up web-down
 
 TAG ?= dev
 # Spark 테스트를 나눠 돌릴 워커 수. 0이면 나누지 않는다. CI는 러너의 코어 수에 맞춰 넘긴다
@@ -45,6 +45,7 @@ build:           ## eonje 이미지 빌드
 	docker build -f docker/airflow/Dockerfile -t eonje-airflow:$(TAG) docker/airflow
 	docker build -f docker/tasks/spark/Dockerfile -t eonje-spark:$(TAG) .
 	docker build -f docker/backend/Dockerfile -t eonje-backend:$(TAG) backend
+	docker build -f docker/web/Dockerfile -t eonje-web:$(TAG) web
 
 run:             ## job 실행. 예: make run JOB=fetch-delta RUN_ID=manual__x RUN_AFTER=2026-10-28T01:10:00+00:00
 	$(if $(and $(JOB),$(RUN_ID),$(RUN_AFTER)),,$(error usage: make run JOB=<job> RUN_ID=<id> RUN_AFTER=<ISO 8601 with offset like 2026-10-28T01:10:00+00:00>))
@@ -178,3 +179,35 @@ backend-up:      ## backend 컨테이너 시작 (make build 먼저). http://127.
 
 backend-down:    ## backend 컨테이너 중지·삭제 (make down은 프로필 서비스를 건드리지 않는다)
 	$(COMPOSE) --profile backend rm -sf backend
+
+# Next는 기본으로 사용 통계를 Vercel에 보낸다. 끈다
+web-install web-lint web-format web-typecheck web-test web-build web-check web-run: export NEXT_TELEMETRY_DISABLED ?= 1
+
+web-install:     ## web 의존성 설치 (web/node_modules). Node 26, pnpm 12 필요
+	cd web && pnpm install --frozen-lockfile
+
+web-lint:        ## web ESLint + Prettier 확인
+	cd web && pnpm lint && pnpm format:check
+
+web-format:      ## web Prettier로 고쳐 쓰기
+	cd web && pnpm format
+
+web-typecheck:   ## web 타입 검사 (tsc)
+	cd web && pnpm typecheck
+
+web-test:        ## web 테스트 (Vitest). 예: make web-test ARGS="tests/app/healthz.test.ts"
+	cd web && pnpm test $(ARGS)
+
+web-build:       ## web 운영 빌드 (.next/standalone)
+	cd web && pnpm build
+
+web-check: web-lint web-typecheck web-test web-build ## web 검사 전부 (CI와 같음)
+
+web-run:         ## web 개발 서버. 저장하면 바로 반영된다. http://127.0.0.1:3000
+	cd web && pnpm dev
+
+web-up:          ## web 컨테이너 시작 (make build 먼저). http://127.0.0.1:3000/healthz
+	$(COMPOSE) --profile web up -d --wait web
+
+web-down:        ## web 컨테이너 중지·삭제 (make down은 프로필 서비스를 건드리지 않는다)
+	$(COMPOSE) --profile web rm -sf web

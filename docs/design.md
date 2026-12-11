@@ -164,10 +164,10 @@ eonje/
     tasks/ml/Dockerfile   # 9단계
     backend/Dockerfile
     web/Dockerfile
-  web/                    # Next (TypeScript). API만 호출하고 로직은 없다
+  web/                    # Next (TypeScript). API만 호출하고 로직은 없다. 따로 선 Node 프로젝트 (pnpm). 지금은 골격만 있다 (9장)
   docs/                   # 이 문서들
   infra/
-    compose.node-a.yaml   # 상시 노드: airflow, postgres, seaweedfs, spark master·worker, eonje-backend, eonje-web(A에 둘지는 미결, 12장), cloudflared. 개발 PC도 이것을 사용
+    compose.node-a.yaml   # 상시 노드: airflow, postgres, seaweedfs, spark master·worker, eonje-backend, eonje-web(프로필 `web`, 9장), cloudflared. 개발 PC도 이것을 사용
     compose.node-b.yaml   # 보조 노드: spark worker, 모니터링, 로컬 백업 (B 추가 시)
     postgres/init.sh      # 첫 기동 시 airflow·eonje DB와 역할 생성. 비밀번호는 .env (compose configs로 주입)
     migrations/           # Alembic — models.py에서 autogenerate, 검토 후 커밋
@@ -216,7 +216,7 @@ flowchart TB
         SM[spark master :7077]
         SWA[spark worker<br/>B 추가 전까지]
         FA[eonje-backend]
-        WB[eonje-web<br/>A에 둘지는 미결]
+        WB[eonje-web]
     end
     subgraph B[노드 B · 추가 시 · compose.node-b]
         SWB[spark worker]
@@ -243,7 +243,7 @@ flowchart TB
 ```
 
 - **원칙: 상태를 가진 것(Postgres·SeaweedFS)과 수집 경로·Airflow는 A에만 둔다.** B가 꺼져도 A의 수집은 계속되고, B는 A를 계산·감시·보관하는 보조 노드다. 서비스 배치는 고정 (8.1)
-- **공유기 포트는 열지 않는다.** 공개 트래픽은 Cloudflare Tunnel(나가는 연결)로 `eonje-backend`와 `eonje-web`(A에 둔다면)에만, 관리 접근(SSH·Airflow·Spark·SeaweedFS UI·Grafana)은 Tailscale로만
+- **공유기 포트는 열지 않는다.** 공개 트래픽은 Cloudflare Tunnel(나가는 연결)로 `eonje-backend`와 `eonje-web`에만, 관리 접근(SSH·Airflow·Spark·SeaweedFS UI·Grafana)은 Tailscale로만
 - 로컬 개발 PC는 `compose.node-a.yaml`을 그대로 쓴다. Spark master·worker도 같은 구성으로 띄워 클러스터 모드를 개발 PC에서 검증한다. 차이는 `.env`뿐
 - **Postgres는 인스턴스 하나, 데이터베이스 둘**(`airflow`, `eonje`)에 역할도 둘. `init.sh`로 첫 기동 시 생성(역할 비밀번호는 `.env`에서 받아 레포에 남지 않음). Airflow 메타DB를 초기화·교체해도 `eonje` DB는 무관하고, 백업은 DB 단위 `pg_dump`
 - 원본 저장소는 **SeaweedFS**(S3 호환, 단일 노드는 `weed server -s3` 컨테이너 하나). `storage/`는 S3 프로토콜만 쓰므로(s3fs 수집, s3a Spark) 다른 S3 호환 저장소로 옮겨도 엔드포인트만 교체. 작은 파일을 큰 볼륨 파일에 묶어 저장해서, run마다 작은 Parquet이 쌓이는 원본에 유리하다
@@ -293,7 +293,7 @@ flowchart TB
 | 자연어 요약 | 외부 LLM API | 자체 호스팅 안 함. 생성한 문장만 저장 |
 | 분석 | Jupyter + DuckDB, PyIceberg | 원본 Parquet·Iceberg 테이블 탐색·검증. 변환·서빙 경로에는 안 씀 |
 | API | Django, Django REST framework | `/v1/` 버전 고정. 응답 스키마 = 웹·모바일 공통 계약. 선택 이유는 9장 |
-| 프론트 | Next (React + TypeScript) | 공개 페이지는 서버에서 그린다(검색 노출). API만 호출, 로직 없음. 배포 방식은 미결(12장) |
+| 프론트 | Next (React + TypeScript) | 공개 페이지는 서버에서 그린다(검색 노출). API만 호출, 로직 없음. 노드 A의 컨테이너로 돌린다 (9장) |
 | 지도 | Kakao Maps JS SDK | 국내 지도 품질·무료 쿼터. 모바일은 네이티브 SDK로 교체, 데이터는 동일 |
 | 차트 | Apache ECharts | 히트맵 내장. 7×24 격자 |
 | 공개·TLS | Cloudflare Tunnel + Cloudflare DNS (무료 플랜) | 포트포워딩·고정 IP·인증서 관리 없음. 집 IP 비노출, 기본 DDoS 방어 |
@@ -795,7 +795,7 @@ Iceberg는 커밋마다 스냅샷을 하나 만들고, 스냅샷은 그때의 �
 
 | 노드 | 역할 | 올라가는 것 |
 |---|---|---|
-| A (상시) | 수집·저장·지휘·서빙 | Airflow, Postgres, SeaweedFS, 수집 태스크, eonje-backend, eonje-web(A에 둘지는 미결), cloudflared, **Spark master(고정)**, Spark worker(B 전까지), Spark 드라이버(job마다 뜨는 태스크 컨테이너) |
+| A (상시) | 수집·저장·지휘·서빙 | Airflow, Postgres, SeaweedFS, 수집 태스크, eonje-backend, eonje-web, cloudflared, **Spark master(고정)**, Spark worker(B 전까지), Spark 드라이버(job마다 뜨는 태스크 컨테이너) |
 | B (추가 시) | 계산·감시·보관 | **Spark worker**, **모니터링**(Prometheus·Grafana·Loki·알림), **로컬 백업**(원본 버킷 동기화, `pg_dump`), **모델 학습**(Spark가 아닌 무거운 태스크) |
 
 노드 A 사양: AMD Ryzen 3 4300U (Zen 2, 4코어 4스레드), LPDDR4 16GB(온보드, 증설 불가), M.2 SSD 512GB, 유선 1GbE. Ubuntu Server 26.04 LTS, Docker(로그 로테이션 10m×3), 스왑 8GB(swappiness 10), SSH 키 로그인만, 공유기 DHCP 예약으로 고정 내부 IP. B는 필요해지는 시점의 가격으로 고른다 (로컬 백업을 받으니 SSD 512GB 이상).
@@ -871,7 +871,7 @@ Iceberg는 커밋마다 스냅샷을 하나 만들고, 스냅샷은 그때의 �
 ### 8.4 공개와 접근
 
 - 공유기 포트포워딩 없음. 외부에서 들어오는 포트는 0개
-- 공개: Cloudflare Tunnel. `cloudflared`가 Cloudflare로 나가는 연결을 열어 두고, 요청은 그 터널로 `eonje-backend`에 전달 (웹을 A에서 돌리면 `eonje-web`에도. 웹 배포 위치는 미결, 12장). DNS·HTTPS·기본 DDoS 방어·정적 캐시는 Cloudflare(무료 플랜). 도메인은 서비스 공개(8단계) 때 구입
+- 공개: Cloudflare Tunnel. `cloudflared`가 Cloudflare로 나가는 연결을 열어 두고, 요청은 그 터널로 `eonje-web`에 전달한다 (웹은 A의 컨테이너다, 9장. 2026.12.11). API는 같은 도메인의 `/v1`로 `eonje-backend`에 보낸다. DNS·HTTPS·기본 DDoS 방어·정적 캐시는 Cloudflare(무료 플랜). 도메인은 서비스 공개(8단계) 때 구입
 - 관리: Tailscale. SSH, Airflow·Spark·SeaweedFS UI·Grafana는 tailnet 안에서만. 서버 노드는 키 만료를 끈다
 - SSH: 키 로그인만 (비밀번호·root 로그인 차단)
 
@@ -934,7 +934,7 @@ compose로 시작하고 B 추가 시 k3s를 다시 검토한다 (2026.10.22 결�
 - 프로필 없이 도는 `up`은 backend를 띄우지 않고, 프로필 없는 `down`은 떠 있는 backend를 내리지 않는다 (backend 서비스 하나만 둔 compose 파일로 확인). 그래서 `make backend-up`·`make backend-down`을 따로 둔다
 - 비밀 키와 `DJANGO_DEBUG`가 둘 다 비어 있으면 컨테이너는 끝나지 않고 재시작을 되풀이한다 (gunicorn이 `Worker failed to boot`로 끝나고 `restart: unless-stopped`가 다시 띄운다). `up --wait`는 `unhealthy`로 끝나고 이유는 컨테이너 로그에 있다
 - gunicorn에 `--check-config`를 주면 키가 없을 때 종료 코드 1, 있을 때 0이다. CI의 이미지 확인이 이것으로 "키 없이는 뜨지 않는다"를 본다
-- GitHub Actions의 backend 잡은 #38에서 처음 돌아 둘 다 통과했다 (로그에서 읽음): `backend-check` 12초, `backend-image` 33초
+- GitHub Actions의 backend 잡은 #38에서 처음 돌아 둘 다 통과했다 (로그에서 읽음): `backend-check` 12초, `backend-image` 33초. Postgres를 띄우고 마이그레이션과 DB 테스트를 돌리게 된 #39에서는 26초와 45초다 (로그에서 읽음)
 
 DB 접속과 마트 스키마 (2026.12.09 결정, 6장 "마트만 `mart` 스키마에 둔다"):
 - **Django의 접속은 `search_path`가 `mart,public`이다.** Django가 만드는 테이블은 전부 앞의 `mart`에 생긴다 (`django_migrations` 포함). 뒤의 `public`은 파이프라인 테이블을 읽기 전용 모델로 보기 위한 것이다. 모델에는 스키마 이름을 적지 않는다
@@ -965,6 +965,45 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - `GET /v1/stats?by=kind|zscode|busi&dow=&hour=` — 단면 통계
 
 **웹은 Next** (2026.12.08 확정). 초안은 정적 SPA(React + Vite)였다. 충전소 상세 페이지는 계정 없이 누구나 보고, 들어오는 길이 검색과 링크 공유다. 그래서 공개 페이지는 서버에서 그려 내보낸다: 충전소마다 고유한 주소, 페이지별 제목·설명, 사이트맵, 링크 미리보기. 로그인 뒤의 계정 페이지는 브라우저에서 그려도 된다. Node 서버가 하나 늘어난다.
+
+**웹은 노드 A의 컨테이너로 돌린다** (2026.12.11 결정). 공개는 Cloudflare Tunnel이 `eonje-web`으로 보내고, 도메인은 하나다.
+- 페이지를 그리는 서버가 API 옆에 있어야 한다. Next 서버는 페이지마다 API를 부르는데, 같은 compose 네트워크면 `http://backend:8000`으로 바로 붙는다. 외부 호스팅에 두면 그 호출이 인터넷과 터널을 거쳐 집 서버까지 왕복하고, 그 왕복 때문에 API를 밖에 열어야 한다
+- 데이터가 전부 A에 있어 A가 내려가면 어느 쪽이든 서비스가 안 된다. 외부에 두어 얻는 가용성이 없다
+- 배포 경로가 하나로 남는다 (sha 태그의 이미지, compose, 8.3). 서버에 Node와 코드를 두지 않는다
+- 도메인이 하나라 2단계의 로그인(쿠키)에서 CORS와 쿠키 설정이 거의 필요 없다. API는 같은 도메인의 `/v1`이다. 1단계에서는 브라우저가 API를 직접 부르지 않고 Next 서버가 부르는 것을 기본으로 한다
+- 약점과 대응: 집 회선으로 나가는 정적 파일(`/_next/static/`, 이름에 해시가 붙는다)은 Cloudflare가 캐시한다. HTML을 얼마 동안 캐시할지와 A의 메모리 여유는 미결이다 (12장)
+- 페이지를 전부 미리 만들어 정적 파일로 올리는 방법은 쓰지 않는다. 상세 화면의 현재 상태(FR-09)가 10분마다 바뀌어 브라우저가 API를 직접 불러야 하고, 빌드가 API에 닿아야 해서 결국 A에서 빌드하게 된다
+- 되돌리기 쉽다. Next의 `standalone` 이미지는 어디서나 돈다. 옮기게 되면 `web/`은 그대로 두고 API 공개와 배포 경로만 바뀐다
+
+웹 골격 (2026.12.11 결정. 화면보다 먼저, API보다도 먼저 만든다. 11장):
+- **`web/`은 따로 선 Node 프로젝트다** (`web/package.json`, `web/pnpm-lock.yaml`). 패키지 관리자는 pnpm이고 버전은 `package.json`의 `packageManager`에 고정한다. Node는 26이다 (`web/.nvmrc`, 이미지는 `node:26-slim`). Node 26에는 corepack이 없어서 개발 PC, CI, 이미지 모두 그 버전의 pnpm을 npm으로 설치한다 (`npm install -g pnpm@<버전>`). 이미지의 빌드 컨텍스트는 `web/`이라 `eonje/`와 `backend/`가 들어갈 수 없다
+- **`web/`은 API로만 다른 덩어리와 만난다.** DB에 붙지 않고, `eonje`와 `backend`의 코드를 읽지 않는다. 계산(점유율, "부족" 판정)은 API가 하고 웹은 받은 값을 그린다
+- App Router, TypeScript strict. 코드는 `web/src/` 아래에 둔다. 공개 페이지는 서버 컴포넌트로 그린다
+- **환경 변수는 한 파일에서만 읽는다** (`web/src/env.ts`. `eonje/config.py`, `backend/config/settings.py`와 같은 규칙). 골격은 읽는 값이 없다. API 주소가 첫 값이 된다. 브라우저에 내보내는 값(`NEXT_PUBLIC_`)은 빌드할 때 이미지에 박히므로 비밀 값을 넣지 않는다
+- **주소는 둘이다.** `/`(확인용 한 줄)와 `GET /healthz`(`{"status": "ok"}`, API를 부르지 않는다). compose 헬스체크와 CI의 이미지 확인이 쓴다
+- **포트는 3000이다.** 호스트에는 `${WEB_BIND:-127.0.0.1}:3000`으로 연다 (backend의 `BACKEND_BIND`와 같은 방식)
+- **운영에는 아직 띄우지 않는다.** compose 서비스를 프로필 `web` 아래에 두고, 이미지는 CI에서 빌드와 확인만 한다 (GHCR에 올리지 않는다). 띄우는 것은 화면 PR에서 한다
+- 이미지는 Next의 `standalone` 출력으로 만든다. root가 아닌 사용자로 돈다. 개발은 컨테이너 없이 PC에서 개발 서버를 띄운다 (`make web-run`). 컨테이너는 배포될 이미지를 확인할 때만 쓴다 (`make web-up`)
+- **스타일 도구와 지도·차트 라이브러리는 골격에 넣지 않는다.** 화면을 만들 때 디자인과 함께 정한다 (12장)
+- **Next의 사용 통계 전송을 끈다** (`NEXT_TELEMETRY_DISABLED=1`. make 타깃, 이미지, CI). 기본값은 Vercel로 보낸다
+- 프로젝트는 `create-next-app`으로 만들지 않고 파일을 직접 쓴다. 생성기가 넣는 것(스타일 도구, 예제 페이지, 그림 파일)을 지우는 일이 더 많다
+- 검사는 `make web-check` (ESLint, Prettier 확인, 타입 검사, Vitest, 빌드)이고 CI가 같은 것을 돈다 (`web-check`). CI의 `web-image`는 이미지를 빌드해 띄우고 `/healthz`와 `/`를 부르고 root가 아닌지 본다. 둘 다 PR에서만 돈다
+- 테스트는 `web/tests/`에 소스 경로를 따라 둔다 (`web/tests/app/healthz.test.ts`). 코드는 `@/`로 가져온다. 이 별칭은 `tsconfig.json`의 `paths`와 `vitest.config.mts`의 `alias` 두 곳에 있고 같아야 한다
+- 루트 `.gitignore`는 Python용이라 `lib/`, `build/`, `data/`, `downloads/` 같은 폴더를 무시한다. `web/src/data/` 같은 폴더가 조용히 커밋에서 빠지지 않게 `!web/**/` 한 줄로 `web/` 아래에서는 그 폴더 규칙을 끈다. `web/`에서 무엇을 무시할지는 `web/.gitignore`가 정한다. 처음에는 `web/src/` 아래의 `lib/`·`build/`·`dist/` 세 이름만 풀었는데 `web/src/data/`와 `web/tests/lib/`가 여전히 무시됐다 (`git check-ignore`로 확인, 리뷰에서 발견)
+- **`web/`의 환경 파일은 커밋하지 않고 이미지에도 넣지 않는다.** 루트 `.gitignore`는 `.env`라는 이름만 막아서 Next가 읽는 `.env.local`, `.env.production`은 걸러지지 않는다. `web/.gitignore`와 `web/.dockerignore`에 `.env*`를 둔다. 빌드에 들어가면 `NEXT_PUBLIC_` 값이 이미지에 박힌다
+- **`/healthz`는 요청마다 답한다** (`force-dynamic`). 미리 만든 응답은 `s-maxage=31536000`으로 나가서, 공개한 뒤 Cloudflare를 거쳐 보면 서버가 죽어도 캐시된 `ok`가 나올 수 있다
+
+웹 골격을 만들며 확인한 것 (2026.12.11, 개발 PC(맥)와 `node:26-slim` 컨테이너에서 돌려서 확인):
+- **고정한 버전**: Next 16.5.1, React 19.3.1, TypeScript 6.0.3, ESLint 9.39.5, Prettier 3.10.2, Vitest 5.1.2, pnpm 12.28.0, Node 26.15.0
+- **TypeScript 7과 ESLint 10은 쓰지 못한다.** 최신으로 설치하면 Next의 린트 설정이 받지 않는다: `eslint-config-next`가 쓰는 플러그인이 ESLint 9 이하를, `typescript-eslint`가 TypeScript 6.1 미만을 요구한다. 한 메이저씩 낮추니 의존성 충돌이 없다 (`pnpm peers check`). TypeScript는 `~6.0.3`으로 적어 6.1이 들어오지 않게 한다. ESLint 9는 설치할 때 deprecated로 표시된다. `eslint-config-next`가 10을 받으면 둘을 함께 올린다
+- **pnpm 12의 잠금 파일은 YAML 문서 둘이다** (앞은 pnpm 자신의 의존성, 뒤는 프로젝트의 의존성). 커밋 훅의 `check-yaml`은 문서 하나만 받아서 이 파일만 검사에서 뺐다 (`.pre-commit-config.yaml`). 저장소 전체에 다중 문서를 허용하지 않은 것은 compose나 워크플로에 잘못 들어간 `---`를 놓치지 않기 위해서다. pnpm 9는 이 파일을 읽지 못한다 (`ERR_PNPM_BROKEN_LOCKFILE`)
+- **Next의 standalone 서버는 `HOSTNAME`의 주소에 붙는다.** Docker가 이 값을 컨테이너 ID로 넣어서, 그대로 두면 컨테이너 안의 `127.0.0.1`로 붙지 않고 헬스체크가 `ECONNREFUSED`로 실패한다. 이미지에 `HOSTNAME=0.0.0.0`을 둔다
+- Vitest 설정 파일은 `.mts`다. `.ts`로 두면 Vite가 "ESM syntax in a file loaded as CommonJS" 경고를 낸다 (`package.json`에 `"type": "module"`이 없어서다)
+- 이미지는 440MB다 (`docker images`). 그중 390MB가 기본 이미지 `node:26-slim`이고, `.next/standalone`은 37MB, `.next/static`은 584KB다 (`du`)
+- 컨테이너의 메모리는 54MiB다 (`docker stats`, 요청이 거의 없는 상태의 골격. 화면이 생기면 다시 잰다)
+- `/`와 `/_not-found`는 빌드 때 정적으로 만들어진다 (`/healthz`는 요청마다 답한다). `/`의 응답은 `Cache-Control: s-maxage=31536000`이다 (헤더에서 읽음). API를 부르는 화면이 생기면 캐시 시간을 정해야 한다 (12장)
+- 의존성 설치는 잠금 파일 그대로 6초다 (맥, 캐시가 있는 상태). CI에는 의존성 캐시를 넣지 않았다
+- 빌드하면 `web/cache/`라는 빈 폴더가 생긴다. 무엇이 만드는지는 찾지 못했다. `web/.gitignore`와 `web/.dockerignore`에 넣었다
 
 **계정(2단계)은 소셜 로그인만 둔다.** 비밀번호를 저장하지 않는다 (FR-50). 첫 번째는 카카오다. 로그인은 Django가 맡고 Next에는 계정을 두지 않는다. 계정이 두 곳에 생기면 모바일 앱이 붙을 때 꼬인다. 각 서비스의 앱 등록에는 서비스 주소와 개인정보 처리방침이 필요하므로 1단계를 공개한 뒤에 한다.
 
@@ -999,12 +1038,14 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 1. ~~Django 골격: `backend/`에 프로젝트, 이미지, compose 서비스, CI 검사. 기능은 없다~~ **완료(2026.12.09, 9장)**
 2. ~~마트 테이블: Django 모델과 마이그레이션. Postgres 스키마를 나눌지 여기서 정한다~~ **완료(2026.12.09, 6장 "마트 테이블의 모양", 9장)**
 3. 집계 잡. 둘로 나눈다 (2026.12.09): 마트에 쓰는 경로와 "볼 수 있었던 시간"의 판정이 서로 다른 문제다
-   1. 마트 쓰기 경로 + `copy-dims`: 충전소·충전기 정보를 마트로 복사한다 (6장 "마트에 쓰는 방법")
+   1. ~~마트 쓰기 경로 + `copy-dims`: 충전소·충전기 정보를 마트로 복사한다 (6장 "마트에 쓰는 방법")~~ **완료(2026.12.10, #40)**
    2. `agg_occupancy`: 점유 패턴을 계산해 마트에 쓴다 (6장 "집계 규칙"). 큰 테이블의 교체 방식을 여기서 정한다
 4. 운영에 마트 마이그레이션 적용: `eonje-backend` 이미지를 GHCR에 올리고, 배포 스크립트에 `ensure_schema`·`migrate`를 넣는다. 머지 전에 운영 `.env`에 `DJANGO_SECRET_KEY`를 넣는다. 서비스는 아직 띄우지 않는다 (9장. 2026.12.09에 추가)
 5. 집계 DAG: `ev_aggregate_daily`
 6. API: 충전소 목록과 상세. `eonje-backend`를 운영에 처음 띄운다 (9장)
-7. 화면: Next
+7. 화면: Next. 둘로 나눈다 (2026.12.11)
+   1. 웹 골격: `web/`에 프로젝트, 이미지, compose 서비스, CI 검사. 화면은 없다. API나 데이터에 기대지 않아 순서와 상관없이 먼저 한다 (9장 "웹 골격")
+   2. 화면: 충전소 목록과 상세. API(6번) 뒤에 한다. `eonje-web`을 운영에 처음 띄운다
 8. 공개: 도메인, Tunnel, 방문 측정
 
 ## 12. 미결
@@ -1017,7 +1058,11 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - 운영계정 전환 시점과 요건 (서비스 URL 필요 여부)
 - 공공누리 유형과 출처 표기 문구
 - 도메인 (`eonje.kr` 등 확인)
-- 웹 배포: Next 서버를 A의 컨테이너로 돌리고 Cloudflare Tunnel로 여는 방식 vs 외부 호스팅. 서버에서 그린 페이지를 얼마 동안 캐시할지 (집계가 하루 한 번 바뀐다). API를 같은 도메인의 `/v1`로 둘지 `api.` 서브도메인으로 둘지 (CORS, 쿠키)
+- 웹: 배포 위치는 정했다 (A의 컨테이너, 같은 도메인의 `/v1`. 9장, 2026.12.11). 남은 것은 서버에서 그린 페이지를 얼마 동안 캐시할지(집계가 하루 한 번 바뀌고 현재 상태는 10분마다 바뀐다), Next 서버가 A에서 쓰는 메모리(골격은 개발 PC에서 54MiB였다. 화면이 생긴 뒤 A에서 잰다), 터널이 같은 도메인의 `/v1`을 backend로 나눠 보내는 방법(터널의 경로 규칙인지 Next가 넘겨주는지. 공개할 때 정한다)
+- 웹의 스타일 도구와 지도·차트 라이브러리: 골격에 넣지 않았다. 화면 PR에서 정한다. 지도(FR-01)는 카카오나 네이버의 SDK가 필요하고 서비스 주소를 등록한 키가 있어야 한다
+- 웹 도구의 버전: TypeScript 6과 ESLint 9로 고정했다 (9장). `eslint-config-next`가 ESLint 10과 TypeScript 7을 받는 때에 올린다
+- 웹 이미지의 크기: 440MB 중 390MB가 기본 이미지다. 더 작은 기본 이미지(alpine, distroless)로 바꿀지는 정하지 않았다. 배포 때 내려받는 시간이 문제가 되면 본다
+- 웹 CI(`web-check`, `web-image`)의 소요 시간: 첫 PR의 로그에서 읽어 9장에 적는다
 - DAG에 이미지 태그를 전달하는 방식 (Airflow Variable vs DAG 내 상수) — 2단계 CD 설계 때
 - 공식 Airflow 이미지에 git provider 포함 여부 (없으면 얇은 이미지)
 - 오프사이트 백업 대상 (R2 vs B2)

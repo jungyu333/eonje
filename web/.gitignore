@@ -1,0 +1,9 @@
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+/cache/
+
+# Next가 읽는 환경 파일 (.env.local, .env.production 등). 루트 .gitignore는 .env라는 이름만 막는다
+.env*
+!.env.example

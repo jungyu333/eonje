@@ -54,7 +54,9 @@ backend/      # Django + DRF. Owns the serving (mart) tables: models and migrati
               #   Separate uv project. config/ (settings.py: Env via pydantic-settings, urls.py, views.py: /healthz, wsgi.py),
               #   mart/ (models.py: the mart tables, migrations/, management/commands/ensure_schema.py),
               #   tests/ (pytest-django; conftest.py runs DB tests in a throwaway schema). No auth/admin apps yet.
-web/          # Next (TypeScript). Calls the API only; no business logic.
+web/          # Next (TypeScript, App Router). Calls the API only; no business logic. Separate Node project (pnpm).
+              #   Runs as a container on node A behind the `web` compose profile. Skeleton only: no screens yet.
+              #   src/app/ (layout, page, healthz/route.ts), tests/ (Vitest; mirrors src/, imports through `@/`).
 dags/         # Thin Airflow DAGs (a plain folder, no __init__.py). DockerOperator running eonje.cli in a runtime image;
               #   EONJE_* settings are read at execution time and passed as private_environment. GitDagBundle in prod.
 docker/       # One Dockerfile per runtime image: tasks/collector, tasks/spark, tasks/ml, backend, web
@@ -80,6 +82,17 @@ docs/         # design.md, requirements.md
   a dev PC; CI has none. `127.0.0.1` is always in `ALLOWED_HOSTS` because the container health check asks that host.
   Run backend commands through the `backend-*` make targets: the root environment has no Django, and the targets
   pass the check-only secret key that loading settings needs.
+- **`web/` meets the rest only through the API.** It never opens a database connection and never reads code from
+  `eonje/` or `backend/`. It is its own Node project (`web/package.json`, `web/pnpm-lock.yaml`; pnpm pinned by
+  `packageManager`), and its image is built from the `web/` context. Computation (occupancy, "not enough data")
+  stays in the API; the web app draws what it receives. Env vars are read in `web/src/env.ts` only; a `NEXT_PUBLIC_`
+  value is baked into the image at build time, so never put a secret in one. Run web commands through the `web-*`
+  make targets (they turn Next telemetry off). TypeScript 6 and ESLint 9 are pinned on purpose: `eslint-config-next`
+  does not accept TypeScript 7 or ESLint 10 yet. The `@/` alias lives in both `tsconfig.json` and `vitest.config.mts`.
+  The image sets `HOSTNAME=0.0.0.0`; without it the standalone server is unreachable on `127.0.0.1` in a container.
+  The root `.gitignore` is Python's (`lib/`, `build/`, `data/`, ...); `!web/**/` switches its folder rules off under
+  `web/`, and `web/.gitignore` decides what is ignored there, including Next's env files (design.md section 9,
+  "웹 골격"). `/healthz` is `force-dynamic`: a prerendered answer is cached for a year and would hide a dead server.
 - **External I/O lives only in `client/` and `storage/`.** `transform/` is pure: no HTTP, no DB, no filesystem.
   SparkSession creation, s3a reads, and JDBC writes belong in `storage/`.
 - **API vocabulary (`statId`, `chgerId`, `stat`, ...) is translated once in `transform/`** (`observations.py` for status
@@ -252,6 +265,11 @@ make backend-check     # backend: ruff + mypy + manage.py check + makemigrations
 make backend-test ARGS="tests/test_health.py"   # paths relative to backend/
 make backend-run       # Django dev server on 127.0.0.1:8000 (DJANGO_DEBUG=1)
 make backend-up        # backend container (compose profile `backend`); make backend-down removes it
+make web-install       # web/ dependencies from the lockfile (needs Node 26 and pnpm 12; no corepack in Node 26)
+make web-check         # web: ESLint + Prettier check + tsc + Vitest + next build — same as CI
+make web-test ARGS="tests/app/healthz.test.ts"   # paths relative to web/
+make web-run           # Next dev server on 127.0.0.1:3000
+make web-up            # web container (compose profile `web`); make web-down removes it
 ```
 
 ## Output Language
