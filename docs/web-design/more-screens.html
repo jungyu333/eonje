@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>언제충전 디자인: 나머지 화면</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/sun-typeface/SUIT@2/fonts/variable/woff2/SUIT-Variable.css">
+<style>
+  :root {
+    --bg:#ffffff; --ink:#111315; --sub:#55595f; --faint:#8d9198; --rule:#e4e4e1; --soft:#f4f4f2;
+    --lime:#cde28a; --peach:#ffe2d6;
+    --h0:#f1f1ef; --h1:#d3d4d1; --h2:#a2a4a1; --h3:#5f6260; --h4:#17191a;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#e9eaec; color:var(--ink); line-height:1.5; -webkit-font-smoothing:antialiased;
+    font-family:"SUIT Variable","Apple SD Gothic Neo",system-ui,sans-serif; font-weight:500; }
+  .page { max-width:1240px; margin:0 auto; padding:36px 24px 90px; }
+  .page > h1 { font-size:28px; font-weight:800; letter-spacing:-0.02em; margin:0 0 6px; }
+  .page > .lead { color:var(--sub); margin:0 0 34px; max-width:46em; }
+  .page > h2 { font-size:19px; font-weight:800; margin:46px 0 4px; }
+  .page > .note { color:var(--sub); font-size:14px; margin:0 0 14px; max-width:48em; }
+  p { margin:0; }
+
+  /* 공통 부품 */
+  .hl { background:linear-gradient(transparent 58%, var(--lime) 58%); }
+  .strip { display:grid; grid-template-columns:repeat(24,1fr); gap:1px; height:10px; }
+  .strip i, .c { display:block; }
+  .v0{background:var(--h0)} .v1{background:var(--h1)} .v2{background:var(--h2)} .v3{background:var(--h3)} .v4{background:var(--h4)}
+  .free{background:var(--lime)}
+  .na{background:repeating-linear-gradient(135deg,var(--bg) 0 2px,var(--h1) 2px 3px); box-shadow:inset 0 0 0 1px var(--rule)}
+  .cur{outline:2px solid var(--ink); outline-offset:1px; position:relative; z-index:1}
+  .btn { display:inline-block; padding:10px 18px; border-radius:999px; font-weight:700; font-size:14px; background:var(--ink); color:var(--lime); }
+  .btn.line { background:transparent; color:var(--ink); box-shadow:inset 0 0 0 1.5px var(--ink); }
+  .btn.off { background:transparent; color:var(--faint); box-shadow:inset 0 0 0 1.5px var(--rule); border-style:dashed; }
+  .chipf { display:inline-block; padding:6px 12px; border-radius:999px; font-size:13px; box-shadow:inset 0 0 0 1px var(--rule); }
+  .chipf.on { background:var(--ink); color:#fff; box-shadow:none; font-weight:700; }
+  .broken { background:var(--peach); font-weight:700; font-size:12.5px; padding:1px 7px; }
+  .later { border:1px dashed var(--faint); color:var(--faint); padding:9px 12px; font-size:12.5px; }
+
+  /* PC 창 */
+  .win { background:var(--bg); border-radius:10px; overflow:hidden; box-shadow:0 0 0 1px rgba(17,19,21,.1); }
+  .hdr { display:flex; align-items:center; gap:30px; padding:0 28px; height:58px; border-bottom:1px solid var(--rule); font-size:15px; }
+  .logo { font-weight:800; font-size:18px; letter-spacing:-0.03em; }
+  .hdr nav { display:flex; gap:24px; color:var(--sub); }
+  .hdr nav .on { color:var(--ink); font-weight:800; box-shadow:0 2px 0 var(--ink); padding:18px 0; }
+  .hdr .find { margin-left:auto; width:280px; padding:9px 14px; background:var(--soft); color:var(--faint); font-size:14px; border-radius:999px; }
+  .ftr { border-top:1px solid var(--rule); padding:18px 28px 22px; font-size:12.5px; color:var(--sub); display:flex; gap:22px; flex-wrap:wrap; }
+  .ftr span:first-child { margin-right:auto; }
+
+  .find-body { display:grid; grid-template-columns:400px 1fr; min-height:500px; }
+  .list { padding:22px 28px; border-right:1px solid var(--rule); }
+  .list h3 { font-size:21px; font-weight:800; letter-spacing:-0.02em; margin:0 0 12px; }
+  .filters { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px; }
+  .count { font-size:12.5px; color:var(--faint); margin:12px 0 2px; }
+  .row { padding:14px 0; border-top:1px solid var(--rule); }
+  .row .nm { font-weight:700; font-size:15px; }
+  .row .ad { font-size:12.5px; color:var(--faint); }
+  .row .say { font-size:14px; margin:6px 0 7px; }
+  .row .hrs { display:flex; justify-content:space-between; font-size:10.5px; color:var(--faint); margin-top:3px; }
+  .row.sel { box-shadow:-28px 0 0 var(--soft), 28px 0 0 var(--soft); background:var(--soft); }
+  .map { background:#eceee9; position:relative; overflow:hidden; }
+  .map::before { content:""; position:absolute; inset:0; background:
+      linear-gradient(115deg, transparent 47%, #fff 47% 49%, transparent 49%),
+      linear-gradient(20deg, transparent 60%, #fff 60% 61.5%, transparent 61.5%),
+      linear-gradient(165deg, transparent 30%, #fff 30% 31%, transparent 31%); }
+  .pin { position:absolute; padding:4px 9px; font-size:12px; font-weight:700; background:var(--bg); box-shadow:0 0 0 1.5px var(--ink); border-radius:999px; }
+  .pin.good { background:var(--lime); }
+  .pin.busy { background:var(--ink); color:#fff; }
+  .maptag { position:absolute; left:16px; bottom:14px; font-size:12px; color:var(--sub); background:var(--bg); padding:5px 10px; }
+
+  .det-body { display:grid; grid-template-columns:1fr 330px; gap:44px; padding:26px 28px 34px; }
+  .crumb { font-size:12.5px; color:var(--faint); margin-bottom:14px; }
+  .st { font-size:15px; font-weight:700; }
+  .st small { font-weight:500; color:var(--sub); font-size:13px; margin-left:8px; }
+  .big { font-size:38px; line-height:1.25; font-weight:800; letter-spacing:-0.035em; margin:10px 0 12px; }
+  .basis { font-size:13.5px; color:var(--sub); max-width:38em; }
+  .acts { display:flex; gap:8px; margin:20px 0 30px; }
+  .hm-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
+  .hm-head h3 { font-size:17px; font-weight:800; margin:0; }
+  .seg { display:flex; gap:16px; font-size:14px; color:var(--faint); }
+  .seg .on { color:var(--ink); font-weight:800; box-shadow:0 2px 0 var(--ink); }
+  .hm { display:grid; grid-template-columns:26px repeat(24,1fr); gap:3px; align-items:center; }
+  .hm .d { font-size:12.5px; color:var(--sub); }
+  .hm .d.today { color:var(--ink); font-weight:800; }
+  .hm .c { aspect-ratio:1; }
+  .hm-hours { display:grid; grid-template-columns:26px repeat(8,1fr); font-size:11.5px; color:var(--faint); margin-top:6px; }
+  .key { display:flex; align-items:center; gap:7px; font-size:12.5px; color:var(--sub); margin-top:14px; flex-wrap:wrap; }
+  .key .c { width:14px; height:14px; } .key .gap { width:12px; }
+  .tip { margin-top:14px; padding-left:12px; border-left:3px solid var(--ink); font-size:14px; }
+  .side h3 { font-size:15px; font-weight:800; margin:0 0 4px; display:flex; justify-content:space-between; align-items:baseline; }
+  .side h3 small { font-weight:500; font-size:12.5px; color:var(--faint); }
+  .side section + section { margin-top:26px; }
+  .nowv { font-size:21px; font-weight:800; letter-spacing:-0.02em; margin:2px 0 10px; }
+  .ch { display:flex; justify-content:space-between; gap:10px; padding:10px 0; border-top:1px solid var(--rule); font-size:14px; }
+  .ch small { display:block; font-size:12.5px; color:var(--faint); }
+  .ch b { font-weight:700; }
+  dl { margin:6px 0 0; display:grid; grid-template-columns:70px 1fr; row-gap:6px; font-size:13.5px; }
+  dt { color:var(--faint); } dd { margin:0; }
+
+  /* 휴대폰 */
+  .phones { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:22px; align-items:start; }
+  @media (max-width:1100px){ .phones { grid-template-columns:repeat(2, minmax(0,320px)); } .find-body,.det-body{ grid-template-columns:1fr; } }
+  .ph { background:var(--bg); border-radius:30px; overflow:hidden; box-shadow:0 0 0 1px rgba(17,19,21,.1); display:flex; flex-direction:column; min-height:590px; font-size:14px; }
+  .ph .in { flex:1; padding:18px 18px 10px; }
+  .ph h3 { font-size:22px; font-weight:800; letter-spacing:-0.025em; margin:0 0 12px; }
+  .ph .srch { padding:11px 14px; background:var(--soft); border-radius:999px; color:var(--faint); margin-bottom:10px; }
+  .ph .row .say { font-size:13.5px; }
+  .ph .tabs { display:grid; grid-template-columns:repeat(3,1fr); text-align:center; font-size:12px; color:var(--faint); padding:10px 0 16px; border-top:1px solid var(--rule); }
+  .ph .tabs .on { color:var(--ink); font-weight:800; }
+  .cap { font-size:13px; color:var(--sub); margin-top:8px; }
+  .phbig { font-size:21px; line-height:1.3; font-weight:800; letter-spacing:-0.025em; margin:4px 0 10px; }
+  .mini { display:grid; grid-template-columns:16px repeat(24,1fr); gap:1.5px; align-items:center; margin:12px 0 4px; }
+  .mini .d { font-size:10px; color:var(--sub); } .mini .c { aspect-ratio:1; }
+  .sk { background:var(--soft); height:13px; margin:9px 0; }
+  .sk.w6{width:60%} .sk.w4{width:40%} .sk.w9{width:90%} .sk.tall{height:26px}
+  .empty { padding:46px 4px 0; }
+  .empty p { color:var(--sub); margin:6px 0 16px; }
+
+  /* 규칙 */
+  .sys { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:22px; }
+  @media (max-width:900px){ .sys { grid-template-columns:1fr; } }
+  .panel { background:var(--bg); padding:20px 22px 22px; border-radius:10px; }
+  .panel h3 { font-size:15px; font-weight:800; margin:0 0 12px; }
+  .sw { display:grid; grid-template-columns:34px 1fr; gap:10px; align-items:center; font-size:13px; padding:4px 0; }
+  .sw i { height:26px; box-shadow:inset 0 0 0 1px var(--rule); }
+  .sw small { color:var(--faint); display:block; font-size:12px; }
+  .ty p { padding:5px 0; border-top:1px solid var(--rule); display:flex; justify-content:space-between; align-items:baseline; gap:12px; }
+  .ty small { color:var(--faint); font-size:12px; font-weight:500; white-space:nowrap; letter-spacing:0; }
+  .panel ul { margin:0; padding-left:18px; font-size:13.5px; color:var(--sub); }
+  .panel li { padding:2px 0; }
+  .ask { font-size:15px; max-width:50em; margin:40px 0 0; padding-left:20px; }
+
+  /* 어두운 화면: 같은 부품, 값만 바뀐다 */
+  .dark { --bg:#141615; --ink:#f1f1ee; --sub:#a9ada9; --faint:#7d827e; --rule:#2c302e; --soft:#1f2221;
+          --h0:#1f2221; --h1:#3a3e3c; --h2:#6b6f6c; --h3:#a9ada9; --h4:#ecece8; --peach:#5a2e1e; color:var(--ink); }
+  .dark .btn { background:var(--lime); color:#111315; }
+  .dark .chipf.on { background:var(--ink); color:#141615; }
+  .dark .hl { background:none; box-shadow:inset 0 -0.42em 0 #4d5a2a; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>언제충전 디자인: 나머지 화면</h1>
+  <p class="lead">앞 장에서 그리지 않은 화면입니다. 같은 색, 같은 글자, 같은 부품으로 그렸습니다. 대부분 나중 단계의 기능이라 숫자와 문장은 모두 예시입니다.</p>
+
+  <h2>나중 기능이 다 들어간 충전소 상세</h2>
+  <p class="note">앞 장에서 점선으로 비워 둔 자리에 기능을 채운 모습입니다. 순서는 그대로입니다: 결론, 지금, 근거, 낱개, 부가 정보. 예측에는 늘 얼마나 믿을 만한지가 붙습니다.</p>
+  <div class="phones">
+    <div>
+      <div class="ph"><div class="in">
+        <p style="display:flex;justify-content:space-between;font-size:13.5px;margin-bottom:14px"><span>뒤로</span><span><b>공유</b> &nbsp; <b>담김</b></span></p>
+        <p class="st">판교역 공영주차장</p>
+        <p class="phbig"><span class="hl">평일 저녁 7시가 넘으면</span><br><span class="hl">거의 비어 있어요</span></p>
+        <div class="row" style="margin-top:14px"><p class="ad">지금 가면</p><p class="nm" style="font-size:17px">빈 충전기가 없을 때가 많아요</p><p class="say" style="color:var(--sub)">이 시간대에 10번 보면 3번쯤 비어 있었어요. 믿을 만해요 (4주 모두 봄)</p></div>
+        <div class="row"><p class="ad">출발하기 좋은 때</p><p style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><span class="chipf" style="background:var(--lime);box-shadow:none;font-weight:700">저녁 7시 반</span><span class="chipf">저녁 9시</span><span class="chipf">내일 아침 6시</span></p></div>
+        <div class="row"><p class="ad">근처의 덜 붐비는 곳</p><p class="nm">분당구청 <span style="font-weight:500;color:var(--sub)">걸어서 6분</span></p><p class="say"><span class="hl">지금 가기 좋아요</span></p></div>
+      </div>
+      <p style="padding:10px 16px 12px;border-top:1px solid var(--rule);display:grid;grid-template-columns:1fr 1fr;gap:8px"><span class="btn line" style="text-align:center;padding:13px 0">비면 알림</span><span class="btn" style="text-align:center;padding:13px 0">길찾기</span></p>
+      </div>
+      <p class="cap">위쪽: 확률, 출발 추천, 대안</p>
+    </div>
+    <div>
+      <div class="ph"><div class="in">
+        <div class="hm-head"><h3 style="font-size:16px;margin:0">충전기 6대</h3><span style="font-size:12.5px;color:var(--faint)">12분 전 기준</span></div>
+        <div class="ch"><p>1번 급속<small>100kW</small></p><p style="text-align:right"><b>사용 중</b><small>10분에서 25분 뒤에 끝날 것 같아요</small></p></div>
+        <div class="ch"><p>2번 급속<small>100kW</small></p><p style="text-align:right"><b>비어 있음</b></p></div>
+        <div class="ch"><p>3번 완속<small>7kW</small></p><p style="text-align:right"><span class="broken">5일째 고장</span></p></div>
+        <div class="ch"><p>4번 완속<small>7kW</small></p><p style="text-align:right"><b>사용 중</b><small>보통보다 오래 서 있어요 (9시간째)</small></p></div>
+        <div class="ch" style="display:block"><p><b>4번 완속만 보기</b></p><div class="mini" data-mini></div><p style="font-size:12.5px;color:var(--sub)">한 번에 보통 7시간 40분 서 있어요 (최근 4주, 31번)</p></div>
+      </div></div>
+      <p class="cap">아래쪽: 남은 시간, 오래 선 차, 충전기 한 대의 패턴</p>
+    </div>
+    <div>
+      <div class="ph" style="background:#00000022"><div style="flex:1"></div>
+        <div style="background:var(--bg);padding:22px 20px 18px;border-radius:22px 22px 0 0">
+          <p class="nm" style="font-size:19px;font-weight:800;letter-spacing:-0.02em">비면 알려 드릴게요</p>
+          <p style="font-size:13.5px;color:var(--sub);margin:4px 0 16px">판교역 공영주차장, 급속</p>
+          <p class="ad" style="margin-bottom:6px">얼마 동안 지켜볼까요</p>
+          <p style="display:flex;gap:6px"><span class="chipf">15분</span><span class="chipf on">30분</span><span class="chipf">1시간</span></p>
+          <p class="tip" style="margin:16px 0 18px;font-size:13.5px">이 시간대에는 <b>보통 20분쯤 뒤에</b> 한 대가 비어요.</p>
+          <span class="btn" style="display:block;text-align:center;padding:13px">30분 동안 알림 받기</span>
+          <p style="font-size:12px;color:var(--faint);margin-top:10px">30분이 지나면 알아서 멈춰요.</p>
+        </div>
+      </div>
+      <p class="cap">비면 알림 요청 (아래에서 올라오는 판)</p>
+    </div>
+    <div>
+      <div class="ph"><div class="in">
+        <h3>내 충전소</h3>
+        <div style="background:var(--ink);color:#fff;padding:12px 14px;margin-bottom:6px"><p style="font-size:12.5px;color:var(--lime);font-weight:700">지켜보는 중, 18분 남음</p><p style="font-weight:700">판교역 공영주차장 급속</p><p style="font-size:12.5px;opacity:.75">비면 바로 알려 드려요. 그만 보기</p></div>
+        <div class="row"><p class="nm">판교역 공영주차장</p><p class="say">붐비는 시간이에요. <span class="hl">7시부터 한가해져요</span></p><div class="strip" data-strip="0"></div></div>
+        <div class="row"><p class="nm">우리집 아파트 지하 2층 <span class="broken">1대 고장</span></p><p class="say"><span class="hl">지금 가기 좋아요</span></p><div class="strip" data-strip="9"></div></div>
+        <div class="row"><p class="nm">회사 주차타워</p><p class="say">보통이에요. 10시부터 한가해져요</p><div class="strip" data-strip="1"></div></div>
+      </div><div class="tabs"><span>찾기</span><span>둘러보기</span><span class="on">내 충전소</span></div></div>
+      <p class="cap">로그인한 뒤의 내 충전소</p>
+    </div>
+  </div>
+
+  <h2>PC: 두 곳 비교</h2>
+  <p class="note">히트맵 둘을 위아래로 놓고, 차이를 문장으로 먼저 말합니다. 같은 시간 눈금을 써서 세로로 훑으면 비교가 됩니다.</p>
+  <div class="win">
+    <div class="hdr"><span class="logo">언제충전</span><nav><span class="on">찾기</span><span>둘러보기</span><span>내 충전소</span></nav><span class="find">충전소 이름이나 주소</span></div>
+    <div style="padding:26px 28px 34px;max-width:860px">
+      <p class="crumb">찾기 / 두 곳 비교</p>
+      <p class="big" style="font-size:30px"><span class="hl">평일 저녁에는 분당구청이</span><br><span class="hl">한 시간 먼저 한가해져요</span></p>
+      <p class="basis" style="margin-bottom:26px">주말 낮에는 두 곳 모두 붐벼요. 급속 충전기만 견줬어요.</p>
+      <div class="hm-head"><h3>판교역 공영주차장</h3><span style="font-size:13px;color:var(--sub)">급속 2대</span></div>
+      <div class="hm" data-hm></div>
+      <div class="hm-head" style="margin-top:24px"><h3>분당구청</h3><span style="font-size:13px;color:var(--sub)">급속 3대</span></div>
+      <div class="hm" data-hm2></div>
+      <div class="hm-hours"><span></span><span>0시</span><span>3</span><span>6</span><span>9</span><span>12</span><span>15</span><span>18</span><span>21</span></div>
+    </div>
+  </div>
+
+  <h2>둘러보기의 나머지</h2>
+  <p class="note">하루 띠를 되풀이해 씁니다. 시설을 견줄 때도, 예보를 볼 때도 같은 그림이라 새로 배울 것이 없습니다.</p>
+  <div class="phones">
+    <div>
+      <div class="ph"><div class="in">
+        <p style="font-size:13.5px;margin-bottom:12px">뒤로</p>
+        <h3>오래 고장난 충전기</h3>
+        <div class="filters"><span class="chipf on">분당구</span><span class="chipf">운영기관</span><span class="chipf">시설</span></div>
+        <p class="count">7대, 사흘 넘게 고장인 것만</p>
+        <div class="row"><p class="nm">서현역 환승주차장 2번</p><p class="ad">급속 50kW, 환경부</p><p class="say"><span class="broken">23일째</span> 11월 18일부터</p></div>
+        <div class="row"><p class="nm">이마트 분당점 5번</p><p class="ad">완속 7kW, 차지비</p><p class="say"><span class="broken">9일째</span> 12월 2일부터</p></div>
+        <div class="row"><p class="nm">판교역 공영주차장 3번</p><p class="ad">완속 7kW, 환경부</p><p class="say"><span class="broken">5일째</span> 12월 6일부터</p></div>
+        <p style="font-size:12px;color:var(--faint);margin-top:10px">자료를 못 받은 날은 세지 않아요.</p>
+      </div><div class="tabs"><span>찾기</span><span class="on">둘러보기</span><span>내 충전소</span></div></div>
+      <p class="cap">오래 고장난 충전기</p>
+    </div>
+    <div>
+      <div class="ph"><div class="in">
+        <p style="font-size:13.5px;margin-bottom:12px">뒤로</p>
+        <h3>시설별로 보기</h3>
+        <div class="filters"><span class="chipf on">분당구</span><span class="chipf on">수요일</span><span class="chipf on">급속</span></div>
+        <div class="row"><p class="nm">마트 <span style="font-weight:500;color:var(--faint);font-size:12.5px">31대</span></p><div class="strip" data-strip="22" style="margin-top:7px"></div></div>
+        <div class="row"><p class="nm">공영주차장 <span style="font-weight:500;color:var(--faint);font-size:12.5px">24대</span></p><div class="strip" data-strip="0" style="margin-top:7px"></div></div>
+        <div class="row"><p class="nm">아파트 <span style="font-weight:500;color:var(--faint);font-size:12.5px">42대</span></p><div class="strip" data-strip="6" style="margin-top:7px"></div></div>
+        <div class="row"><p class="nm">관공서 <span style="font-weight:500;color:var(--faint);font-size:12.5px">21대</span></p><div class="strip" data-strip="9" style="margin-top:7px"></div><div class="hrs"><span>0시</span><span>6</span><span>12</span><span>18</span><span>23</span></div></div>
+      </div><div class="tabs"><span>찾기</span><span class="on">둘러보기</span><span>내 충전소</span></div></div>
+      <p class="cap">시설과 지역별 비교</p>
+    </div>
+    <div>
+      <div class="ph"><div class="in">
+        <p style="font-size:13.5px;margin-bottom:12px">뒤로</p>
+        <h3>혼잡 예보</h3>
+        <p class="phbig" style="font-size:19px">오늘 저녁은 <span class="hl">8시부터</span> 한가할 것 같아요</p>
+        <div class="row"><p class="nm">오늘 (수)</p><div class="strip" data-strip="0" style="margin-top:7px"></div></div>
+        <div class="row"><p class="nm">내일 (목)</p><div class="strip" data-strip="23" style="margin-top:7px"></div><div class="hrs"><span>0시</span><span>6</span><span>12</span><span>18</span><span>23</span></div></div>
+        <p style="font-size:12.5px;color:var(--sub);margin-top:14px">지난주 예보는 10번 중 8번 맞았어요. 맞은 정도 보기</p>
+      </div><div class="tabs"><span>찾기</span><span class="on">둘러보기</span><span>내 충전소</span></div></div>
+      <p class="cap">혼잡 예보와 적중률</p>
+    </div>
+    <div>
+      <div class="ph"><div class="in">
+        <p style="font-size:13.5px;margin-bottom:12px">뒤로</p>
+        <h3>이 서비스가 재는 것</h3>
+        <p style="font-size:14.5px;margin-bottom:12px"><b>충전이 아니라 자리를 잽니다.</b> 충전기에 차가 연결돼 있던 시간이에요. 다 충전하고 세워 둔 차도 들어갑니다.</p>
+        <p style="font-size:14.5px;margin-bottom:12px"><b>실시간이 아니에요.</b> 10분마다 받아 옵니다. 화면의 상태는 "몇 분 전 기준"으로 읽어 주세요.</p>
+        <p style="font-size:14.5px;margin-bottom:12px"><b>모르는 것은 모른다고 합니다.</b> 자료를 못 받은 시간은 빈 것으로 치지 않고 빗금으로 둡니다.</p>
+        <p style="font-size:12.5px;color:var(--faint)">출처: 한국환경공단 전기자동차 충전소 정보</p>
+      </div><div class="tabs"><span>찾기</span><span>둘러보기</span><span class="on">내 충전소</span></div></div>
+      <p class="cap">안내</p>
+    </div>
+  </div>
+
+  <h2>로그인과 어두운 화면</h2>
+  <p class="note">로그인은 왜 필요한지를 먼저 말합니다. 어두운 화면에서는 붐비는 칸이 밝아지고 연두는 그대로입니다.</p>
+  <div class="phones">
+    <div>
+      <div class="ph"><div class="in" style="display:flex;flex-direction:column">
+        <p style="font-size:13.5px;margin-bottom:60px">닫기</p>
+        <p class="phbig">자주 가는 충전소를<br>어디서나 볼 수 있어요</p>
+        <p style="color:var(--sub);font-size:14px">담아 둔 충전소가 휴대폰과 PC에서 같이 보이고, 비면 알림을 받을 수 있어요.</p>
+        <div style="margin-top:auto;padding-bottom:10px"><span class="btn" style="display:block;text-align:center;padding:14px;background:#fee500;color:#111315">카카오로 계속하기</span><p style="font-size:12px;color:var(--faint);margin-top:12px;text-align:center">이메일과 비밀번호는 받지 않아요</p></div>
+      </div></div>
+      <p class="cap">로그인</p>
+    </div>
+    <div>
+      <div class="ph dark"><div class="in">
+        <p style="display:flex;justify-content:space-between;font-size:13.5px;margin-bottom:14px"><span>뒤로</span><span><b>공유</b> &nbsp; <b>담기</b></span></p>
+        <p class="st">판교역 공영주차장</p>
+        <p class="phbig"><span class="hl">평일 저녁 7시가 넘으면</span><br><span class="hl">거의 비어 있어요</span></p>
+        <p style="font-size:12.5px;color:var(--sub)">최근 4주를 봤어요. 자리를 차지한 시간을 잽니다.</p>
+        <div class="mini" data-mini></div>
+        <p class="tip" style="font-size:13px"><b>수요일 오후 6시</b> 보통 6대 중 4대가 차 있어요</p>
+        <div class="ch" style="margin-top:14px"><p>1번 급속<small>100kW</small></p><p><b>사용 중</b></p></div>
+        <div class="ch"><p>3번 완속<small>7kW</small></p><p><span class="broken">5일째 고장</span></p></div>
+      </div>
+      <p style="padding:10px 16px 12px;border-top:1px solid var(--rule)"><span class="btn" style="display:block;text-align:center;padding:13px">길찾기</span></p>
+      </div>
+      <p class="cap">어두운 화면: 상세</p>
+    </div>
+    <div>
+      <div class="ph dark"><div class="in">
+        <h3>충전소 찾기</h3>
+        <p class="srch">충전소 이름이나 주소</p>
+        <div class="filters"><span class="chipf on">분당구</span><span class="chipf on">급속</span><span class="chipf">지도로 보기</span></div>
+        <p class="count">42곳, 수요일 오후 6시 기준</p>
+        <div class="row"><p class="nm">판교역 공영주차장</p><p class="say">붐비는 시간이에요. <span class="hl">7시부터 한가해져요</span></p><div class="strip" data-strip="0"></div></div>
+        <div class="row"><p class="nm">분당구청</p><p class="say"><span class="hl">지금 가기 좋아요</span></p><div class="strip" data-strip="9"></div></div>
+        <div class="row"><p class="nm">이마트 분당점</p><p class="say">보통이에요. 10시부터 한가해져요</p><div class="strip" data-strip="1"></div></div>
+      </div><div class="tabs"><span class="on">찾기</span><span>둘러보기</span><span>내 충전소</span></div></div>
+      <p class="cap">어두운 화면: 찾기</p>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  // 예시 값. 0~4는 붐비는 정도, -1은 자료가 모자란 칸. seed로 충전소마다 모양을 조금 바꾼다
+  function level(d, h, seed) {
+    seed = seed || 0;
+    if (!seed && ((d === 1 && h >= 2 && h <= 4) || (d === 6 && h >= 1 && h <= 3))) return -1;
+    const s = (h + seed) % 24, wk = d < 5;
+    let v = 0;
+    if (wk) {
+      if (s >= 7 && s <= 9) v = 3; else if (s >= 10 && s <= 11) v = 2; else if (s >= 12 && s <= 13) v = 4;
+      else if (s >= 14 && s <= 16) v = 2; else if (s >= 17 && s <= 18) v = 4; else if (s === 19) v = 2; else if (s >= 20 && s <= 22) v = 1;
+    } else {
+      if (s >= 10 && s <= 12) v = 3; else if (s >= 13 && s <= 16) v = 4; else if (s >= 17 && s <= 19) v = 2; else if (s === 9 || s === 20) v = 1;
+    }
+    return v;
+  }
+  function cls(v, h) { return v < 0 ? "na" : (v === 0 && h >= 7 ? "free" : "v" + v); }
+  const days = ["월", "화", "수", "목", "금", "토", "일"];
+  function fillGrid(el, withCur) {
+    days.forEach((name, d) => {
+      const lab = document.createElement("span");
+      lab.className = "d" + (d === 2 ? " today" : ""); lab.textContent = name; el.appendChild(lab);
+      for (let h = 0; h < 24; h++) {
+        const c = document.createElement("i");
+        c.className = "c " + cls(level(d, h), h) + (withCur && d === 2 && h === 18 ? " cur" : "");
+        el.appendChild(c);
+      }
+    });
+  }
+  document.querySelectorAll("[data-hm]").forEach((el) => fillGrid(el, true));
+  document.querySelectorAll("[data-hm2]").forEach((el) => { days.forEach((name, d) => { const lab = document.createElement("span"); lab.className = "d"; lab.textContent = name; el.appendChild(lab); for (let h = 0; h < 24; h++) { const c = document.createElement("i"); c.className = "c " + cls(level(d, h, 1), h); el.appendChild(c); } }); });
+  document.querySelectorAll("[data-mini]").forEach((el) => fillGrid(el, true));
+  document.querySelectorAll("[data-strip]").forEach((el) => {
+    const seed = el.dataset.strip;
+    for (let h = 0; h < 24; h++) {
+      const c = document.createElement("i");
+      c.className = (seed === "na" ? "na" : cls(level(2, h, Number(seed)), h)) + (h === 18 && seed !== "na" ? " cur" : "");
+      el.appendChild(c);
+    }
+  });
+</script>
+</body>
+</html>

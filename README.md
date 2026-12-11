@@ -23,6 +23,7 @@
 
 - [요구사항](docs/requirements.md) — 무엇을 만들고 만들지 않는지, 수용 기준
 - [설계](docs/design.md) — 아키텍처, 데이터 모델, 수집 전략, 기술 스택
+- [화면 디자인](docs/web-design.md) — 화면 구조, 색, 글자, 부품, 말투. 그림은 `docs/web-design/`
 
 ## 로컬에서 수집 돌려 보기
 
