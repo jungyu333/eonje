@@ -19,5 +19,5 @@ test("healthz answers with a JSON content type", () => {
 
   // THEN the body is declared as JSON
   const contentType = response.headers.get("content-type") ?? "";
-  expect(contentType.split(";")[0].trim()).toBe("application/json");
+  expect(contentType).toMatch(/^application\/json\b/);
 });
