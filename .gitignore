@@ -226,7 +226,6 @@ logs/
 *.parquet
 .claude/settings.local.json
 
-# web/는 Node 프로젝트다. 위의 Python용 규칙(lib/, build/, dist/)이 web/의 소스 폴더를 가리지 않게 한다
-!web/src/**/lib/
-!web/src/**/build/
-!web/src/**/dist/
+# web/는 Node 프로젝트다. 위의 Python용 폴더 규칙(lib/, build/, data/, downloads/ 등)이 web/ 아래의 폴더를
+# 가리지 않게 한다. web/에서 무엇을 무시할지는 web/.gitignore가 정한다
+!web/**/
