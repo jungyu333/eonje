@@ -63,7 +63,7 @@ docker/       # One Dockerfile per runtime image: tasks/collector, tasks/spark, 
 infra/        # compose.node-a.yaml, compose.node-b.yaml, postgres/init.sh, migrations/ (Alembic), .env.example
 tests/        # unit/ (no Airflow, no network, no JVM), db/ (`db` marker, needs Postgres), spark/ (`spark` marker, runs
               #   inside the eonje-spark image: transform, storage/lake, load flows), fixtures/ (real API responses, keys removed)
-docs/         # design.md, requirements.md
+docs/         # design.md, requirements.md, web-design.md (screens, colors, type, components, wording; mockups in web-design/)
 ```
 
 ## Boundary Rules
