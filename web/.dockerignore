@@ -4,3 +4,5 @@ cache
 tests
 next-env.d.ts
 *.tsbuildinfo
+# 환경 파일이 빌드에 들어가면 NEXT_PUBLIC_ 값이 이미지에 박힌다
+.env*
