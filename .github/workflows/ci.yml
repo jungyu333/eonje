@@ -95,7 +95,12 @@ jobs:
               - dags/**
               - docker/tasks/**
               - docker/airflow/**
-              - backend/**
+              # only what docker/backend/Dockerfile copies: a change to backend/tests must not deploy
+              - backend/manage.py
+              - backend/config/**
+              - backend/mart/**
+              - backend/pyproject.toml
+              - backend/uv.lock
               - docker/backend/**
               - infra/**
               - pyproject.toml
@@ -299,8 +304,8 @@ jobs:
         if: failure()
         run: docker compose -f infra/compose.node-a.yaml --env-file .env logs postgres
 
-  # Also on main when a deploy is due: publish pushes this image, and the build cache
-  # written by a pull request is not readable from main.
+  # On main too, whenever the backend filter matches or a deploy is due: publish pushes this
+  # image, and the build cache written by a pull request is not readable from main.
   backend-image:
     runs-on: ubuntu-latest
     needs: [changes, backend-check]
@@ -340,6 +345,12 @@ jobs:
           fi
           echo "$out"
           grep -q "DJANGO_SECRET_KEY is empty" <<< "$out"
+          # The deploy runs these through manage.py, not gunicorn (compose service backend-migrate).
+          # Needs no database: fails when the command is not in the image or manage.py cannot run.
+          docker run --rm --entrypoint python -e DJANGO_SECRET_KEY=ci-only-not-a-secret \
+            eonje-backend:ci manage.py help ensure_schema > /dev/null
+          docker run --rm --entrypoint python -e DJANGO_SECRET_KEY=ci-only-not-a-secret \
+            eonje-backend:ci manage.py help migrate > /dev/null
       - name: backend logs on failure
         if: failure()
         run: docker logs backend
