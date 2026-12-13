@@ -224,9 +224,14 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
 - Images per runtime under `docker/`; image name = folder name (`eonje-collector`, `eonje-spark`, `eonje-ml`,
   `eonje-backend`, `eonje-web`).
   Same entrypoint for every task image: `python -m eonje.cli <job> --run-id <id> --run-after <iso8601>`. Airflow's image never contains eonje or Spark.
-  `eonje-backend` runs gunicorn on port 8000. Its compose service sits behind the `backend` profile and the image is
-  not published yet (design.md section 9, PR order in section 11). Its database address is `EONJE_DATABASE_URL`,
-  the one setting it shares with the pipeline.
+  `eonje-backend` runs gunicorn on port 8000. Its compose service sits behind the `backend` profile and is not
+  started in production yet; the published image is used there only by the `backend-migrate` tool service, which
+  the deploy script runs after Alembic (`ensure_schema`, then `migrate`; design.md sections 8.3 and 9). So a merged
+  model change alters the production schema: keep mart migrations compatible with the previous image. Its database
+  address is `EONJE_DATABASE_URL`, the one setting it shares with the pipeline. The settings model hides input
+  values in validation errors (`hide_input_in_errors`): deploy logs are public and the input includes that URL.
+- The deploy workflow file that runs on a rollback is the one on `main`; only the compose file and script come
+  from the target sha. Decide which images a sha needs from that sha's compose file, never from a fixed list.
 - Images are pushed to GHCR tagged with the git sha. **No code on servers**: a node holds only `compose.yaml`, `.env`,
   and volumes; nobody runs `git pull` or `pip install` there. DAGs reach Airflow via GitDagBundle tracking the `deploy` ref, which CD moves after images are pushed.
 - Node A (always on): Airflow, Postgres, SeaweedFS (S3), collector, API, cloudflared, Spark master (+worker until B).
@@ -260,6 +265,7 @@ make run JOB=fetch-delta RUN_ID=manual__x RUN_AFTER=2026-10-28T01:10:00+00:00
 make copy-dims    # copy the current dimensions to mart.station/mart.charger (after make load-dims, make backend-migrate)
 make backend-install   # backend/ has its own environment (backend/.venv)
 make backend-migrate   # create the mart schema, then migrate (make up first)
+make backend-migrate-image   # the same through the image, as the deploy does (make build, make up first)
 make backend-check     # backend: ruff + mypy + manage.py check + makemigrations --check + pytest — same as CI
                        # (tests need Postgres: make up first)
 make backend-test ARGS="tests/test_health.py"   # paths relative to backend/
