@@ -1,3 +1,5 @@
+import traceback
+
 import pytest
 from pydantic import ValidationError
 
@@ -227,3 +229,64 @@ def test_database_url_does_not_appear_in_repr(monkeypatch: pytest.MonkeyPatch) -
     # THEN neither the URL nor its password is shown
     assert "very-secret-pw" not in text
     assert "db:5432" not in text
+
+
+_DB_URL_PARTS = {
+    "user": "leakuser7f3a",
+    "password": "leakpw9c1e",
+    "host": "leakhost4b2d",
+    "port": "6543",
+    "name": "leakdb8e5f",
+}
+_DB_URL = (
+    f"postgresql+psycopg://{_DB_URL_PARTS['user']}:{_DB_URL_PARTS['password']}"
+    f"@{_DB_URL_PARTS['host']}:{_DB_URL_PARTS['port']}/{_DB_URL_PARTS['name']}"
+)
+
+
+def _error_text(exc: BaseException) -> str:
+    # The message plus the whole traceback chain, as it would reach a deploy log
+    return str(exc) + "\n" + "".join(traceback.format_exception(exc))
+
+
+def test_missing_secret_key_error_does_not_contain_any_part_of_the_database_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # GIVEN no secret key, debug off, and a database URL with distinctive parts
+    monkeypatch.setenv("EONJE_DATABASE_URL", _DB_URL)
+
+    # WHEN the settings are built
+    with pytest.raises(ValidationError) as excinfo:
+        Env(_env_file=None)
+
+    # THEN the error shows neither the URL nor any of its parts
+    text = _error_text(excinfo.value)
+    assert _DB_URL not in text
+    for part in _DB_URL_PARTS.values():
+        assert part not in text
+
+
+def test_missing_secret_key_error_says_the_secret_key_is_empty() -> None:
+    # GIVEN no secret key and debug off
+    # WHEN the settings are built
+    with pytest.raises(ValidationError) as excinfo:
+        Env(_env_file=None)
+
+    # THEN the error names the empty secret key
+    assert "DJANGO_SECRET_KEY is empty" in str(excinfo.value)
+
+
+def test_malformed_allowed_hosts_error_does_not_contain_the_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # GIVEN DJANGO_ALLOWED_HOSTS that is not JSON, and a secret key
+    monkeypatch.setenv("DJANGO_ALLOWED_HOSTS", "leakhosts-not-json-2a9d")
+    monkeypatch.setenv("DJANGO_SECRET_KEY", "given-key")
+
+    # WHEN the settings are built
+    # (ValueError covers both pydantic's ValidationError and pydantic-settings' SettingsError)
+    with pytest.raises(ValueError) as excinfo:
+        Env(_env_file=None)
+
+    # THEN the error does not echo the given value
+    assert "leakhosts-not-json-2a9d" not in _error_text(excinfo.value)

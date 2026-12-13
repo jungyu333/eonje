@@ -3,8 +3,8 @@
 # CD가 이 파일을 서버에 복사한 뒤 deploy 계정으로 실행한다:  ssh deploy@eonje-a "bash eonje/infra/deploy/node-a.sh <sha>"
 # (bash -s로 표준입력에 흘려 넣지 않는다: docker compose run/exec가 남은 스크립트를 표준입력으로 먹어 버린다)
 #
-# 순서: 이미지 받기 → 저장소 기동 → 실행 중인 태스크 대기 → 마이그레이션 → 버킷(원본·웨어하우스)
-#       → 전체 기동(헬스체크 대기) → Iceberg 테이블 → Spark 확인
+# 순서: 비밀 키 확인 → 이미지 받기 → 저장소 기동 → 실행 중인 태스크 대기 → 마이그레이션(Alembic, 마트)
+#       → 버킷(원본·웨어하우스) → 전체 기동(헬스체크 대기) → Iceberg 테이블 → Spark 확인
 # 마이그레이션이나 기동이 실패하면 여기서 멈추고 image.env는 직전 성공 sha를 유지한다.
 # 롤백은 직전 sha(image.env.prev)로 다시 배포하면 된다.
 set -euo pipefail
@@ -14,6 +14,10 @@ sha="${1:?usage: node-a.sh <40-char commit sha>}"
 
 cd "$HOME/eonje"
 [[ -f .env ]] || { echo "missing ~/eonje/.env (managed on the server by hand)" >&2; exit 2; }
+# 마트 마이그레이션(backend-migrate)은 DJANGO_SECRET_KEY 없이는 설정을 읽지 못한다.
+# 이미지를 받고 Alembic을 적용한 뒤에야 멈추지 않게 맨 앞에서 본다. 값은 출력하지 않는다
+grep -Eq "^DJANGO_SECRET_KEY=[\"']?[^\"'[:space:]]" .env \
+  || { echo "DJANGO_SECRET_KEY is missing or empty in ~/eonje/.env" >&2; exit 2; }
 
 echo "EONJE_IMAGE_TAG=$sha" > image.env.next
 compose=(docker compose
@@ -41,6 +45,9 @@ done
 [[ "$(running_tasks)" -eq 0 ]] || echo "task containers still running after 5 min; deploying anyway" >&2
 
 "${compose[@]}" run --rm -T migrate < /dev/null
+# 마트(Django): mart 스키마를 만들고 migrate. Alembic과 스키마가 달라 서로 기대지 않는다
+echo "mart migrations"
+"${compose[@]}" run --rm -T backend-migrate < /dev/null
 
 # 버킷이 이미 있으면 weed shell이 0이 아닌 코드로 끝날 수 있다. 판단은 출력으로 하고,
 # set -e가 출력을 보여 주기도 전에 스크립트를 끝내지 않게 || true를 붙인다

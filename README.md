@@ -190,6 +190,7 @@ make backend-migrate
 
 - 테스트는 개발 DB 안의 임시 스키마(`test_<무작위>`)에서 돌고 끝나면 지운다. `mart`와 `public`의 데이터는 건드리지 않는다
 - `migrate`를 직접 돌리지 않는다. `mart` 스키마가 없으면 테이블이 오류 없이 `public`에 생긴다. `make backend-migrate`가 스키마를 먼저 만든다
+- 운영 배포와 같은 경로(이미지 안의 `manage.py`)로 돌려 보려면 `make build` 뒤에 `make backend-migrate-image`
 
 이미지로 띄우려면 `.env`에 `DJANGO_DEBUG=1`을 넣는다 (또는 `DJANGO_SECRET_KEY`에 값).
 
@@ -251,6 +252,9 @@ main에 머지되면 CI가 이미지를 GHCR에 푸시하고 eonje-a에 배포�
 
 - 배포 계정은 `deploy`(`ssh eonje-deploy`), 관리·터널은 개인 계정(`ssh eonje-a`). `deploy` 키는 포워딩이 막혀 터널에 못 쓴다
 - 롤백: Actions → deploy → Run workflow에 `~/eonje/image.env.prev`의 sha
+- 배포가 마트 마이그레이션도 적용한다 (Alembic 다음). 그래서 `~/eonje/.env`에 `DJANGO_SECRET_KEY`가 있어야 한다.
+  서버에서 `openssl rand -hex 32`로 만들어 넣는다. 없거나 비어 있으면 배포가 맨 앞에서 멈추고 운영은 그대로다.
+  `DJANGO_DEBUG`는 운영에 넣지 않는다
 - 운영에서도 DAG는 멈춘 상태로 등록된다. 첫 배포 후 UI에서 한 번 켠다
 
 ## 상태

@@ -18,8 +18,14 @@ MART_SCHEMA = "mart"
 class Env(BaseSettings):
     """환경에서 읽는 값. 빈 값은 없는 것으로 본다 (compose가 빈 문자열로 넘겨도 기본값이 쓰인다)."""
 
+    # hide_input_in_errors: 검증 오류가 입력값을 찍지 않게 한다. 찍으면 같은 환경에 있는
+    # EONJE_DATABASE_URL(비밀번호 포함)의 일부가 배포 로그에 남는다
     model_config = SettingsConfigDict(
-        env_prefix="DJANGO_", env_file=_ENV_FILE, env_ignore_empty=True, extra="ignore"
+        env_prefix="DJANGO_",
+        env_file=_ENV_FILE,
+        env_ignore_empty=True,
+        extra="ignore",
+        hide_input_in_errors=True,
     )
 
     debug: bool = False

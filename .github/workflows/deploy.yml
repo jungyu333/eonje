@@ -34,18 +34,27 @@ jobs:
       group: deploy-node-a
       cancel-in-progress: false
     steps:
-      - name: check sha and images
+      - name: check sha
         run: |
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "full 40-char commit sha required: $SHA"; exit 1; }
-          for image in eonje-collector eonje-airflow eonje-spark; do
-            docker manifest inspect "$REGISTRY/$image:$SHA" > /dev/null \
-              || { echo "missing $REGISTRY/$image:$SHA"; exit 1; }
-          done
 
       # compose 파일과 배포 스크립트를 그 sha 기준으로 쓴다
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.sha }}
+
+      # 이 워크플로 파일은 롤백 때도 main의 것이 돈다. 그래서 필요한 이미지는 그 sha의 compose 파일로 정한다:
+      # backend 이미지를 올리기 전의 sha에는 backend-migrate 서비스도 eonje-backend 이미지도 없다
+      - name: check images
+        run: |
+          images="eonje-collector eonje-airflow eonje-spark"
+          if grep -q '^  backend-migrate:' infra/compose.node-a.yaml; then
+            images="$images eonje-backend"
+          fi
+          for image in $images; do
+            docker manifest inspect "$REGISTRY/$image:$SHA" > /dev/null \
+              || { echo "missing $REGISTRY/$image:$SHA"; exit 1; }
+          done
 
       # 러너를 tag:ci 임시 노드로 tailnet에 붙인다. ACL상 eonje-a:22만 열려 있다
       - uses: tailscale/github-action@v3
