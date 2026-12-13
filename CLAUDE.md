@@ -178,7 +178,8 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   commit (61 s at 12.8M rows), so the method for the large aggregate tables is still open (design.md sections 6, 12).
 - A model change needs its migration in the same commit (`make backend-check` runs `makemigrations --check`). Run
   `uv run ruff format backend/mart/migrations` on a new migration before `make format`: generated lines are too
-  long and the check step stops first. A new Django app also needs its `COPY` line in `docker/backend/Dockerfile`.
+  long and the check step stops first. A new Django app also needs its `COPY` line in `docker/backend/Dockerfile` and its path in the `deploy` filter of
+  `.github/workflows/ci.yml` (the filter lists what the image copies, so a change to `backend/tests/` does not deploy).
 - Timestamps collected from Spark to the driver are naive in the Python process's timezone. Select
   `unix_micros(...)` and rebuild a UTC datetime (see `storage/lake/transitions.py`).
 - All timestamps are timezone-aware. Naive datetimes are rejected at the storage boundary; stored values are UTC.
