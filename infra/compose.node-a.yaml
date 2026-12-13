@@ -133,6 +133,20 @@ services:
       postgres:
         condition: service_healthy
 
+  # 마트(Django) 마이그레이션. 배포 스크립트가 Alembic 다음에 돌린다 (design.md 8.3).
+  # 스키마를 먼저 만든다: 없으면 migrate가 오류 없이 public에 테이블을 만든다.
+  # DJANGO_SECRET_KEY가 비어 있으면 설정을 읽다가 멈춘다. 운영에서는 배포 스크립트가 그 전에 확인한다
+  backend-migrate:
+    image: ${EONJE_IMAGE_REPO:-eonje}-backend:${EONJE_IMAGE_TAG:-dev}
+    profiles: [ "tools" ]
+    entrypoint: [ "sh", "-c", "python manage.py ensure_schema && python manage.py migrate --no-input" ]
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-}
+      EONJE_DATABASE_URL: postgresql+psycopg://eonje:${EONJE_DB_PASSWORD:?set EONJE_DB_PASSWORD in .env}@postgres:5432/eonje
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   ensure-iceberg-tables:
     image: ${EONJE_IMAGE_REPO:-eonje}-spark:${EONJE_IMAGE_TAG:-dev}
     profiles: [ "tools" ]
