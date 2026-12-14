@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
+from eonje.storage.raw.paths import Dataset
 from eonje.storage.raw.run import RunManifest
 from eonje.timeutil import KST, require_aware
 
@@ -69,13 +70,21 @@ def observed_intervals(
     - run 하나가 본 시간은 [collected_at - period, collected_at)이다
     - 잘린 run(예산 상한)은 일부 충전기를 놓쳤으므로 본 것으로 치지 않는다
     - 기간 밖은 잘라 낸다. 겹치거나 맞닿은 토막은 하나로 합친다
-    상태 변경분 run의 manifest만 넘긴다. 마스터는 한 시점의 값이라 길이가 없다.
+    상태 변경분 run의 manifest만 받는다. 마스터는 한 시점의 값이라 길이가 없다: 섞여 들어오면
+    변경분이 빠진 시간까지 본 것으로 치게 되므로 ValueError를 낸다 (잘린 run이어도 낸다).
     """
     if period <= timedelta(0):
         raise ValueError(f"period must be positive, got {period}")
+    runs = list(manifests)
+    for m in runs:
+        if m.dataset != Dataset.CHARGER_STATUS:
+            raise ValueError(
+                f"observed time comes from {Dataset.CHARGER_STATUS} runs only, "
+                f"got {m.dataset} run {m.run_key}"
+            )
     spans = sorted(
         (max(m.collected - period, window.start), min(m.collected, window.end))
-        for m in manifests
+        for m in runs
         if not m.truncated
     )
     merged: list[Interval] = []

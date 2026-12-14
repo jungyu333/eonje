@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -43,6 +44,17 @@ def _manifest(
         page_size=9999,
         expected_pages=expected_pages,
         pages=[1] if pages is None else pages,
+    )
+
+
+def _master(
+    collected: datetime, *, pages: list[int] | None = None, expected_pages: int = 1
+) -> RunManifest:
+    """A charger_info (master) run at `collected`. Complete unless pages < expected_pages."""
+    return replace(
+        _manifest(collected, pages=pages, expected_pages=expected_pages),
+        dataset="charger_info",
+        operation="getChargerInfo",
     )
 
 
@@ -286,6 +298,32 @@ def test_non_positive_period_is_rejected(period: timedelta) -> None:
     # WHEN / THEN a zero or negative period raises
     with pytest.raises(ValueError):
         observed_intervals(runs, window=WINDOW, period=period)
+
+
+def test_master_manifest_mixed_into_status_runs_is_rejected() -> None:
+    # GIVEN two complete status runs with one complete master (charger_info) run between them
+    runs = [
+        _manifest(_utc("2026-12-10T03:10:00+00:00")),
+        _master(_utc("2026-12-10T03:15:00+00:00")),
+        _manifest(_utc("2026-12-10T03:20:00+00:00")),
+    ]
+
+    # WHEN / THEN computing observed intervals raises
+    with pytest.raises(ValueError):
+        observed_intervals(runs, window=WINDOW, period=PERIOD)
+
+
+def test_truncated_master_manifest_is_rejected_too() -> None:
+    # GIVEN a complete status run and a master run that wrote 3 of its 8 pages
+    runs = [
+        _manifest(_utc("2026-12-10T03:10:00+00:00")),
+        _master(_utc("2026-12-10T03:15:00+00:00"), pages=[1, 2, 3], expected_pages=8),
+    ]
+    assert runs[1].truncated
+
+    # WHEN / THEN computing observed intervals raises, though a truncated run adds no time
+    with pytest.raises(ValueError):
+        observed_intervals(runs, window=WINDOW, period=PERIOD)
 
 
 # --- hour_cells ---
