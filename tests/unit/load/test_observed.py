@@ -2,7 +2,14 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from eonje.load.observed import AggWindow, Interval, agg_window, observed_intervals
+from eonje.load.observed import (
+    AggWindow,
+    HourCell,
+    Interval,
+    agg_window,
+    hour_cells,
+    observed_intervals,
+)
 from eonje.storage.raw.run import MANIFEST_VERSION, RunManifest
 from eonje.timeutil import KST
 
@@ -279,3 +286,116 @@ def test_non_positive_period_is_rejected(period: timedelta) -> None:
     # WHEN / THEN a zero or negative period raises
     with pytest.raises(ValueError):
         observed_intervals(runs, window=WINDOW, period=period)
+
+
+# --- hour_cells ---
+
+# 2026-11-16 (Mon) .. 2026-12-13 (Sun), KST
+FOUR_WEEKS = AggWindow(start_date=date(2026, 11, 16), end_date=date(2026, 12, 13), weeks=4)
+HOUR = timedelta(hours=1)
+
+
+def _seconds_by_start(cells: list[HourCell]) -> dict[datetime, int]:
+    return {c.start: c.observed_seconds for c in cells}
+
+
+def test_four_week_window_gives_672_cells_from_window_start_to_one_hour_before_end() -> None:
+    # GIVEN a four-week window observed throughout
+    intervals = [Interval(FOUR_WEEKS.start.astimezone(UTC), FOUR_WEEKS.end.astimezone(UTC))]
+
+    # WHEN hour cells are built
+    cells = hour_cells(intervals, window=FOUR_WEEKS)
+
+    # THEN there are 4 x 7 x 24 cells, earliest first, one hour apart
+    assert len(cells) == 672
+    assert cells[0].start == FOUR_WEEKS.start
+    assert cells[-1].start == FOUR_WEEKS.end - HOUR
+    for earlier, later in zip(cells, cells[1:], strict=False):
+        assert later.start - earlier.start == HOUR
+
+
+def test_fully_observed_window_gives_3600_seconds_in_every_cell() -> None:
+    # GIVEN one interval covering the whole window
+    intervals = [Interval(FOUR_WEEKS.start.astimezone(UTC), FOUR_WEEKS.end.astimezone(UTC))]
+
+    # WHEN hour cells are built
+    cells = hour_cells(intervals, window=FOUR_WEEKS)
+
+    # THEN every cell was observed for the full hour
+    assert {c.observed_seconds for c in cells} == {3600}
+
+
+def test_interval_inside_one_hour_fills_only_that_cell() -> None:
+    # GIVEN an interval 02:10 .. 02:40 KST on 12-10
+    intervals = [_iv("2026-12-10T02:10:00+09:00", "2026-12-10T02:40:00+09:00")]
+
+    # WHEN hour cells are built
+    cells = hour_cells(intervals, window=WINDOW)
+
+    # THEN only the 02:00 cell has seconds, 1800 of them
+    seconds = _seconds_by_start(cells)
+    hit = _utc("2026-12-10T02:00:00+09:00")
+    assert seconds[hit] == 1800
+    assert all(s == 0 for start, s in seconds.items() if start != hit)
+
+
+def test_two_intervals_in_one_hour_add_up() -> None:
+    # GIVEN 00:00 .. 00:10 and 00:30 .. 00:50 KST on 12-10
+    intervals = [
+        _iv("2026-12-10T00:00:00+09:00", "2026-12-10T00:10:00+09:00"),
+        _iv("2026-12-10T00:30:00+09:00", "2026-12-10T00:50:00+09:00"),
+    ]
+
+    # WHEN hour cells are built
+    cells = hour_cells(intervals, window=WINDOW)
+
+    # THEN the 00:00 cell has 600 + 1200 seconds
+    assert _seconds_by_start(cells)[_utc("2026-12-10T00:00:00+09:00")] == 1800
+
+
+def test_no_intervals_give_all_zero_cells_and_the_same_count() -> None:
+    # GIVEN no observed time
+    # WHEN hour cells are built
+    cells = hour_cells([], window=FOUR_WEEKS)
+
+    # THEN every cell is still there, with zero seconds
+    assert len(cells) == 672
+    assert {c.observed_seconds for c in cells} == {0}
+
+
+def test_dow_and_hour_follow_kst_from_a_monday_start() -> None:
+    # GIVEN a window starting on Monday 2026-11-16 KST (Sunday 15:00 UTC)
+    # WHEN hour cells are built
+    cells = hour_cells([], window=FOUR_WEEKS)
+
+    # THEN the first 24 cells are Monday, the next 24 Tuesday, hours 0..23 in order
+    assert [c.dow for c in cells[:24]] == [1] * 24
+    assert [c.dow for c in cells[24:48]] == [2] * 24
+    assert [c.hour for c in cells[:24]] == list(range(24))
+    assert [c.hour for c in cells[24:48]] == list(range(24))
+    assert [c.dow for c in cells[144:168]] == [7] * 24
+
+
+def test_week_counts_seven_day_blocks_and_each_cell_appears_once_per_week() -> None:
+    # GIVEN a four-week window
+    # WHEN hour cells are built
+    cells = hour_cells([], window=FOUR_WEEKS)
+
+    # THEN the first 7 days are week 0, the next 7 week 1, and (dow, hour, week) is unique
+    assert {c.week for c in cells[:168]} == {0}
+    assert {c.week for c in cells[168:336]} == {1}
+    assert [c.week for c in cells[::168]] == [0, 1, 2, 3]
+    keys = [(c.dow, c.hour, c.week) for c in cells]
+    assert len(set(keys)) == len(keys) == 672
+
+
+def test_cell_starts_are_utc() -> None:
+    # GIVEN a window and an interval given in KST
+    intervals = [_iv("2026-12-10T02:10:00+09:00", "2026-12-10T02:40:00+09:00")]
+
+    # WHEN hour cells are built
+    cells = hour_cells(intervals, window=WINDOW)
+
+    # THEN every start is UTC; the first is KST midnight of the first day
+    assert all(c.start.tzinfo == UTC for c in cells)
+    assert cells[0].start == datetime(2026, 12, 6, 15, 0, tzinfo=UTC)

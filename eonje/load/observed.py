@@ -88,3 +88,47 @@ def observed_intervals(
         else:
             merged.append(Interval(start.astimezone(UTC), end.astimezone(UTC)))
     return merged
+
+
+@dataclass(frozen=True)
+class HourCell:
+    """기간 안의 한 시간.
+
+    dow는 1=월 ... 7=일, hour는 KST 0~23, week는 기간의 첫날부터 7일씩 센 0, 1, ...
+    """
+
+    start: datetime  # UTC
+    dow: int
+    hour: int
+    week: int
+    observed_seconds: int
+
+
+def hour_cells(intervals: Iterable[Interval], *, window: AggWindow) -> list[HourCell]:
+    """기간의 모든 한 시간과 그 안에서 본 초. 이른 것부터, weeks × 7 × 24개다.
+
+    한 번도 보지 못한 시간도 0으로 들어 있다. 집계가 충전기마다 168칸을 모두 내려면 필요하다.
+    한 주(7일 묶음)에는 요일×시간 칸이 한 번씩 들어 있다.
+    """
+    seen = sorted(intervals, key=lambda i: i.start)
+    cells: list[HourCell] = []
+    hour = timedelta(hours=1)
+    at = window.start
+    while at < window.end:
+        until = at + hour
+        seconds = sum(
+            int((min(i.end, until) - max(i.start, at)).total_seconds())
+            for i in seen
+            if i.start < until and i.end > at
+        )
+        cells.append(
+            HourCell(
+                start=at.astimezone(UTC),
+                dow=at.isoweekday(),
+                hour=at.hour,
+                week=(at.date() - window.start_date).days // 7,
+                observed_seconds=seconds,
+            )
+        )
+        at = until
+    return cells
