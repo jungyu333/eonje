@@ -34,6 +34,11 @@ services:
   postgres:
     image: postgres:16
     restart: unless-stopped
+    # /dev/shm. Docker 기본값은 64MB인데, 손으로 돌린 VACUUM이 인덱스를 병렬로 정리할 때
+    # maintenance_work_mem(기본 64MB)만큼을 여기에 잡아 "could not resize shared memory segment"로
+    # 실패했다 (design.md 8.1). 병렬 쿼리의 해시 조인도 여기를 쓴다. 상한이지 예약이 아니다.
+    # maintenance_work_mem을 올리면 이 값도 그보다 크게 올린다
+    shm_size: 256m
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
