@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks lint format typecheck test check build run ensure-iceberg-tables test-pdb test-debug up down psql migrate migration test-db migration-check buckets migrate-image airflow-recreate dags-check dag-test dag-pause dags-verify spark-check test-spark load-dims load-dim-date dedupe-load-obs derive-transitions upsert-sessions copy-dims lake-compact lake-expire lake-list-orphans lake-remove-orphans backend-install backend-lint backend-typecheck backend-test backend-django-check backend-check backend-run backend-up backend-down backend-migrate backend-migrate-image backend-migration-check web-install web-lint web-format web-typecheck web-test web-build web-check web-run web-up web-down
+.PHONY: help install hooks lint format typecheck test check build run ensure-iceberg-tables test-pdb test-debug up down psql migrate migration test-db migration-check buckets migrate-image airflow-recreate dags-check dag-test dag-pause dags-verify spark-check test-spark load-dims load-dim-date dedupe-load-obs derive-transitions upsert-sessions copy-dims agg-occupancy lake-compact lake-expire lake-list-orphans lake-remove-orphans backend-install backend-lint backend-typecheck backend-test backend-django-check backend-check backend-run backend-up backend-down backend-migrate backend-migrate-image backend-migration-check web-install web-lint web-format web-typecheck web-test web-build web-check web-run web-up web-down
 
 TAG ?= dev
 # Spark 테스트를 나눠 돌릴 워커 수. 0이면 나누지 않는다. CI는 러너의 코어 수에 맞춰 넘긴다
@@ -129,6 +129,9 @@ upsert-sessions: ## 전이에서 세션(core.fact_session)을 만든다 (make de
 
 copy-dims:	## 차원의 현재 버전을 마트(station, charger)로 복사한다 (make load-dims, make backend-migrate 후)
 	$(COMPOSE) run --rm -T copy-dims < /dev/null
+
+agg-occupancy:	## 점유 집계를 계산해 마트(agg_*)를 바꾼다. 기간의 기준: make agg-occupancy RUN_AFTER=2026-11-09T00:00:00+00:00
+	$(COMPOSE) run --rm -T $(if $(RUN_AFTER),-e RUN_AFTER=$(RUN_AFTER)) agg-occupancy < /dev/null
 
 lake-compact:    ## 관측·전이의 지난 날짜 파일을 합친다 (용량은 lake-expire까지 가야 준다)
 	$(COMPOSE) run --rm -T -e LAKE_JOB=lake-compact lake-maintenance < /dev/null

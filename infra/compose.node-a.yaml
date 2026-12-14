@@ -332,6 +332,30 @@ services:
       spark-worker:
         condition: service_started
 
+  # 세션 + 본 시간 → mart.agg_occupancy_hourly·agg_station_hourly·agg_period (agg-occupancy 잡).
+  # 운영에서는 ev_aggregate_daily가 돌릴 예정이다. 기간은 run_after의 전날(KST)로 끝나는 최근 N주다.
+  # RUN_AFTER를 주면 그 시각으로, 없으면 지금으로 돈다. 마트 테이블이 있어야 한다 (make backend-migrate)
+  agg-occupancy:
+    image: ${EONJE_IMAGE_REPO:-eonje}-spark:${EONJE_IMAGE_TAG:-dev}
+    profiles: [ "tools" ]
+    env_file: ../.env
+    environment:
+      EONJE_DATABASE_URL: postgresql+psycopg://eonje:${EONJE_DB_PASSWORD:?set EONJE_DB_PASSWORD in .env}@postgres:5432/eonje
+      EONJE_S3_ENDPOINT_URL: http://seaweedfs:8333
+      EONJE_SPARK_MASTER: spark://spark-master:7077
+    entrypoint: [ "sh", "-c" ]
+    command:
+      - exec python -m eonje.cli agg-occupancy --run-id agg-occupancy --run-after "$${RUN_AFTER:-$$(date -u +%Y-%m-%dT%H:%M:%S+00:00)}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+      spark-master:
+        condition: service_healthy
+      spark-worker:
+        condition: service_started
+
   # Iceberg 유지보수 잡 넷 (lake-compact, lake-expire, lake-remove-orphans, lake-list-orphans).
   # 어느 잡인지는 LAKE_JOB으로 고른다: make lake-compact 등. 운영에서는 lake_maintenance_daily가 돌린다
   # 기본값은 아무것도 지우지 않는 lake-list-orphans다

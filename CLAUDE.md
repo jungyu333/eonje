@@ -33,11 +33,14 @@ eonje/        # Pure Python package. Never imports airflow.
               #   mart_dims.py copies the current dimension rows to mart.station and mart.charger (no watermark:
               #   whole-table replace every run); the staging write and the replace are injected.
               #   observed.py (plain Python) picks the aggregation window, the observed time from delta-run
-              #   manifests, and the hour cells of the window. No job calls it yet.
+              #   manifests, and the hour cells of the window.
+              #   occupancy.py computes the occupancy aggregate and replaces the three agg tables (no
+              #   watermark); the staging write, the prepare and the replace are injected.
   storage/    # One subpackage per store:
               #   postgres/ models.py (SQLAlchemy ORM), db.py (engine, session), call_log.py, watermark.py,
               #             charger_state.py (COPY into a temp table, newer-only upsert), lock.py (advisory lock),
-              #             mart.py (replace mart tables from their staging tables in one transaction)
+              #             mart.py (replace mart tables from their staging tables in one transaction:
+              #             truncate + insert, or a prepared copy swapped in by rename)
               #   raw/      fs.py (S3 filesystem), paths.py, writer.py (Parquet write, collector), run.py (run + manifest)
               #   lake/     spark.py (SparkSession + Iceberg catalog, JDBC URL),
               #             iceberg.py (Iceberg table definitions), dims.py (dimension load I/O: raw run read, MERGE),
@@ -47,11 +50,13 @@ eonje/        # Pure Python package. Never imports airflow.
               #             maintenance.py (Iceberg procedures: compact, expire snapshots, remove orphan files),
               #             transitions.py (pending observations, per-day watermarks, charger_state JDBC read),
               #             sessions.py (new transitions, open sessions, session MERGE),
-              #             mart.py (dimension read, JDBC write to a staging table in the mart schema)
+              #             mart.py (dimension read, sessions overlapping a window, JDBC write to a staging
+              #             table in the mart schema)
   transform/  # Pure functions. Spark DataFrame in -> DataFrame out. No I/O. (dates.py is plain Python, no Spark.)
               #   text.py holds the raw-string cleanup shared by dims.py and observations.py.
               #   mart_dims.py picks the mart rows (served regions, fast/slow) and owns the mart column lists.
-              #   occupancy.py turns sessions and observed time into the hourly aggregate rows (charger, station).
+              #   occupancy.py picks the chargers to aggregate and turns sessions and observed time into the
+              #   hourly aggregate rows (charger, station).
   codes/      # Versioned code tables (YAML) + loader
 backend/      # Django + DRF. Owns the serving (mart) tables: models and migrations. Reads pipeline tables as unmanaged models.
               #   Separate uv project. config/ (settings.py: Env via pydantic-settings, urls.py, views.py: /healthz, wsgi.py),
@@ -177,8 +182,26 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   `lock_timeout`, leaving `id` out of the column list. Tables written by one job are swapped in the same
   transaction. A job with zero rows to write fails and leaves the mart as it was (and leaves its empty staging
   tables; the next run overwrites them). Staging names are fixed, so a mart job holds a Postgres advisory lock and
-  exits with the skip code when another run has it (`cli/jobs/copy_dims.py`). `TRUNCATE` blocks readers until
-  commit (61 s at 12.8M rows), so the method for the large aggregate tables is still open (design.md sections 6, 12).
+  exits with the skip code when another run has it (`cli/jobs/copy_dims.py`).
+- **Large mart tables are swapped by rename** (`MartTable(..., swap=True)`: `agg_occupancy_hourly`,
+  `agg_station_hourly`), because `TRUNCATE` blocks readers until commit (61 s at 12.8M rows). `prepare_tables`
+  loads `<table>__new`, a `LIKE ... INCLUDING ALL` copy, outside the swap transaction and drops the staging
+  table; `replace_tables` then locks the target, fails with `MartShapeError` if its columns, check constraints
+  or indexes differ from the copy (a migration ran in between; swapping would silently undo it), renames the
+  copy in, drops the old table and gives indexes, constraints and the `id` sequence their original names back
+  (Django migrations find them by name). Compare catalog objects by column name, never by column number: a
+  dropped column leaves a gap that the copy does not have. The pipeline never states a mart column type or constraint: the
+  structure is copied from the live table. Do not put on a mart table what `LIKE` does not copy (a foreign key,
+  a trigger, a view over it, storage options such as autovacuum settings, row security, per-role grants) or two
+  indexes with the same definition: the swap refuses them or cannot pair them. Small tables in the same job
+  (`agg_period`) keep `TRUNCATE` and change in the same transaction, after the swaps: the lock on a big table
+  may wait behind a long query, and a small table truncated first would block its readers for that long
+  (design.md section 6, "큰 테이블의 교체").
+- **The aggregate job skips, not fails, when transforms are behind.** `agg-occupancy` runs only when the delta
+  watermarks of `derive_transitions` and `upsert_sessions` have both reached the end of the window (yesterday's
+  end, KST); otherwise it exits with the skip code and the mart keeps the previous day. A window with no
+  observed time at all fails instead of writing zeros. Runs collected after those watermarks do not count as
+  observed time: their transitions are not sessions yet.
 - A model change needs its migration in the same commit (`make backend-check` runs `makemigrations --check`). Run
   `uv run ruff format backend/mart/migrations` on a new migration before `make format`: generated lines are too
   long and the check step stops first. A new Django app also needs its `COPY` line in `docker/backend/Dockerfile` and its path in the `deploy` filter of
@@ -217,7 +240,8 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
 - Modules that import pyspark at import time (`transform/dims.py`, `transform/observations.py`, `transform/text.py`,
   `transform/transitions.py`, `transform/sessions.py`, `transform/mart_dims.py`, `transform/occupancy.py`, and the
   flows that import them:
-  `load/dims.py`, `load/observations.py`, `load/transitions.py`, `load/sessions.py`, `load/mart_dims.py`) are
+  `load/dims.py`, `load/observations.py`, `load/transitions.py`, `load/sessions.py`, `load/mart_dims.py`,
+  `load/occupancy.py`) are
   imported inside a job's `run()`, never at the top of a job module: the registry imports every job and the
   collector image has no pyspark.
   Modules that are plain Python or import pyspark only inside functions (`transform/dates.py`, `load/dates.py`,
@@ -268,6 +292,8 @@ make test-spark ARGS="-k dims"   # Spark tests inside the eonje-spark image (mak
 make build        # build runtime images under docker/ (eonje-collector:dev)
 make run JOB=fetch-delta RUN_ID=manual__x RUN_AFTER=2026-10-28T01:10:00+00:00
 make copy-dims    # copy the current dimensions to mart.station/mart.charger (after make load-dims, make backend-migrate)
+make agg-occupancy RUN_AFTER=2026-11-09T00:00:00+00:00   # compute the occupancy aggregate and replace mart.agg_*;
+                  # the window ends the day before RUN_AFTER (KST); without RUN_AFTER it is now
 make backend-install   # backend/ has its own environment (backend/.venv)
 make backend-migrate   # create the mart schema, then migrate (make up first)
 make backend-migrate-image   # the same through the image, as the deploy does (make build, make up first)
