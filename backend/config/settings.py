@@ -126,6 +126,16 @@ DATABASES = {
 
 LOGGING = logging_config(_env.log_level)
 
+# JSON만 주고받는다. 인증 클래스를 두지 않는다: DRF의 기본값은 auth 앱에 기대는데 그 앱이 없어,
+# 그대로 두면 모든 DRF 뷰가 500이다 (design.md 9장 "API의 기반"). 계정 기능에서 auth와 함께 넣는다
+REST_FRAMEWORK = {
+    "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
+    "DEFAULT_AUTHENTICATION_CLASSES": [],
+    "UNAUTHENTICATED_USER": None,
+    "EXCEPTION_HANDLER": "config.errors.exception_handler",
+}
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 MIDDLEWARE = [
