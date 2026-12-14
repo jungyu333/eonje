@@ -1,7 +1,7 @@
 """Django 설정. 환경 변수(DJANGO_ 접두사)는 이 파일에서만 읽는다."""
 
 from pathlib import Path
-from typing import Self
+from typing import Any, Literal, Self
 from urllib.parse import unquote, urlsplit
 
 from pydantic import Field, SecretStr, model_validator
@@ -13,6 +13,8 @@ _DEV_SECRET_KEY = "dev-only-not-a-secret"
 
 # Django가 만드는 테이블이 들어가는 스키마 (design.md 6장, 9장)
 MART_SCHEMA = "mart"
+
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
 class Env(BaseSettings):
@@ -32,6 +34,8 @@ class Env(BaseSettings):
     secret_key: SecretStr = SecretStr("")
     # JSON 목록으로 준다: DJANGO_ALLOWED_HOSTS=["localhost","127.0.0.1"]
     allowed_hosts: list[str] = []
+    # 대문자 이름만 받는다. 모르는 값은 기본값으로 넘어가지 않고 시작할 때 멈춘다
+    log_level: LogLevel = "INFO"
     # 파이프라인과 같이 쓰는 DB 주소. DJANGO_ 접두사가 붙지 않는 유일한 값이다
     database_url: SecretStr = Field(
         default=SecretStr("postgresql+psycopg://eonje:eonje@localhost:5432/eonje"),
@@ -65,6 +69,39 @@ def database_config(url: str, *, search_path: str) -> dict[str, object]:
     }
 
 
+def logging_config(level: str) -> dict[str, Any]:
+    """로그를 표준 출력에 한 줄씩 쓰는 LOGGING 설정을 만든다 (design.md 9장 "API의 기반").
+
+    Django의 기본 설정은 디버그가 꺼져 있으면 콘솔에 찍지 않고 관리자 메일로만 보낸다.
+    그대로 두면 운영에서 500의 원인이 컨테이너 로그에 남지 않는다.
+    """
+    return {
+        "version": 1,
+        "disable_existing_loggers": False,
+        "formatters": {
+            # 시각에 시간대를 붙인다 (컨테이너는 UTC라 +0000).
+            # 없으면 어느 시간대인지 로그만 보고 알 수 없다
+            "line": {
+                "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+                "datefmt": "%Y-%m-%dT%H:%M:%S%z",
+            },
+        },
+        "handlers": {
+            "console": {
+                "class": "logging.StreamHandler",
+                "stream": "ext://sys.stdout",
+                "formatter": "line",
+            },
+        },
+        "root": {"handlers": ["console"], "level": level},
+        "loggers": {
+            # 핸들러를 적지 않으면 Django가 기본으로 붙인 것(디버그일 때만 찍는 콘솔, 관리자 메일)이
+            # 떨어지고 root로 올라간다. 처리되지 않은 예외는 django.request가 스택과 함께 남긴다
+            "django": {"level": level, "propagate": True},
+        },
+    }
+
+
 _env = Env()
 
 DEBUG = _env.debug
@@ -86,6 +123,8 @@ DATABASES = {
         _env.database_url.get_secret_value(), search_path=f"{MART_SCHEMA},public"
     )
 }
+
+LOGGING = logging_config(_env.log_level)
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
