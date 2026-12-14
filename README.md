@@ -138,6 +138,10 @@ make derive-transitions  # 관측에서 전이(core.evt_transition)를 만들고
 make upsert-sessions  # 전이에서 세션(core.fact_session)을 만든다. 날짜마다 "sessions ...", 다시 돌리면 그 줄이 없다
 make copy-dims    # 차원의 현재 버전을 마트(mart.station, mart.charger)로 복사. "mart dims replaced: N stations, M chargers"
                   # 먼저 make backend-migrate(마트 테이블)와 make load-dims(차원). 차원이 비었으면 EmptyStagingError로 끝나고 마트는 그대로다
+make agg-occupancy RUN_AFTER=2026-11-09T00:00:00+00:00  # 점유 집계를 계산해 마트(mart.agg_*)를 통째로 바꾼다.
+                  # 기간은 RUN_AFTER 전날(KST)로 끝나는 최근 4주. RUN_AFTER가 없으면 지금이다
+                  # "occupancy replaced for ...: N charger rows, M station rows". 전이·세션이 기간의 끝까지
+                  # 오지 않았으면 "skipping"과 종료 코드 99로 끝나고 마트는 그대로다
 make lake-compact  # 관측·전이의 지난 날짜 파일을 합친다. 테이블마다 "compacted ... N files -> M"
 make lake-expire   # 3일 넘은 Iceberg 스냅샷과 그 파일을 지운다. 테이블마다 "expired ..."
 make lake-list-orphans  # 어느 스냅샷에도 없는 파일의 목록만 본다 (지우지 않는다)
