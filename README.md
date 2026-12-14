@@ -172,7 +172,8 @@ make lake-remove-orphans  # 위 목록 중 3일 넘은 파일을 지운다
 
 ## 백엔드 돌려 보기
 
-`backend/`는 조회 API가 들어갈 Django 프로젝트다. 지금은 마트 테이블(모델·마이그레이션)과 `GET /healthz`가 있다
+`backend/`는 조회 API가 들어갈 Django 프로젝트다. 지금은 마트 테이블(모델·마이그레이션), `GET /healthz`,
+그리고 API의 기반(로그 설정, 한 가지 모양의 오류 응답)이 있다. 조회 주소는 아직 없다
 ([설계 §9](docs/design.md#9-서빙-초안)). `eonje/`와 의존성이 따로라 가상환경도 따로 쓴다 (`backend/.venv`).
 
 ```bash
@@ -209,6 +210,8 @@ make backend-down
 - `make backend-up`이 `unhealthy`로 끝나면 `docker logs eonje-backend-1`을 본다. `DJANGO_SECRET_KEY is empty`면 `.env`에 위 값이 없는 것이다.
   그대로 두면 컨테이너가 재시작을 되풀이하므로 값을 넣고 다시 띄우거나 `make backend-down`으로 내린다
 - `DJANGO_ALLOWED_HOSTS`는 JSON 목록이다: `["localhost","127.0.0.1","backend"]` (없으면 이 값)
+- 로그는 표준 출력에 한 줄씩 나온다 (`docker logs eonje-backend-1`). 레벨은 `DJANGO_LOG_LEVEL`이고 대문자 이름만 받는다 (없으면 `INFO`)
+- 오류는 모두 `{"error": {"code": "...", "message": "..."}}` 모양의 JSON이다. 500의 원인은 응답에 없고 로그에 스택으로 남는다
 - 루트 가상환경이 켜진 터미널에서는 uv가 `VIRTUAL_ENV ... does not match` 경고를 낸다. 무시해도 된다
 
 ## 웹 돌려 보기

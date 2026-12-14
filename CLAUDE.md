@@ -59,7 +59,8 @@ eonje/        # Pure Python package. Never imports airflow.
               #   hourly aggregate rows (charger, station).
   codes/      # Versioned code tables (YAML) + loader
 backend/      # Django + DRF. Owns the serving (mart) tables: models and migrations. Reads pipeline tables as unmanaged models.
-              #   Separate uv project. config/ (settings.py: Env via pydantic-settings, urls.py, views.py: /healthz, wsgi.py),
+              #   Separate uv project. config/ (settings.py: Env via pydantic-settings, urls.py, views.py: /healthz, wsgi.py,
+              #   errors.py: the one error body shape, the DRF exception handler, handler400..500),
               #   mart/ (models.py: the mart tables, migrations/, management/commands/ensure_schema.py),
               #   tests/ (pytest-django; conftest.py runs DB tests in a throwaway schema). No auth/admin apps yet.
 web/          # Next (TypeScript, App Router). Calls the API only; no business logic. Separate Node project (pnpm).
@@ -90,6 +91,14 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   a dev PC; CI has none. `127.0.0.1` is always in `ALLOWED_HOSTS` because the container health check asks that host.
   Run backend commands through the `backend-*` make targets: the root environment has no Django, and the targets
   pass the check-only secret key that loading settings needs.
+- **Every backend error answers with one JSON shape**, `{"error": {"code", "message"}}` plus `fields` on invalid
+  input, built by `error_body` in `backend/config/errors.py`. Views raise DRF exceptions (pass `code=` for a
+  specific one); never build an error body in a view. A `code` once served is never renamed: the web app branches
+  on it. `message` is one English line for developers. The DRF exception handler returns `None` for exceptions
+  DRF does not know, so Django logs the stack (`django.request`) and `handler500` answers; never catch them there,
+  and never put exception text in a response. Logs go to stdout through `logging_config` (`DJANGO_LOG_LEVEL`,
+  upper-case names only); use `logging.getLogger(__name__)`, never `print`. DRF has no authentication classes
+  because there is no `auth` app: with DRF's defaults every DRF view answers 500 (design.md section 9).
 - **`web/` meets the rest only through the API.** It never opens a database connection and never reads code from
   `eonje/` or `backend/`. It is its own Node project (`web/package.json`, `web/pnpm-lock.yaml`; pnpm pinned by
   `packageManager`), and its image is built from the `web/` context. Computation (occupancy, "not enough data")

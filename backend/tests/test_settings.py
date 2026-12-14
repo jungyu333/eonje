@@ -1,9 +1,15 @@
+import logging
+import logging.config
+import re
+import sys
 import traceback
+from collections.abc import Iterator
 
 import pytest
+from django.utils.log import DEFAULT_LOGGING
 from pydantic import ValidationError
 
-from config.settings import Env, database_config
+from config.settings import Env, database_config, logging_config
 
 
 @pytest.fixture(autouse=True)
@@ -12,6 +18,7 @@ def _clear_django_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "DJANGO_DEBUG",
         "DJANGO_SECRET_KEY",
         "DJANGO_ALLOWED_HOSTS",
+        "DJANGO_LOG_LEVEL",
         "DJANGO_DATABASE_URL",
         "EONJE_DATABASE_URL",
     ):
@@ -290,3 +297,147 @@ def test_malformed_allowed_hosts_error_does_not_contain_the_input(
 
     # THEN the error does not echo the given value
     assert "leakhosts-not-json-2a9d" not in _error_text(excinfo.value)
+
+
+def test_unset_log_level_is_info(monkeypatch: pytest.MonkeyPatch) -> None:
+    # GIVEN DJANGO_LOG_LEVEL unset
+    monkeypatch.setenv("DJANGO_SECRET_KEY", "given-key")
+
+    # WHEN the settings are built
+    env = Env(_env_file=None)
+
+    # THEN the level is INFO
+    assert env.log_level == "INFO"
+
+
+def test_given_log_level_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    # GIVEN DJANGO_LOG_LEVEL=WARNING
+    monkeypatch.setenv("DJANGO_LOG_LEVEL", "WARNING")
+    monkeypatch.setenv("DJANGO_SECRET_KEY", "given-key")
+
+    # WHEN the settings are built
+    env = Env(_env_file=None)
+
+    # THEN the level is WARNING
+    assert env.log_level == "WARNING"
+
+
+def test_empty_log_level_is_info(monkeypatch: pytest.MonkeyPatch) -> None:
+    # GIVEN DJANGO_LOG_LEVEL set to an empty string
+    monkeypatch.setenv("DJANGO_LOG_LEVEL", "")
+    monkeypatch.setenv("DJANGO_SECRET_KEY", "given-key")
+
+    # WHEN the settings are built
+    env = Env(_env_file=None)
+
+    # THEN the default INFO is used
+    assert env.log_level == "INFO"
+
+
+@pytest.mark.parametrize("value", ["VERBOSE", "info"])
+def test_unknown_or_lowercase_log_level_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    # GIVEN DJANGO_LOG_LEVEL that is not an upper-case level name
+    monkeypatch.setenv("DJANGO_LOG_LEVEL", value)
+    monkeypatch.setenv("DJANGO_SECRET_KEY", "given-key")
+
+    # WHEN the settings are built
+    # THEN validation fails
+    with pytest.raises(ValidationError):
+        Env(_env_file=None)
+
+
+_TOUCHED_LOGGERS = ("", "django", "django.server")
+
+
+@pytest.fixture
+def _restore_logging() -> Iterator[None]:
+    # dictConfig changes process-wide loggers; put back what the other tests expect
+    saved = []
+    for name in _TOUCHED_LOGGERS:
+        logger = logging.getLogger(name)
+        saved.append(
+            (logger, list(logger.handlers), logger.level, logger.propagate, logger.disabled)
+        )
+    try:
+        yield
+    finally:
+        for logger, handlers, level, propagate, disabled in saved:
+            logger.handlers = handlers
+            logger.setLevel(level)
+            logger.propagate = propagate
+            logger.disabled = disabled
+
+
+def _apply_like_django(config: dict[str, object]) -> None:
+    # Django applies its DEFAULT_LOGGING first, then settings.LOGGING (django.utils.log)
+    logging.config.dictConfig(DEFAULT_LOGGING)
+    logging.config.dictConfig(config)
+
+
+def test_logging_config_sets_root_and_django_loggers_to_the_given_level() -> None:
+    # GIVEN the level WARNING
+    # WHEN the logging config is built
+    config = logging_config("WARNING")
+
+    # THEN both the root and the django logger use it
+    assert config["root"]["level"] == "WARNING"
+    assert config["loggers"]["django"]["level"] == "WARNING"
+
+
+@pytest.mark.usefixtures("_restore_logging")
+def test_root_logger_has_one_handler_writing_to_stdout(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # GIVEN the logging config applied the way Django applies it
+    _apply_like_django(logging_config("WARNING"))
+
+    # WHEN the root logger is inspected
+    handlers = logging.getLogger().handlers
+
+    # THEN it has exactly one stream handler, and that stream is standard output
+    assert len(handlers) == 1
+    handler = handlers[0]
+    assert type(handler) is logging.StreamHandler
+    assert handler.stream is sys.stdout
+
+
+@pytest.mark.usefixtures("_restore_logging")
+def test_django_logger_has_no_handler_and_propagates_to_root() -> None:
+    # GIVEN the logging config applied over Django's defaults (console + mail_admins)
+    _apply_like_django(logging_config("WARNING"))
+
+    # WHEN the django logger is inspected
+    logger = logging.getLogger("django")
+
+    # THEN no handler of its own is left (no admin mail) and records go up to root
+    assert logger.handlers == []
+    assert logger.propagate is True
+
+
+_LOG_LINE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{4} ERROR eonje\.test\.logging request failed$"
+)
+
+
+@pytest.mark.usefixtures("_restore_logging")
+def test_logged_exception_is_one_line_of_time_level_logger_message_then_the_stack(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # GIVEN the logging config applied the way Django applies it
+    _apply_like_django(logging_config("WARNING"))
+    logger = logging.getLogger("eonje.test.logging")
+
+    # WHEN an exception is logged with its stack
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        logger.exception("request failed")
+
+    # THEN the first output line is time with offset, level, logger name, message,
+    # and the stack follows it
+    lines = capsys.readouterr().out.splitlines()
+    assert _LOG_LINE.match(lines[0]), lines[0]
+    assert lines[1] == "Traceback (most recent call last):"
+    assert lines[-1] == "ValueError: boom"
