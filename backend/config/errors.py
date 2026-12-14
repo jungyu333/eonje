@@ -47,7 +47,9 @@ def exception_handler(exc: Exception, context: dict[str, Any]) -> Response | Non
     elif isinstance(exc, exceptions.APIException):
         codes = exc.get_codes()
         code = codes if isinstance(codes, str) else exc.default_code
-        response.data = error_body(code, str(exc.detail))
+        # detail을 목록이나 사전으로 주고 던졌으면 그 표현이 나가지 않게 기본 문장을 쓴다
+        message = str(exc.detail) if isinstance(exc.detail, str) else str(exc.default_detail)
+        response.data = error_body(code, message)
     else:
         # Http404와 Django의 PermissionDenied. DRF가 상태 코드만 정해 준다.
         # 메시지는 고정한다: get_object_or_404의 메시지에는 모델 이름이 들어 있다

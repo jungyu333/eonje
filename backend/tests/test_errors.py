@@ -62,6 +62,21 @@ class DjangoPermissionDeniedView(APIView):
         raise PermissionDenied(SECRET)
 
 
+class DictPermissionDeniedView(APIView):
+    def get(self, request: Request) -> Response:
+        raise exceptions.PermissionDenied({"reason": SECRET})
+
+
+class ListNotFoundView(APIView):
+    def get(self, request: Request) -> Response:
+        raise exceptions.NotFound([SECRET, "second"])
+
+
+class StringPermissionDeniedView(APIView):
+    def get(self, request: Request) -> Response:
+        raise exceptions.PermissionDenied("Only operators may see this station.")
+
+
 class ThrottledView(APIView):
     def get(self, request: Request) -> Response:
         raise exceptions.Throttled(wait=30)
@@ -106,6 +121,9 @@ urlpatterns: list[URLPattern] = [
     path("drf/custom-not-found", CustomNotFoundView.as_view()),
     path("drf/http404", DjangoHttp404View.as_view()),
     path("drf/permission-denied", DjangoPermissionDeniedView.as_view()),
+    path("drf/dict-permission-denied", DictPermissionDeniedView.as_view()),
+    path("drf/list-not-found", ListNotFoundView.as_view()),
+    path("drf/string-permission-denied", StringPermissionDeniedView.as_view()),
     path("drf/throttled", ThrottledView.as_view()),
     path("drf/field-invalid", FieldValidationView.as_view()),
     path("drf/non-field-invalid", RaisedNonFieldValidationView.as_view()),
@@ -132,6 +150,9 @@ OTHER_ERRORS: list[tuple[str, str, dict[str, str]]] = [
     ("get", "/drf/custom-not-found", {}),
     ("get", "/drf/http404", {}),
     ("get", "/drf/permission-denied", {}),
+    ("get", "/drf/dict-permission-denied", {}),
+    ("get", "/drf/list-not-found", {}),
+    ("get", "/drf/string-permission-denied", {}),
     ("post", "/drf/ok", {}),
     ("get", "/drf/throttled", {}),
     ("get", "/drf/unhandled", {}),
@@ -206,6 +227,56 @@ def test_drf_django_permission_denied_returns_403_with_fixed_message(api: Client
         "error": {"code": "permission_denied", "message": "Permission denied."}
     }
     assert SECRET not in response.content.decode()
+
+
+def test_drf_permission_denied_with_dict_detail_returns_its_default_message(api: Client) -> None:
+    # GIVEN a DRF view that raises PermissionDenied with a dict as its detail
+    # WHEN it is requested
+    response = api.get("/drf/dict-permission-denied")
+
+    # THEN the message is PermissionDenied's default sentence, not the dict's representation
+    assert response.status_code == 403
+    assert response.json() == {
+        "error": {
+            "code": "permission_denied",
+            "message": str(exceptions.PermissionDenied.default_detail),
+        }
+    }
+    body = response.content.decode()
+    assert SECRET not in body
+    assert "ErrorDetail" not in body
+    assert "{" not in response.json()["error"]["message"]
+
+
+def test_drf_exception_with_list_detail_returns_its_default_message(api: Client) -> None:
+    # GIVEN a DRF view that raises NotFound with a list as its detail
+    # WHEN it is requested
+    response = api.get("/drf/list-not-found")
+
+    # THEN the message is NotFound's default sentence, not the list's representation
+    assert response.status_code == 404
+    assert response.json() == {
+        "error": {"code": "not_found", "message": str(exceptions.NotFound.default_detail)}
+    }
+    body = response.content.decode()
+    assert SECRET not in body
+    assert "ErrorDetail" not in body
+    assert "[" not in response.json()["error"]["message"]
+
+
+def test_drf_exception_with_string_detail_returns_that_string_as_message(api: Client) -> None:
+    # GIVEN a DRF view that raises PermissionDenied with a string as its detail
+    # WHEN it is requested
+    response = api.get("/drf/string-permission-denied")
+
+    # THEN that string is the message as given
+    assert response.status_code == 403
+    assert response.json() == {
+        "error": {
+            "code": "permission_denied",
+            "message": "Only operators may see this station.",
+        }
+    }
 
 
 def test_drf_disallowed_method_returns_405_with_code_method_not_allowed(api: Client) -> None:
