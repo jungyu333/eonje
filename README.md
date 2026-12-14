@@ -151,7 +151,7 @@ make lake-remove-orphans  # 위 목록 중 3일 넘은 파일을 지운다
 - UI: http://127.0.0.1:8080, `admin` / `AIRFLOW_ADMIN_PASSWORD`
 - Spark master UI: http://127.0.0.1:8090 (Workers 1, Cores 2, Memory 4.0 GiB면 정상)
 - 수집 DAG(`ev_status_10min`, `ev_master_daily`)는 **멈춘 상태(paused)로 등록**되고, 개발 PC에서는 켜지 않는다. 켜면 10분마다·매일 KST 03:11에 수집한다
-- 운영에서 새 DAG도 멈춘 상태로 등록되므로, 첫 배포 후 Airflow UI에서 한 번 켠다 (가장 최근에 추가한 것은 `lake_maintenance_daily`)
+- 운영에서 새 DAG도 멈춘 상태로 등록되므로, 첫 배포 후 Airflow UI에서 한 번 켠다 (가장 최근에 추가한 것은 `ev_aggregate_daily`. 켜기 전에 할 일이 있다: [설계 §12](docs/design.md#12-미결))
 - 한 번 실행해 보려면 `airflow dags test`를 쓴다. 스케줄러를 거치지 않고 그 자리에서 끝까지 돌려서, DAG가 멈춰 있어도 된다
 
   ```bash
@@ -268,9 +268,10 @@ main에 머지되면 CI가 이미지를 GHCR에 푸시하고 eonje-a에 배포�
 매일 맞춘다. 수집한 상태는 10분마다 관측 테이블(`stg.obs_status`)로 적재하고, 이어서 관측을 직전 상태와 비교해
 상태 전이(`core.evt_transition`)를 만들고, 전이에서 충전기가 점유된 구간(`core.fact_session`)을 만든다.
 Iceberg 테이블은 매일 정리한다(`lake_maintenance_daily`). 서빙 쪽은 Django 프로젝트(`backend/`)와 마트 테이블,
-웹 프로젝트의 골격(`web/`)까지 있다. 마트 테이블은 운영 DB에도 만들어져 있고 아직 비어 있다 (배포가 마이그레이션을 적용한다).
-점유 집계는 계산 함수까지 있고(`transform/occupancy.py`) 이것을 돌리는 잡은 아직 없다.
-다음은 집계 잡이다
+웹 프로젝트의 골격(`web/`)까지 있다. 마트 테이블은 운영 DB에도 만들어져 있다 (배포가 마이그레이션을 적용한다).
+충전소·충전기 정보는 손으로 한 번 복사했고, 점유 집계는 잡(`agg-occupancy`)까지 있지만 운영에서는 아직 돌리지 않았다.
+두 잡을 매일 돌리는 DAG(`ev_aggregate_daily`, KST 04:00)는 만들었고 운영에서는 아직 켜지 않았다.
+다음은 조회 API다
 ([설계 §11](docs/design.md#11-구현-순서-우선순위)).
 
 ## 데이터 출처
