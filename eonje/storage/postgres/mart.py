@@ -167,6 +167,11 @@ def replace_tables(
     session.execute(
         text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": f"{timeout_ms}ms"}
     )
+    # 바꿔 끼울 테이블을 먼저 잠근다. 그 잠금은 오래 걸리는 조회 뒤에서 lock_timeout까지 기다릴
+    # 수 있다. 작은 테이블을 먼저 비우면 그동안 그 테이블의 조회까지 함께 막힌다
+    for table in tables:
+        if table.swap:
+            _swap(session, table)
     cleared = [t for t in tables if not t.swap]
     if cleared:
         session.execute(text(_clear_sql(cleared)))
@@ -176,9 +181,6 @@ def replace_tables(
             text(f"INSERT INTO {table.name} ({columns}) SELECT {columns} FROM {table.staging}")
         )
         rows[table.name] = int(result.rowcount)  # type: ignore[attr-defined]
-    for table in tables:
-        if table.swap:
-            _swap(session, table)
     for table in cleared:
         session.execute(text(f"DROP TABLE {table.staging}"))
     _set_search_path(session, caller_path)
@@ -271,12 +273,13 @@ def _indexes(session: Session, table: str) -> dict[str, tuple[str, str | None]]:
 def _shape(session: Session, table: str) -> tuple[list[tuple[str, ...]], list[tuple[str, ...]]]:
     """table의 컬럼과 체크 제약. 대상과 새 테이블이 같은 모양인지 비교하는 데 쓴다.
 
-    컬럼은 순서대로 (이름, 타입, NOT NULL, identity, generated, 기본값 식)이고, 체크 제약은
-    (이름, 정의)다. 인덱스와 시퀀스는 이름이 달라 따로 본다 (_indexes, _sequences).
+    컬럼은 순서대로 (이름, 타입, collation, NOT NULL, identity, generated, 기본값 식)이고, 체크
+    제약은 (이름, 정의)다. 인덱스와 시퀀스는 이름이 달라 따로 본다 (_indexes, _sequences).
     """
     columns = session.execute(
         text(
-            "SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull::text, "
+            "SELECT a.attname, format_type(a.atttypid, a.atttypmod), "
+            "       coalesce(a.attcollation::regcollation::text, ''), a.attnotnull::text, "
             "       a.attidentity::text, a.attgenerated::text, "
             "       coalesce(pg_get_expr(d.adbin, d.adrelid), '') "
             "FROM pg_attribute a "
@@ -316,20 +319,26 @@ def _sequences(session: Session, table: str) -> dict[str, str]:
 def _refuse_uncopied(session: Session, table: MartTable) -> None:
     """LIKE가 베끼지 않는 것이 대상에 있으면 멈춘다. 모르고 바꿔 끼우면 조용히 사라진다.
 
-    이 테이블이 다른 테이블을 가리키는 외래 키와 트리거가 그렇다. 다른 테이블이 이 테이블을
-    가리키는 외래 키와 이 테이블을 읽는 뷰는 옛 테이블을 지울 때 Postgres가 막아 준다.
+    이 테이블이 다른 테이블을 가리키는 외래 키, 트리거, 테이블 저장 옵션(자동 정리 설정 등),
+    행 수준 보안과 그 정책이 그렇다. 다른 테이블이 이 테이블을 가리키는 외래 키와 이 테이블을
+    읽는 뷰는 옛 테이블을 지울 때 Postgres가 막아 준다.
     """
-    foreign_keys, triggers = session.execute(
+    foreign_keys, triggers, options, policies = session.execute(
         text(
             "SELECT (SELECT count(*) FROM pg_constraint "
-            "        WHERE conrelid = to_regclass(:t) AND contype = 'f'), "
+            "        WHERE conrelid = c.oid AND contype = 'f'), "
             "       (SELECT count(*) FROM pg_trigger "
-            "        WHERE tgrelid = to_regclass(:t) AND NOT tgisinternal)"
+            "        WHERE tgrelid = c.oid AND NOT tgisinternal), "
+            "       coalesce(array_length(c.reloptions, 1), 0), "
+            "       (SELECT count(*) FROM pg_policy WHERE polrelid = c.oid) "
+            "       + c.relrowsecurity::int "
+            "FROM pg_class c WHERE c.oid = to_regclass(:t)"
         ),
         {"t": table.name},
     ).one()
-    if foreign_keys or triggers:
+    if foreign_keys or triggers or options or policies:
         raise MartShapeError(
-            f"{table.name} has {foreign_keys} foreign key(s) and {triggers} trigger(s) "
+            f"{table.name} has {foreign_keys} foreign key(s), {triggers} trigger(s), "
+            f"{options} storage option(s) and {policies} row security setting(s) "
             "that a swapped-in copy would lose"
         )

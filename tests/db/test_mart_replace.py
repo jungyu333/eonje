@@ -10,7 +10,9 @@ rolled-back `connection` fixture) because the lock tests need a second Postgres 
 lock them; the fixtures drop them after each test.
 """
 
+import time
 from collections.abc import Iterable, Iterator, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
@@ -34,6 +36,10 @@ AGG = MartTable(
     name="agg_hourly", columns=("stat_id", "dow", "hour", "occupied_seconds"), swap=True
 )
 LOCK_TIMEOUT = timedelta(milliseconds=200)
+# A replace that waits for a lock while another session reads: long enough to read meanwhile
+WAITING_LOCK_TIMEOUT = timedelta(seconds=2)
+# A reader gives up on a locked table after this, long before the waiting replace gives up
+READER_LOCK_TIMEOUT = "200ms"
 LOCK_NOT_AVAILABLE = "55P03"
 DEPENDENT_OBJECTS_STILL_EXIST = "2BP01"
 # The engine's own search_path is the test schema, which is also the mart schema passed to
@@ -273,6 +279,59 @@ def _swap_and_commit(engine: Engine, schema: str, targets: list[MartTable]) -> d
     """Prepare, then replace in a second transaction, as the job does."""
     _prepare_and_commit(engine, schema, targets)
     return _replace_and_commit(engine, schema, targets)
+
+
+def _other_engine(engine: Engine, schema: str) -> Engine:
+    """A second engine on the same URL and schema: its connections are other Postgres sessions."""
+    return create_engine(
+        engine.url, connect_args={"connect_timeout": 5, "options": f"-csearch_path={schema}"}
+    )
+
+
+def _replace_waiting(engine: Engine, schema: str, targets: list[MartTable]) -> dict[str, int]:
+    """Replace with WAITING_LOCK_TIMEOUT in a new session; never commits.
+
+    statement_timeout only stops the test from hanging if lock_timeout were ignored; it raises a
+    different SQLSTATE, so an assertion on lock_not_available would still fail.
+    """
+    with Session(engine) as session:
+        session.execute(text("SET LOCAL statement_timeout = '10s'"))
+        return replace_tables(session, targets, schema=schema, lock_timeout=WAITING_LOCK_TIMEOUT)
+
+
+def _wait_until_a_session_waits_for(
+    engine: Engine, name: str, replacing: Future[dict[str, int]]
+) -> None:
+    """Return once some session waits for a lock on the table; fail if the replace ends first."""
+    with engine.connect() as conn:
+        while True:
+            waiting = conn.execute(
+                text(
+                    "SELECT count(*) FROM pg_locks WHERE relation = to_regclass(:t) AND NOT granted"
+                ),
+                {"t": name},
+            ).scalar_one()
+            conn.rollback()
+            if waiting:
+                return
+            if replacing.done():
+                pytest.fail(
+                    f"the replace ended before waiting for {name}: {replacing.exception()!r}"
+                )
+            time.sleep(0.02)
+
+
+def _collation(engine: Engine, name: str, column: str) -> str | None:
+    """The column's collation as the catalog reports it; None for the type's default."""
+    with engine.connect() as conn:
+        found = conn.execute(
+            text(
+                "SELECT collation_name FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = :t AND column_name = :c"
+            ),
+            {"t": name, "c": column},
+        )
+        return found.scalar_one()
 
 
 @pytest.mark.usefixtures("tables")
@@ -612,6 +671,43 @@ def test_prepare_refuses_a_target_with_a_trigger(engine: Engine, schema: str) ->
 
 
 @pytest.mark.usefixtures("agg")
+def test_prepare_refuses_a_target_with_a_storage_option(engine: Engine, schema: str) -> None:
+    # GIVEN a swapped target with a table storage option, which a copy would lose
+    _alter_target(engine, "SET (autovacuum_vacuum_scale_factor = 0.01)")
+    # AND a filled staging table
+    _stage(engine, AGG, NEW_AGG)
+
+    # WHEN the table is prepared
+    # THEN MartShapeError is raised
+    with Session(engine) as session, pytest.raises(MartShapeError):
+        prepare_tables(session, [AGG], schema=schema)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(f"ALTER TABLE {AGG.name} ENABLE ROW LEVEL SECURITY", id="row-security-on"),
+        # A policy exists even while row security is off; turning it on later would apply it
+        pytest.param(f"CREATE POLICY agg_hourly_all ON {AGG.name} USING (true)", id="policy"),
+    ],
+)
+@pytest.mark.usefixtures("agg")
+def test_prepare_refuses_a_target_with_row_security_on_or_a_policy(
+    engine: Engine, schema: str, change: str
+) -> None:
+    # GIVEN a swapped target with row security turned on or a policy, which a copy would lose
+    with engine.begin() as conn:
+        conn.execute(text(change))
+    # AND a filled staging table
+    _stage(engine, AGG, NEW_AGG)
+
+    # WHEN the table is prepared
+    # THEN MartShapeError is raised
+    with Session(engine) as session, pytest.raises(MartShapeError):
+        prepare_tables(session, [AGG], schema=schema)
+
+
+@pytest.mark.usefixtures("agg")
 def test_the_callers_search_path_is_back_in_the_same_transaction_after_prepare(
     engine: Engine, schema: str
 ) -> None:
@@ -909,6 +1005,30 @@ def test_a_column_type_or_not_null_changed_on_the_target_after_prepare_raises(
         replace_tables(session, [AGG], schema=schema, lock_timeout=LOCK_TIMEOUT)
 
 
+@pytest.mark.usefixtures("agg")
+def test_a_column_collation_changed_on_the_target_after_prepare_raises_and_leaves_the_target(
+    engine: Engine, schema: str
+) -> None:
+    # GIVEN a swapped target with a text column that no index covers, so that only the column
+    # comparison can see a change to it
+    _alter_target(engine, f"ADD COLUMN {ADDED_COLUMN} text")
+    assert _collation(engine, AGG.name, ADDED_COLUMN) is None
+    # AND a prepared fresh table, which copies that column with its default collation
+    _stage(engine, AGG, NEW_AGG)
+    _prepare_and_commit(engine, schema, [AGG])
+    # AND the column's collation changed on the target afterwards
+    _alter_target(engine, f'ALTER COLUMN {ADDED_COLUMN} TYPE text COLLATE "C"')
+
+    # WHEN the table is replaced
+    # THEN MartShapeError is raised
+    with Session(engine) as session, pytest.raises(MartShapeError):
+        replace_tables(session, [AGG], schema=schema, lock_timeout=LOCK_TIMEOUT)
+
+    # AND the target still holds its old rows and the changed collation
+    assert _content(engine, AGG) == OLD_AGG
+    assert _collation(engine, AGG.name, ADDED_COLUMN) == "C"
+
+
 # A target with a dropped column
 
 
@@ -981,6 +1101,46 @@ def test_a_swapped_target_locked_by_another_session_fails_after_lock_timeout_and
     assert excinfo.value.orig is not None
     assert excinfo.value.orig.sqlstate == LOCK_NOT_AVAILABLE  # type: ignore[attr-defined]
     # AND the target still holds its old rows
+    assert _content(engine, AGG) == OLD_AGG
+
+
+@pytest.mark.usefixtures("tables", "agg")
+def test_a_cleared_table_stays_readable_while_a_swapped_one_waits_out_its_lock_timeout(
+    engine: Engine, schema: str
+) -> None:
+    # GIVEN a cleared target and a swapped one, both prepared from filled staging tables
+    _stage(engine, STATION, NEW_STATIONS)
+    _stage(engine, AGG, NEW_AGG)
+    _prepare_and_commit(engine, schema, [STATION, AGG])
+    other = _other_engine(engine, schema)
+    try:
+        with other.connect() as holder, other.connect() as reader:
+            # AND another Postgres session holding a read lock on the swapped target, as a long
+            # query would
+            holder.execute(text(f"LOCK TABLE {AGG.name} IN ACCESS SHARE MODE"))
+
+            # WHEN both are replaced in another thread, the cleared one listed first
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                replacing = pool.submit(_replace_waiting, engine, schema, [STATION, AGG])
+                # AND, while that replace waits for the lock, a third session reads the cleared
+                # target, giving up after READER_LOCK_TIMEOUT if the replace has locked it
+                _wait_until_a_session_waits_for(engine, AGG.name, replacing)
+                reader.execute(text(f"SET LOCAL lock_timeout = '{READER_LOCK_TIMEOUT}'"))
+                read = {tuple(r) for r in reader.execute(text("SELECT stat_id, name FROM station"))}
+                reader.rollback()
+                with pytest.raises(OperationalError) as excinfo:
+                    replacing.result()
+            holder.rollback()
+    finally:
+        other.dispose()
+
+    # THEN the read got the cleared target's old rows without waiting for the replace
+    assert read == OLD_STATIONS
+    # AND the replace then failed with Postgres' lock_not_available
+    assert excinfo.value.orig is not None
+    assert excinfo.value.orig.sqlstate == LOCK_NOT_AVAILABLE  # type: ignore[attr-defined]
+    # AND both targets still hold their old rows
+    assert _content(engine, STATION) == OLD_STATIONS
     assert _content(engine, AGG) == OLD_AGG
 
 
