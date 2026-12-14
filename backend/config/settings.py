@@ -69,7 +69,7 @@ def database_config(url: str, *, search_path: str) -> dict[str, object]:
     }
 
 
-def logging_config(level: str) -> dict[str, Any]:
+def logging_config(level: LogLevel) -> dict[str, Any]:
     """로그를 표준 출력에 한 줄씩 쓰는 LOGGING 설정을 만든다 (design.md 9장 "API의 기반").
 
     Django의 기본 설정은 디버그가 꺼져 있으면 콘솔에 찍지 않고 관리자 메일로만 보낸다.
