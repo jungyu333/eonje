@@ -1170,6 +1170,28 @@ API의 기반: 로그와 오류 응답 (2026.12.15 결정. 조회 API보다 먼�
 - 요청 ID(요청마다 번호를 붙여 로그와 응답에 넣는 것)는 넣지 않았다. 부르는 쪽(Next)이 아직 없다. 화면을 만들 때 필요하면 넣는다
 - 넣지 않은 것: 요청 수 제한, CORS, 페이지 나누기, 인증, 외부 오류 수집 서비스. 조회 API와 공개(8단계) 때 정한다
 
+API의 기반으로 만든 것 (2026.12.15):
+- `config/settings.py`: `logging_config()`가 만든 `LOGGING`, 설정 `DJANGO_LOG_LEVEL`, `REST_FRAMEWORK`. compose의 backend 서비스가 `DJANGO_LOG_LEVEL`을 넘긴다
+- `config/errors.py`: 오류 본문을 만드는 `error_body`, DRF의 예외 처리기, DRF 밖의 400·403·404·500 처리기. `config/urls.py`가 처리기 넷을 건다
+- **처리되지 않은 예외를 로그에 남기는 코드는 따로 없다.** Django의 `django.request` 로거가 스택과 함께 남기고 있었고, 기본 설정이 그것을 콘솔로 보내지 않았을 뿐이다. `LOGGING`에서 `django` 로거의 핸들러를 비우고 root(표준 출력)로 올리면 끝난다
+- **DRF의 예외 처리기는 DRF가 모르는 예외를 잡지 않는다** (`None`을 돌려준다). 그러면 DRF가 다시 던지고 Django가 로그를 남긴 뒤 500 처리기가 답한다. DRF 안팎의 500이 같은 길을 탄다. 처리기에서 잡아 응답을 만들면 로그가 남지 않는다
+- 상태 코드와 헤더는 DRF가 정한 것을 그대로 쓰고 본문만 바꾼다. `Retry-After` 같은 헤더가 남는다
+- **`code`의 값**: DRF 예외는 DRF의 코드를 쓴다 (`not_found`, `method_not_allowed`, `throttled`, `not_acceptable`, `parse_error` 등). 뷰가 코드를 직접 주면 그 값이 나간다 (`NotFound("...", code="station_not_found")`). 입력 오류는 `invalid`, 처리되지 않은 예외는 `server_error`, DRF 밖의 400·403·404는 `bad_request`·`permission_denied`·`not_found`다
+- Django의 `Http404`와 `PermissionDenied`는 메시지를 고정한다 (`Not found.`, `Permission denied.`). `get_object_or_404`가 만드는 메시지에는 모델 이름이 들어 있다
+- 필드와 무관한 입력 오류는 `fields`의 `non_field_errors` 아래에 둔다 (DRF의 키 이름)
+- mypy가 DRF의 타입을 요구해 개발 의존성 `djangorestframework-stubs`를 더했다. 없으면 `module is installed, but missing library stubs`로 멈춘다. 이미지에는 들어가지 않는다
+
+확인한 범위 (2026.12.15, 맥. 테스트와, 새로 빌드한 `eonje-backend:dev`를 gunicorn으로 띄워 `curl`로 호출한 것. 이미지 확인에는 예외를 던지는 뷰가 있는 임시 URL 파일을 컨테이너에 얹었다):
+- **DRF 뷰가 돈다.** `{"ok": true}`를 주는 뷰가 200이다 (앞에서는 500이었다)
+- DRF 뷰의 예외와 일반 뷰의 예외가 둘 다 `500 {"error": {"code": "server_error", "message": "Internal server error."}}`이고, 컨테이너의 표준 출력에 `2026-12-14T23:36:59+0000 ERROR django.request Internal Server Error: /crash`와 스택이 남았다. 예외 메시지에 넣은 가짜 DB 주소는 응답에 없고 로그에만 있었다
+- 없는 주소는 `404`, 허용하지 않는 Host는 `400`이고 둘 다 같은 모양의 JSON이다
+- 입력 오류는 `400`이고 `fields`에 필드별 오류가 있다. `Throttled`는 `429`에 `Retry-After`가 남는다 (테스트와 탐침)
+- `DJANGO_LOG_LEVEL=info`(소문자)는 시작할 때 멈추고 오류에 입력값이 찍히지 않는다
+- 테스트는 129개다 (`make backend-check`. 앞 PR에서는 75개). 오류 응답의 테스트(`test_errors.py`)는 테스트 안에서만 쓰는 URL 설정에 뷰를 걸어 부른다
+- **예상하지 못한 것 하나**: `Accept: text/html`만 보내는 요청은 406이다. JSON만 주기로 했기 때문이다. 탐침에 이 헤더를 잘못 넣어 모든 호출이 406으로 나와서 알았다. 브라우저와 `curl`은 `*/*`를 함께 보내므로 영향이 없다
+- **모양이 다른 오류 하나**: `/healthz`에 GET이 아닌 요청을 보내면 405이고 본문이 비어 있다. DRF 뷰가 아니라 Django의 `require_GET`이 답한다. 헬스체크만 쓰는 주소라 그대로 둔다
+- **보지 못한 것**: 운영 노드에서의 동작 (backend 서비스를 아직 띄우지 않는다). 실제 조회 뷰에서의 모양 (지금은 `/healthz`뿐이다). 요청이 몰릴 때 로그의 양
+
 API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는 호출 1회로 상세 화면 전체(요구사항 FR-04~09)를 받는다. 1단계는 인증 없이 열고, 인증 헤더가 들어갈 자리를 비워 둔다.
 
 - `GET /v1/stations?zscode=&kind=&bbox=` — 충전소 목록 + 현재 시간대 점유율
@@ -1261,7 +1283,7 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 4. ~~운영에 마트 마이그레이션 적용: `eonje-backend` 이미지를 GHCR에 올리고, 배포 스크립트에 `ensure_schema`·`migrate`를 넣는다. 머지 전에 운영 `.env`에 `DJANGO_SECRET_KEY`를 넣는다. 서비스는 아직 띄우지 않는다 (9장. 2026.12.09에 추가)~~ **완료(2026.12.14, #44)**. 설정 오류가 DB 주소 일부를 로그에 찍던 것도 여기서 고쳤다 (9장)
 5. ~~집계 DAG: `ev_aggregate_daily`~~ **DAG는 만들었다 (2026.12.15, 7장). 운영에서는 아직 켜지 않았다.** 켜기 전에 운영에서 `agg-occupancy`를 손으로 돌려 결과를 보고, 운영 설정 파일에 빠진 값이 없는지 본다 (12장). 태스크는 `agg_occupancy`와 `copy_dims` 둘이다. `agg_abnormal`과 `quality_metrics`는 잡이 없어 넣지 않았다
 6. API. 둘로 나눈다 (2026.12.15): 로그와 오류 응답은 조회와 다른 문제이고 데이터 없이 만들 수 있다
-   1. 기반: 로그 설정, DRF 설정, 오류 응답의 모양 (9장 "API의 기반")
+   1. ~~기반: 로그 설정, DRF 설정, 오류 응답의 모양 (9장 "API의 기반")~~ **완료(2026.12.15, 9장 "API의 기반으로 만든 것")**
    2. 조회: 충전소 목록과 상세. `eonje-backend`를 운영에 처음 띄운다 (9장)
 7. 화면: Next. 둘로 나눈다 (2026.12.11)
    1. ~~웹 골격: `web/`에 프로젝트, 이미지, compose 서비스, CI 검사. 화면은 없다. API나 데이터에 기대지 않아 순서와 상관없이 먼저 한다 (9장 "웹 골격")~~ **완료(2026.12.11, #41)**. 화면의 구조와 모양도 정했다 ([web-design.md](./web-design.md), #42)
@@ -1297,6 +1319,8 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - "부족" 기준(볼 수 있었던 주 2주 미만)과 집계 기간(4주)의 값: 실제 히트맵을 보고 고친다 (6장). 한 주를 본 것으로 치는 최소 시간(1,800초)도 같다. 셋 다 설정이다 (`EONJE_AGG_*`)
 - 집계 결과가 말이 되는지: 계산 함수는 작은 표본으로만 확인했고, 개발 실행은 값이 전부 0이었다 (6장). 운영에서 `agg-occupancy`를 손으로 한 번 돌린 뒤 충전소 몇 곳의 히트맵을 눈으로 보고, 점유된 시간은 있는데 세션 수가 0인 칸이 얼마나 되는지 센다. 집계 DAG(11장 5번)를 켜기 전에 한다
 - backend의 `manage.py check --deploy` 경고 6건 (CSRF·clickjacking 미들웨어, HSTS, SSL 리다이렉트, 짧은 비밀 키, 빈 `ALLOWED_HOSTS`): 세션과 폼이 없는 골격이라 넣지 않았다. 관리 화면을 넣을 때와 공개할 때 정한다. HTTPS는 Cloudflare가 끝내므로 리다이렉트·HSTS를 어느 쪽에 둘지도 그때 (9장)
+- backend 로그의 양: 허용하지 않는 Host로 온 요청마다 `ERROR`와 스택 전체가 찍힌다 (Django의 `django.security.DisallowedHost`. 9장에서 확인). 4xx도 요청마다 `WARNING` 한 줄이 gunicorn 접근 로그와 따로 찍힌다. 공개한 뒤 그런 요청이 많으면 그 로거의 레벨을 올리거나 스택을 빼는 것을 정한다. 공개 트래픽은 터널을 거쳐 정해진 Host로만 오므로 지금은 그대로 둔다 (추정)
+- backend의 요청 ID: 넣지 않았다 (9장 "API의 기반"). 웹이 API를 부르기 시작하면 웹의 로그와 backend의 로그를 한 요청으로 잇는 수단이 없다. 화면 PR에서 정한다
 - backend의 `TIME_ZONE`: 지금은 `UTC`다. API 응답의 시각 표기(UTC인지 KST인지)는 조회 API를 만들 때 정한다
 - 옛 sha로의 롤백을 해 보지 않았다. `eonje-backend`가 없던 sha는 이미지 확인에서 빠진다는 것까지만 봤다 (8.3). 롤백이 처음 필요해질 때가 첫 확인이 된다
 - 큰 마트 테이블의 구조를 바꾸는 마이그레이션에는 시간 제한이 없다 (배포 스크립트의 `backend-migrate`에 `timeout`을 붙이지 않았다). 집계 테이블이 커진 뒤 그런 변경이 생기면 잠금 시간과 함께 정한다 (9장)
