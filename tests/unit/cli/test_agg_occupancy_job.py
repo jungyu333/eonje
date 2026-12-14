@@ -26,6 +26,8 @@ from eonje.storage.postgres.lock import LockNotAvailableError
 from eonje.storage.postgres.mart import MartTable
 from eonje.storage.postgres.watermark import Watermark
 from eonje.storage.raw.paths import Dataset
+from eonje.storage.raw.run import MANIFEST_VERSION, RunManifest
+from eonje.timeutil import KST
 
 RUN_AFTER = datetime(2026, 12, 9, 16, 0, tzinfo=UTC)  # 2026-12-10 01:00 KST, still 12-09 in UTC
 
@@ -46,6 +48,9 @@ WINDOW_END = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)  # 2026-12-10 00:00 KST, o
 
 CAUGHT_UP = WINDOW_END + timedelta(minutes=50)  # 00:50 KST the day after the window
 LAST_RUN_BEFORE_END = WINDOW_END - timedelta(minutes=10)  # 23:50 KST on the window's last day
+# Two status watermarks past the window end, one earlier than the other
+EARLIER_MARK = WINDOW_END + timedelta(minutes=30)  # 00:30 KST
+LATER_MARK = CAUGHT_UP  # 00:50 KST
 
 TRANSITIONS_TASK = derive_transitions.watermark_task(Dataset.CHARGER_STATUS)
 SESSIONS_TASK = upsert_sessions.watermark_task(Dataset.CHARGER_STATUS)
@@ -57,6 +62,29 @@ AGG_PERIOD = MartTable(name="agg_period", columns=("weeks", "computed_at"))
 
 def _mark(collected_at: datetime) -> Watermark:
     return Watermark(collected_at=collected_at, run_key=f"scheduled__{collected_at:%Y%m%dT%H%M}")
+
+
+def _run(collected: datetime) -> RunManifest:
+    """A complete charger_status run collected at `collected`, as the raw writer records it."""
+    collected_at = collected.astimezone(UTC).isoformat()
+    return RunManifest(
+        version=MANIFEST_VERSION,
+        dataset=str(Dataset.CHARGER_STATUS),
+        operation="getChargerStatus",
+        dt=collected.astimezone(KST).date().isoformat(),
+        run_key=f"scheduled__{collected_at}",
+        collected_at=collected_at,
+        total_count=10,
+        row_count=10,
+        page_size=9999,
+        expected_pages=1,
+        pages=[1],
+    )
+
+
+def _manifests_given(flow: MagicMock) -> list[RunManifest]:
+    """The manifests the job handed to the flow, its fourth positional argument."""
+    return list(flow.call_args.args[3])
 
 
 class _FlowFailed(RuntimeError):
@@ -377,6 +405,41 @@ def test_run_lists_the_status_delta_manifests_from_the_window_first_day(
     list_manifests.assert_called_once_with(
         ANY, ANY, Dataset.CHARGER_STATUS, since=WINDOW_START_DATE
     )
+
+
+@pytest.mark.parametrize(
+    ("transitions_at", "sessions_at"),
+    [
+        pytest.param(EARLIER_MARK, LATER_MARK, id="transitions_earlier"),
+        pytest.param(LATER_MARK, EARLIER_MARK, id="sessions_earlier"),
+    ],
+)
+def test_flow_gets_the_runs_collected_up_to_the_earlier_watermark_and_none_after_it(
+    ctx: JobContext,
+    flow: MagicMock,
+    list_manifests: MagicMock,
+    watermarks: dict[str, Watermark],
+    transitions_at: datetime,
+    sessions_at: datetime,
+) -> None:
+    # GIVEN status watermarks at 00:30 and 00:50 KST, both past the window end
+    watermarks[TRANSITIONS_TASK] = _mark(transitions_at)
+    watermarks[SESSIONS_TASK] = _mark(sessions_at)
+    # AND completed runs before the earlier one, at it, between the two, at the later one and
+    # after both
+    list_manifests.return_value = [
+        _run(LAST_RUN_BEFORE_END),
+        _run(EARLIER_MARK),
+        _run(EARLIER_MARK + timedelta(minutes=10)),
+        _run(LATER_MARK),
+        _run(LATER_MARK + timedelta(minutes=5)),
+    ]
+
+    # WHEN the job runs
+    job.run(ctx)
+
+    # THEN the flow gets only the runs up to the earlier watermark, the one collected at it included
+    assert [m.collected for m in _manifests_given(flow)] == [LAST_RUN_BEFORE_END, EARLIER_MARK]
 
 
 @pytest.mark.usefixtures("caught_up")

@@ -104,12 +104,18 @@ def run(ctx: JobContext) -> int:
                 )
                 return exit_codes.SKIPPED
 
-            manifests = list_manifests(
-                raw_filesystem(settings),
-                settings.raw_bucket,
-                Dataset.CHARGER_STATUS,
-                since=window.start_date,
-            )
+            # 세션으로 만들어진 run까지만 본 것으로 친다. 그 뒤의 run은 전이가 아직 세션에 없어,
+            # 넣으면 그 run이 덮는 시간이 '점유 없는 본 시간'이 된다
+            manifests = [
+                manifest
+                for manifest in list_manifests(
+                    raw_filesystem(settings),
+                    settings.raw_bucket,
+                    Dataset.CHARGER_STATUS,
+                    since=window.start_date,
+                )
+                if manifest.collected <= upto
+            ]
             spark = spark_session(settings, app_name=TASK)
             try:
                 aggregate_occupancy(
