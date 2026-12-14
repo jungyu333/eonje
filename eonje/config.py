@@ -62,6 +62,14 @@ class Settings(DatabaseSettings):
     mart_lock_timeout_sec: int = Field(default=10, ge=1)
     # 출력(kW)이 이 값 이상이면 급속, 미만이면 완속
     fast_charger_min_kw: int = Field(default=40, gt=0)
+    # 집계 (design.md 6장 "집계 규칙")
+    # 집계 기간의 주 수. 어제(KST)로 끝나는 이 주 수 × 7일을 다시 계산한다
+    agg_weeks: int = Field(default=4, ge=1)
+    # "부족" 기준: 한 칸을 본 주가 이보다 적으면 조회 API가 "데이터 부족"으로 보여 준다.
+    # 집계 잡은 계산에 쓰지 않고 agg_period에 적기만 한다
+    agg_min_observable_weeks: int = Field(default=2, ge=1)
+    # 한 칸(1시간)을 이 초 이상 봐야 그 주를 "본 주"로 센다
+    agg_week_min_seconds: int = Field(default=1800, ge=1, le=3600)
 
     # Spark
     # 컨테이너 안(compose)에서는 spark://spark-master:7077. 호스트에서 직접 돌릴 때는 로컬 모드
@@ -100,6 +108,15 @@ class Settings(DatabaseSettings):
                 f"fetch_max_lag_min ({self.fetch_max_lag_min}) must not exceed "
                 f"status_period_min ({self.status_period_min}): the API window would not cover "
                 "the accepted run_after"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _min_observable_weeks_within_agg_weeks(self) -> Settings:
+        if self.agg_min_observable_weeks > self.agg_weeks:
+            raise ValueError(
+                f"agg_min_observable_weeks ({self.agg_min_observable_weeks}) must not exceed "
+                f"agg_weeks ({self.agg_weeks}): every cell would be reported as not enough data"
             )
         return self
 

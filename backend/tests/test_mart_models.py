@@ -1,9 +1,10 @@
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
 from django.db import IntegrityError, models, transaction
 
-from mart.models import AggOccupancyHourly, AggStationHourly, Charger, Station
+from mart.models import AggOccupancyHourly, AggPeriod, AggStationHourly, Charger, Station
 
 STAT_ID = "ME000001"
 
@@ -30,6 +31,26 @@ def _create_cell(model: type[models.Model], **overrides: Any) -> models.Model:
 
 
 CELL_MODELS = [AggOccupancyHourly, AggStationHourly]
+
+
+def _period(**overrides: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        "period_start": date(2026, 11, 16),
+        "period_end": date(2026, 12, 13),
+        "weeks": 4,
+        "computed_at": datetime(2026, 12, 13, 18, 30, tzinfo=UTC),
+        "min_observable_weeks": 2,
+    }
+    values.update(overrides)
+    return values
+
+
+# The period the next daily run would write: one week later than _period()
+_NEXT_PERIOD = _period(
+    period_start=date(2026, 11, 23),
+    period_end=date(2026, 12, 20),
+    computed_at=datetime(2026, 12, 20, 18, 30, tzinfo=UTC),
+)
 
 
 @pytest.mark.django_db
@@ -215,6 +236,121 @@ def test_charger_speed_values_are_exactly_fast_and_slow() -> None:
     assert values == ["fast", "slow"]
 
 
+@pytest.mark.django_db
+def test_period_starting_and_ending_on_the_same_day_is_stored() -> None:
+    # GIVEN a one-day period (period_end is part of the period)
+    day = date(2026, 12, 13)
+
+    # WHEN it is inserted
+    AggPeriod.objects.create(**_period(period_start=day, period_end=day))
+
+    # THEN the row is stored
+    assert AggPeriod.objects.filter(period_start=day, period_end=day).count() == 1
+
+
+@pytest.mark.django_db
+def test_period_starting_after_its_end_raises_integrity_error() -> None:
+    # GIVEN a period whose start is one day after its end
+    # WHEN it is inserted
+    # THEN the check constraint rejects it
+    with pytest.raises(IntegrityError), transaction.atomic():
+        AggPeriod.objects.create(
+            **_period(period_start=date(2026, 12, 14), period_end=date(2026, 12, 13))
+        )
+
+
+@pytest.mark.django_db
+def test_period_with_zero_weeks_raises_integrity_error() -> None:
+    # GIVEN a period covering zero weeks
+    # WHEN it is inserted
+    # THEN the check constraint rejects it
+    with pytest.raises(IntegrityError), transaction.atomic():
+        AggPeriod.objects.create(**_period(weeks=0))
+
+
+@pytest.mark.django_db
+def test_inserting_a_second_period_row_raises_integrity_error() -> None:
+    # GIVEN one period row already stored
+    AggPeriod.objects.create(**_period())
+
+    # WHEN another valid row for a different period is inserted
+    # THEN the single-row constraint rejects it
+    with (
+        pytest.raises(IntegrityError, match="agg_period_single_row"),
+        transaction.atomic(),
+    ):
+        AggPeriod.objects.create(**_NEXT_PERIOD)
+
+
+@pytest.mark.django_db
+def test_period_row_can_be_inserted_after_the_stored_one_is_deleted() -> None:
+    # GIVEN one period row already stored
+    AggPeriod.objects.create(**_period())
+
+    # WHEN it is deleted and a row for the next period is inserted in one transaction
+    with transaction.atomic():
+        AggPeriod.objects.all().delete()
+        AggPeriod.objects.create(**_NEXT_PERIOD)
+
+    # THEN the next period is the only row
+    stored = AggPeriod.objects.values_list("period_start", "period_end").get()
+    assert stored == (_NEXT_PERIOD["period_start"], _NEXT_PERIOD["period_end"])
+
+
+@pytest.mark.django_db
+def test_period_with_zero_min_observable_weeks_raises_integrity_error() -> None:
+    # GIVEN a "not enough data" threshold of zero weeks
+    # WHEN a period with it is inserted
+    # THEN the check constraint rejects it
+    with (
+        pytest.raises(IntegrityError, match="agg_period_min_weeks_within_weeks"),
+        transaction.atomic(),
+    ):
+        AggPeriod.objects.create(**_period(weeks=4, min_observable_weeks=0))
+
+
+@pytest.mark.django_db
+def test_period_with_min_observable_weeks_above_weeks_raises_integrity_error() -> None:
+    # GIVEN a threshold one week longer than the period
+    # WHEN a period with it is inserted
+    # THEN the check constraint rejects it
+    with (
+        pytest.raises(IntegrityError, match="agg_period_min_weeks_within_weeks"),
+        transaction.atomic(),
+    ):
+        AggPeriod.objects.create(**_period(weeks=4, min_observable_weeks=5))
+
+
+@pytest.mark.django_db
+def test_period_with_min_observable_weeks_equal_to_weeks_is_stored() -> None:
+    # GIVEN a threshold equal to the number of weeks in the period
+    # WHEN a period with it is inserted
+    AggPeriod.objects.create(**_period(weeks=4, min_observable_weeks=4))
+
+    # THEN the row is stored with that threshold
+    stored = AggPeriod.objects.values_list("weeks", "min_observable_weeks").get()
+    assert stored == (4, 4)
+
+
+@pytest.mark.django_db
+def test_stored_period_reads_back_the_values_written() -> None:
+    # GIVEN a period row written with explicit values
+    written = _period()
+    AggPeriod.objects.create(**written)
+
+    # WHEN the row is read back
+    stored = AggPeriod.objects.get()
+
+    # THEN dates, weeks and threshold equal the written values
+    assert stored.period_start == written["period_start"]
+    assert stored.period_end == written["period_end"]
+    assert stored.weeks == written["weeks"]
+    assert stored.min_observable_weeks == written["min_observable_weeks"]
+    # AND computed_at is timezone-aware
+    assert stored.computed_at.tzinfo is not None
+    assert stored.computed_at.utcoffset() is not None
+
+
 @pytest.mark.parametrize(
     ("model", "table"),
     [
@@ -222,6 +358,7 @@ def test_charger_speed_values_are_exactly_fast_and_slow() -> None:
         (Charger, "charger"),
         (AggOccupancyHourly, "agg_occupancy_hourly"),
         (AggStationHourly, "agg_station_hourly"),
+        (AggPeriod, "agg_period"),
     ],
 )
 def test_model_uses_the_table_name_shared_with_the_pipeline(

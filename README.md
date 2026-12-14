@@ -265,7 +265,8 @@ main에 머지되면 CI가 이미지를 GHCR에 푸시하고 eonje-a에 배포�
 상태 전이(`core.evt_transition`)를 만들고, 전이에서 충전기가 점유된 구간(`core.fact_session`)을 만든다.
 Iceberg 테이블은 매일 정리한다(`lake_maintenance_daily`). 서빙 쪽은 Django 프로젝트(`backend/`)와 마트 테이블,
 웹 프로젝트의 골격(`web/`)까지 있다. 마트 테이블은 운영 DB에도 만들어져 있고 아직 비어 있다 (배포가 마이그레이션을 적용한다).
-다음은 집계다
+점유 집계는 계산 함수까지 있고(`transform/occupancy.py`) 이것을 돌리는 잡은 아직 없다.
+다음은 집계 잡이다
 ([설계 §11](docs/design.md#11-구현-순서-우선순위)).
 
 ## 데이터 출처

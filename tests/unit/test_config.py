@@ -875,3 +875,98 @@ def test_settings_still_require_the_api_key_after_the_database_split(
     with pytest.raises(ValidationError) as exc:
         Settings()  # type: ignore[call-arg]
     assert "api_service_key" in str(exc.value)
+
+
+def test_agg_defaults_apply_when_unset(api_key_env: str) -> None:
+    # GIVEN no EONJE_AGG_* in the environment
+    # WHEN settings are loaded
+    settings = Settings()  # type: ignore[call-arg]
+
+    # THEN the window is 4 weeks, 2 observed weeks are enough, and 1800 s makes a week observed
+    assert settings.agg_weeks == 4
+    assert settings.agg_min_observable_weeks == 2
+    assert settings.agg_week_min_seconds == 1800
+
+
+def test_agg_values_are_read_from_prefixed_env_vars(
+    api_key_env: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GIVEN all three aggregation settings under the EONJE_ prefix, each different from its default
+    monkeypatch.setenv("EONJE_AGG_WEEKS", "8")
+    monkeypatch.setenv("EONJE_AGG_MIN_OBSERVABLE_WEEKS", "3")
+    monkeypatch.setenv("EONJE_AGG_WEEK_MIN_SECONDS", "900")
+
+    # WHEN settings are loaded
+    settings = Settings()  # type: ignore[call-arg]
+
+    # THEN each field follows its own variable
+    assert settings.agg_weeks == 8
+    assert settings.agg_min_observable_weeks == 3
+    assert settings.agg_week_min_seconds == 900
+
+
+def test_zero_agg_weeks_is_rejected(api_key_env: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # GIVEN an aggregation window of zero weeks
+    monkeypatch.setenv("EONJE_AGG_WEEKS", "0")
+    monkeypatch.setenv("EONJE_AGG_MIN_OBSERVABLE_WEEKS", "1")
+
+    # WHEN / THEN loading fails on the weeks field
+    with pytest.raises(ValidationError) as exc:
+        Settings()  # type: ignore[call-arg]
+    assert "agg_weeks" in str(exc.value)
+
+
+@pytest.mark.parametrize("value", ["0", "3601"])
+def test_agg_week_min_seconds_outside_one_hour_is_rejected(
+    api_key_env: str, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    # GIVEN a per-cell threshold of zero seconds or longer than the one-hour cell
+    monkeypatch.setenv("EONJE_AGG_WEEK_MIN_SECONDS", value)
+
+    # WHEN / THEN loading fails on the threshold field
+    with pytest.raises(ValidationError) as exc:
+        Settings()  # type: ignore[call-arg]
+    assert "agg_week_min_seconds" in str(exc.value)
+
+
+def test_agg_week_min_seconds_of_a_full_hour_is_accepted(
+    api_key_env: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GIVEN a threshold equal to the whole one-hour cell
+    monkeypatch.setenv("EONJE_AGG_WEEK_MIN_SECONDS", "3600")
+
+    # WHEN settings are loaded
+    settings = Settings()  # type: ignore[call-arg]
+
+    # THEN the value is kept
+    assert settings.agg_week_min_seconds == 3600
+
+
+def test_agg_min_observable_weeks_above_agg_weeks_is_rejected(
+    api_key_env: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GIVEN more observed weeks required than the window holds
+    monkeypatch.setenv("EONJE_AGG_WEEKS", "3")
+    monkeypatch.setenv("EONJE_AGG_MIN_OBSERVABLE_WEEKS", "4")
+
+    # WHEN / THEN loading fails and the message names both settings
+    with pytest.raises(ValidationError) as exc:
+        Settings()  # type: ignore[call-arg]
+    message = str(exc.value)
+    assert "agg_min_observable_weeks" in message
+    assert "agg_weeks" in message
+
+
+def test_agg_min_observable_weeks_equal_to_agg_weeks_is_accepted(
+    api_key_env: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GIVEN a requirement of every week in the window
+    monkeypatch.setenv("EONJE_AGG_WEEKS", "3")
+    monkeypatch.setenv("EONJE_AGG_MIN_OBSERVABLE_WEEKS", "3")
+
+    # WHEN settings are loaded
+    settings = Settings()  # type: ignore[call-arg]
+
+    # THEN both values are kept
+    assert settings.agg_weeks == 3
+    assert settings.agg_min_observable_weeks == 3
