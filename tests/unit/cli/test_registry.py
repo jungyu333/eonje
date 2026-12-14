@@ -4,6 +4,7 @@ import sys
 import pytest
 
 from eonje.cli.jobs import (
+    agg_occupancy,
     copy_dims,
     dedupe_load_obs,
     derive_transitions,
@@ -55,6 +56,14 @@ def test_copy_dims_is_registered_and_dispatches_to_its_job() -> None:
     job = JOBS["copy-dims"]
     # THEN it is the copy_dims job's entrypoint
     assert job is copy_dims.run
+
+
+def test_agg_occupancy_is_registered_and_dispatches_to_its_job() -> None:
+    # GIVEN the job registry
+    # WHEN the CLI name agg-occupancy is looked up
+    job = JOBS["agg-occupancy"]
+    # THEN it is the agg_occupancy job's entrypoint
+    assert job is agg_occupancy.run
 
 
 @pytest.mark.parametrize(
