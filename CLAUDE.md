@@ -185,9 +185,12 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   exits with the skip code when another run has it (`cli/jobs/copy_dims.py`).
 - **Large mart tables are swapped by rename** (`MartTable(..., swap=True)`: `agg_occupancy_hourly`,
   `agg_station_hourly`), because `TRUNCATE` blocks readers until commit (61 s at 12.8M rows). `prepare_tables`
-  loads `<table>__new`, a `LIKE ... INCLUDING ALL` copy, outside the swap transaction; `replace_tables` then
-  renames it in, drops the old table and gives indexes, constraints and the `id` sequence their original names
-  back (Django migrations find them by name). The pipeline never states a mart column type or constraint: the
+  loads `<table>__new`, a `LIKE ... INCLUDING ALL` copy, outside the swap transaction and drops the staging
+  table; `replace_tables` then locks the target, fails with `MartShapeError` if its columns, check constraints
+  or indexes differ from the copy (a migration ran in between; swapping would silently undo it), renames the
+  copy in, drops the old table and gives indexes, constraints and the `id` sequence their original names back
+  (Django migrations find them by name). Compare catalog objects by column name, never by column number: a
+  dropped column leaves a gap that the copy does not have. The pipeline never states a mart column type or constraint: the
   structure is copied from the live table. Do not put on a mart table what `LIKE` does not copy (a foreign key,
   a trigger, a view over it, per-role grants) or two indexes with the same definition: the swap refuses them or
   cannot pair them. Small tables in the same job (`agg_period`) keep `TRUNCATE` and change in the same
