@@ -45,6 +45,14 @@ def _period(**overrides: Any) -> dict[str, Any]:
     return values
 
 
+# The period the next daily run would write: one week later than _period()
+_NEXT_PERIOD = _period(
+    period_start=date(2026, 11, 23),
+    period_end=date(2026, 12, 20),
+    computed_at=datetime(2026, 12, 20, 18, 30, tzinfo=UTC),
+)
+
+
 @pytest.mark.django_db
 def test_inserting_the_same_charger_twice_raises_integrity_error() -> None:
     # GIVEN a charger (stat_id, charger_id) already stored
@@ -258,6 +266,70 @@ def test_period_with_zero_weeks_raises_integrity_error() -> None:
     # THEN the check constraint rejects it
     with pytest.raises(IntegrityError), transaction.atomic():
         AggPeriod.objects.create(**_period(weeks=0))
+
+
+@pytest.mark.django_db
+def test_inserting_a_second_period_row_raises_integrity_error() -> None:
+    # GIVEN one period row already stored
+    AggPeriod.objects.create(**_period())
+
+    # WHEN another valid row for a different period is inserted
+    # THEN the single-row constraint rejects it
+    with (
+        pytest.raises(IntegrityError, match="agg_period_single_row"),
+        transaction.atomic(),
+    ):
+        AggPeriod.objects.create(**_NEXT_PERIOD)
+
+
+@pytest.mark.django_db
+def test_period_row_can_be_inserted_after_the_stored_one_is_deleted() -> None:
+    # GIVEN one period row already stored
+    AggPeriod.objects.create(**_period())
+
+    # WHEN it is deleted and a row for the next period is inserted in one transaction
+    with transaction.atomic():
+        AggPeriod.objects.all().delete()
+        AggPeriod.objects.create(**_NEXT_PERIOD)
+
+    # THEN the next period is the only row
+    stored = AggPeriod.objects.values_list("period_start", "period_end").get()
+    assert stored == (_NEXT_PERIOD["period_start"], _NEXT_PERIOD["period_end"])
+
+
+@pytest.mark.django_db
+def test_period_with_zero_min_observable_weeks_raises_integrity_error() -> None:
+    # GIVEN a "not enough data" threshold of zero weeks
+    # WHEN a period with it is inserted
+    # THEN the check constraint rejects it
+    with (
+        pytest.raises(IntegrityError, match="agg_period_min_weeks_within_weeks"),
+        transaction.atomic(),
+    ):
+        AggPeriod.objects.create(**_period(weeks=4, min_observable_weeks=0))
+
+
+@pytest.mark.django_db
+def test_period_with_min_observable_weeks_above_weeks_raises_integrity_error() -> None:
+    # GIVEN a threshold one week longer than the period
+    # WHEN a period with it is inserted
+    # THEN the check constraint rejects it
+    with (
+        pytest.raises(IntegrityError, match="agg_period_min_weeks_within_weeks"),
+        transaction.atomic(),
+    ):
+        AggPeriod.objects.create(**_period(weeks=4, min_observable_weeks=5))
+
+
+@pytest.mark.django_db
+def test_period_with_min_observable_weeks_equal_to_weeks_is_stored() -> None:
+    # GIVEN a threshold equal to the number of weeks in the period
+    # WHEN a period with it is inserted
+    AggPeriod.objects.create(**_period(weeks=4, min_observable_weeks=4))
+
+    # THEN the row is stored with that threshold
+    stored = AggPeriod.objects.values_list("weeks", "min_observable_weeks").get()
+    assert stored == (4, 4)
 
 
 @pytest.mark.django_db

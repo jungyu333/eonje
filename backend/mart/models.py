@@ -10,7 +10,7 @@ db_table로 고정하고, 컬럼 이름은 DW의 내부 이름(stat_id, charger_
 """
 
 from django.db import models
-from django.db.models import F, Q
+from django.db.models import F, Q, Value
 
 
 class Station(models.Model):
@@ -183,6 +183,14 @@ class AggPeriod(models.Model):
                 name="agg_period_start_not_after_end",
             ),
             models.CheckConstraint(condition=Q(weeks__gte=1), name="agg_period_weeks_positive"),
+            # 설정 검증(eonje/config.py)과 같은 조건이다. API가 이 값으로 "부족"을 판정한다
+            models.CheckConstraint(
+                condition=Q(min_observable_weeks__gte=1) & Q(min_observable_weeks__lte=F("weeks")),
+                name="agg_period_min_weeks_within_weeks",
+            ),
+            # 행은 하나뿐이다: 모든 행의 값이 같은 식에 유니크를 걸어 두 번째 행을 막는다.
+            # 자연 키가 없는 테이블이라 다른 마트 테이블의 유니크 제약이 하던 일을 이것이 한다
+            models.UniqueConstraint(Value(1), name="agg_period_single_row"),
         ]
 
     def __str__(self) -> str:
