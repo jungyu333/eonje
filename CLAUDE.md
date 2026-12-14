@@ -212,7 +212,8 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   `localCheckpoint()`: the default keeps the result in executor memory until the driver GCs, and a job looping
   over batches ran out of heap that way. Drop the temp view once the `MERGE` is done (`dropTempView`, in `finally`).
 - Modules that import pyspark at import time (`transform/dims.py`, `transform/observations.py`, `transform/text.py`,
-  `transform/transitions.py`, `transform/sessions.py`, `transform/mart_dims.py`, and the flows that import them:
+  `transform/transitions.py`, `transform/sessions.py`, `transform/mart_dims.py`, `transform/occupancy.py`, and the
+  flows that import them:
   `load/dims.py`, `load/observations.py`, `load/transitions.py`, `load/sessions.py`, `load/mart_dims.py`) are
   imported inside a job's `run()`, never at the top of a job module: the registry imports every job and the
   collector image has no pyspark.
