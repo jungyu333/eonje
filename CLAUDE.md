@@ -192,13 +192,16 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   (Django migrations find them by name). Compare catalog objects by column name, never by column number: a
   dropped column leaves a gap that the copy does not have. The pipeline never states a mart column type or constraint: the
   structure is copied from the live table. Do not put on a mart table what `LIKE` does not copy (a foreign key,
-  a trigger, a view over it, per-role grants) or two indexes with the same definition: the swap refuses them or
-  cannot pair them. Small tables in the same job (`agg_period`) keep `TRUNCATE` and change in the same
-  transaction (design.md section 6, "큰 테이블의 교체").
+  a trigger, a view over it, storage options such as autovacuum settings, row security, per-role grants) or two
+  indexes with the same definition: the swap refuses them or cannot pair them. Small tables in the same job
+  (`agg_period`) keep `TRUNCATE` and change in the same transaction, after the swaps: the lock on a big table
+  may wait behind a long query, and a small table truncated first would block its readers for that long
+  (design.md section 6, "큰 테이블의 교체").
 - **The aggregate job skips, not fails, when transforms are behind.** `agg-occupancy` runs only when the delta
   watermarks of `derive_transitions` and `upsert_sessions` have both reached the end of the window (yesterday's
   end, KST); otherwise it exits with the skip code and the mart keeps the previous day. A window with no
-  observed time at all fails instead of writing zeros.
+  observed time at all fails instead of writing zeros. Runs collected after those watermarks do not count as
+  observed time: their transitions are not sessions yet.
 - A model change needs its migration in the same commit (`make backend-check` runs `makemigrations --check`). Run
   `uv run ruff format backend/mart/migrations` on a new migration before `make format`: generated lines are too
   long and the check step stops first. A new Django app also needs its `COPY` line in `docker/backend/Dockerfile` and its path in the `deploy` filter of
