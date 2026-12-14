@@ -99,6 +99,12 @@ def prepare_tables(session: Session, tables: Sequence[MartTable], *, schema: str
     새 테이블은 대상의 지금 구조를 베낀다 (LIKE ... INCLUDING ALL). 컬럼·기본값·체크 제약·
     인덱스가 따라온다. 베끼지 못하는 외래 키와 트리거가 대상에 있으면 MartShapeError를 낸다.
     스테이징이 비어 있으면 아무것도 만들지 않고 EmptyStagingError를 낸다.
+
+    옮겨 넣은 스테이징은 여기서 지운다. 교체까지 두면 대상·스테이징·새 테이블이 함께 있어
+    디스크를 그만큼 더 쓴다.
+
+    이 트랜잭션이 끝날 때까지 대상에 읽기 잠금(ACCESS SHARE)이 남는다. 조회는 막지 않지만,
+    그동안 들어온 ALTER TABLE(마이그레이션)은 기다리고 그 뒤로 새 조회가 줄을 선다.
     """
     swapped = [t for t in tables if t.swap]
     caller_path = _caller_path(session)
@@ -117,6 +123,7 @@ def prepare_tables(session: Session, tables: Sequence[MartTable], *, schema: str
         )
         # 통계가 없으면 교체 직후의 조회가 나쁜 계획으로 돈다
         session.execute(text(f"ANALYZE {table.fresh}"))
+        session.execute(text(f"DROP TABLE {table.staging}"))
     _set_search_path(session, caller_path)
 
 
@@ -133,7 +140,9 @@ def replace_tables(
       EmptyStagingError를 낸다
     - lock_timeout 안에 테이블 잠금을 얻지 못하면 Postgres 오류가 그대로 올라온다. 오래 걸리는
       조회 뒤에서 기다리는 동안 새 조회가 모두 줄을 서는 것을 막는다
-    - 끝나면 스테이징 테이블을 지운다
+    - swap인 테이블의 새 테이블이 대상과 구조가 다르면 MartShapeError를 낸다 (준비한 뒤에
+      마이그레이션이 대상을 바꾼 경우). 그대로 끼우면 그 변경이 조용히 사라진다
+    - 끝나면 스테이징 테이블을 지운다 (swap인 테이블의 것은 prepare_tables가 이미 지웠다)
 
     부르는 쪽의 search_path는 돌려줄 때 원래 값으로 되돌린다. 같은 트랜잭션에서 이어서 다른
     스키마의 테이블(워터마크 등)을 쓸 수 있다. lock_timeout은 되돌리지 않는다. 트랜잭션이 끝날
@@ -170,7 +179,7 @@ def replace_tables(
     for table in tables:
         if table.swap:
             _swap(session, table)
-    for table in tables:
+    for table in cleared:
         session.execute(text(f"DROP TABLE {table.staging}"))
     _set_search_path(session, caller_path)
     return rows
@@ -181,18 +190,26 @@ def _swap(session: Session, table: MartTable) -> None:
 
     LIKE로 베낀 테이블은 인덱스와 시퀀스의 이름이 새로 지어져 있다 (체크 제약의 이름은 그대로
     따라온다). Django의 마이그레이션은 이름으로 인덱스와 제약을 찾으므로, 정의가 같은 것끼리
-    짝지어 원래 이름을 돌려준다. 끝난 뒤에도 원래와 다르면 MartShapeError를 낸다: 새 테이블을
-    만든 뒤에 대상의 구조가 바뀐 것이다.
+    짝지어 원래 이름을 돌려준다.
+
+    바꾸기 전에 대상을 잠그고 새 테이블과 구조를 비교한다: 컬럼, 체크 제약, 인덱스. 새 테이블을
+    만든 뒤에 대상이 바뀌었으면 (그 사이에 마이그레이션이 돌았다) MartShapeError를 낸다. 잠근
+    뒤에 읽어야 비교와 교체 사이에 대상이 다시 바뀌지 않는다. 잠금에도 lock_timeout이 걸린다.
     """
+    session.execute(text(f"LOCK TABLE {table.name} IN ACCESS EXCLUSIVE MODE"))
     want_indexes = _indexes(session, table.name)
     want_sequences = _sequences(session, table.name)
+    if _shape(session, table.fresh) != _shape(session, table.name):
+        raise MartShapeError(
+            f"{table.fresh} no longer has the columns and check constraints of {table.name}"
+        )
+    have_indexes = _indexes(session, table.fresh)
+    if have_indexes.keys() != want_indexes.keys():
+        raise MartShapeError(f"{table.fresh} no longer has the indexes of {table.name}")
+
     session.execute(text(f"ALTER TABLE {table.name} RENAME TO {table.retired}"))
     session.execute(text(f"ALTER TABLE {table.fresh} RENAME TO {table.name}"))
     session.execute(text(f"DROP TABLE {table.retired}"))
-
-    have_indexes = _indexes(session, table.name)
-    if have_indexes.keys() != want_indexes.keys():
-        raise MartShapeError(f"{table.fresh} no longer has the indexes of {table.name}")
     for definition, (index, constraint) in have_indexes.items():
         want_index, want_constraint = want_indexes[definition]
         if constraint is not None and want_constraint is not None:
@@ -220,10 +237,19 @@ def _swap(session: Session, table: MartTable) -> None:
 
 
 def _indexes(session: Session, table: str) -> dict[str, tuple[str, str | None]]:
-    """table의 인덱스: 정의 → (인덱스 이름, 딸린 제약의 이름). 정의에는 이름이 들어 있지 않다."""
+    """table의 인덱스: 정의 → (인덱스 이름, 딸린 제약의 이름). 정의에는 이름이 들어 있지 않다.
+
+    정의의 컬럼은 번호가 아니라 이름으로 적는다. 컬럼을 지운 테이블은 그 번호가 빈자리로 남는데
+    LIKE로 베낀 테이블은 번호를 다시 매겨서, 번호로 비교하면 같은 인덱스가 다르게 보인다.
+    식으로 된 자리는 빈 이름이고 식은 따로 비교한다.
+    """
     found = session.execute(
         text(
-            "SELECT concat_ws('|', i.indisprimary, i.indisunique, i.indkey::text, "
+            "SELECT concat_ws('|', i.indisprimary, i.indisunique, "
+            "         (SELECT string_agg(coalesce(a.attname, ''), ',' ORDER BY k.ord) "
+            "          FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord) "
+            "          LEFT JOIN pg_attribute a "
+            "               ON a.attrelid = i.indrelid AND a.attnum = k.attnum), "
             "         i.indclass::text, i.indoption::text, i.indcollation::text, "
             "         coalesce(pg_get_expr(i.indexprs, i.indrelid), ''), "
             "         coalesce(pg_get_expr(i.indpred, i.indrelid), '')) AS definition, "
@@ -240,6 +266,37 @@ def _indexes(session: Session, table: str) -> dict[str, tuple[str, str | None]]:
     if len(indexes) != len(found):
         raise MartShapeError(f"{table} has two indexes with the same definition")
     return indexes
+
+
+def _shape(session: Session, table: str) -> tuple[list[tuple[str, ...]], list[tuple[str, ...]]]:
+    """table의 컬럼과 체크 제약. 대상과 새 테이블이 같은 모양인지 비교하는 데 쓴다.
+
+    컬럼은 순서대로 (이름, 타입, NOT NULL, identity, generated, 기본값 식)이고, 체크 제약은
+    (이름, 정의)다. 인덱스와 시퀀스는 이름이 달라 따로 본다 (_indexes, _sequences).
+    """
+    columns = session.execute(
+        text(
+            "SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull::text, "
+            "       a.attidentity::text, a.attgenerated::text, "
+            "       coalesce(pg_get_expr(d.adbin, d.adrelid), '') "
+            "FROM pg_attribute a "
+            "LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum "
+            "WHERE a.attrelid = to_regclass(:t) AND a.attnum > 0 AND NOT a.attisdropped "
+            "ORDER BY a.attnum"
+        ),
+        {"t": table},
+    ).all()
+    checks = session.execute(
+        text(
+            "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conrelid = to_regclass(:t) AND contype = 'c' ORDER BY conname"
+        ),
+        {"t": table},
+    ).all()
+    return (
+        [tuple(str(value) for value in row) for row in columns],
+        [tuple(str(value) for value in row) for row in checks],
+    )
 
 
 def _sequences(session: Session, table: str) -> dict[str, str]:
