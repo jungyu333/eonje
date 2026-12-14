@@ -32,6 +32,8 @@ eonje/        # Pure Python package. Never imports airflow.
               #   the watermark advance is injected.
               #   mart_dims.py copies the current dimension rows to mart.station and mart.charger (no watermark:
               #   whole-table replace every run); the staging write and the replace are injected.
+              #   observed.py (plain Python) picks the aggregation window, the observed time from delta-run
+              #   manifests, and the hour cells of the window. No job calls it yet.
   storage/    # One subpackage per store:
               #   postgres/ models.py (SQLAlchemy ORM), db.py (engine, session), call_log.py, watermark.py,
               #             charger_state.py (COPY into a temp table, newer-only upsert), lock.py (advisory lock),
@@ -49,6 +51,7 @@ eonje/        # Pure Python package. Never imports airflow.
   transform/  # Pure functions. Spark DataFrame in -> DataFrame out. No I/O. (dates.py is plain Python, no Spark.)
               #   text.py holds the raw-string cleanup shared by dims.py and observations.py.
               #   mart_dims.py picks the mart rows (served regions, fast/slow) and owns the mart column lists.
+              #   occupancy.py turns sessions and observed time into the hourly aggregate rows (charger, station).
   codes/      # Versioned code tables (YAML) + loader
 backend/      # Django + DRF. Owns the serving (mart) tables: models and migrations. Reads pipeline tables as unmanaged models.
               #   Separate uv project. config/ (settings.py: Env via pydantic-settings, urls.py, views.py: /healthz, wsgi.py),
@@ -218,7 +221,7 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   imported inside a job's `run()`, never at the top of a job module: the registry imports every job and the
   collector image has no pyspark.
   Modules that are plain Python or import pyspark only inside functions (`transform/dates.py`, `load/dates.py`,
-  `load/pending.py`, `storage/lake/`) are imported at the top, as `cli/jobs/load_dim_date.py` does. So nothing under
+  `load/pending.py`, `load/observed.py`, `storage/lake/`) are imported at the top, as `cli/jobs/load_dim_date.py` does. So nothing under
   `storage/` may import from `transform/` (except `transform/dates.py`).
 
 ## Runtime & Deployment
