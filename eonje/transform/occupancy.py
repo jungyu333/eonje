@@ -178,11 +178,18 @@ def _session_counts(
     """충전기 × 칸에서 시작한 세션의 수, 그중 끝난 세션의 수와 전체 길이의 합.
 
     기간 안, 충전기가 나타난 뒤, 본 시간에 시작한 세션만 센다. 길이는 자르지 않은 값이다.
+
+    여기서만 본 시간의 끝 시각을 넣어 센다 (점유된 시간은 끝 시각을 넣지 않는다). 전이의 시각은
+    stat_upd_dt를 쓸 수 없으면 수집 시각(collected_at)이고, 그 run이 본 시간은 collected_at에서
+    끝난다. 끝을 빼면 다음 run이 빠졌을 때 그 run이 알려 준 세션을 세지 못한다. 그 세션이 든
+    칸은 본 시간이 0일 수 있다.
     """
     at = F.col("started_at")
     started = mine.where((at >= _ts(start)) & (at < _ts(end)) & (at >= F.col("observable_from")))
     seen = F.broadcast(intervals)
-    in_sight = started.join(seen, (F.col("obs_start") <= at) & (at < F.col("obs_end")), "left_semi")
+    in_sight = started.join(
+        seen, (F.col("obs_start") <= at) & (at <= F.col("obs_end")), "left_semi"
+    )
     closed = F.col("ended_at").isNotNull()
     length = (F.unix_micros("ended_at") - F.unix_micros("started_at")) / _MICROS
     return (

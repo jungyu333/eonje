@@ -47,7 +47,8 @@ WEEK_MIN_SECONDS = 1800
 HOUR = timedelta(hours=1)
 MINUTE = timedelta(minutes=1)
 DAY = timedelta(days=1)
-MON, SUN = 1, 7
+MICROSECOND = timedelta(microseconds=1)
+MON, TUE, THU, SUN = 1, 2, 4, 7
 
 CELL_SCHEMA = StructType(
     [
@@ -596,3 +597,163 @@ def test_naive_window_boundary_is_rejected(spark: SparkSession, naive: str) -> N
             end=bounds["end"],
             week_min_seconds=WEEK_MIN_SECONDS,
         )
+
+
+# --- session starts on the edges of observed time ---
+
+
+def _rows_of(result: Result, stat_id: str, charger_id: str) -> dict[tuple[int, int], Row]:
+    """One charger's rows keyed by (dow, hour)."""
+    return {(k[2], k[3]): r for k, r in result.chargers.items() if k[:2] == (stat_id, charger_id)}
+
+
+def _total(result: Result, stat_id: str, charger_id: str, measure: str) -> int:
+    return sum(r[measure] for r in _rows_of(result, stat_id, charger_id).values())
+
+
+# The run at Monday 10:10 KST is missing: observed time stops at 10:00 and resumes at 10:10
+GAP_INTERVALS = [Interval(W_START, _kst(7, 10)), Interval(_kst(7, 10, 10), W_END)]
+
+
+@pytest.fixture(scope="module")
+def gap(spark: SparkSession) -> Result:
+    """One week observed throughout except Monday 10:00-10:10 KST, three old chargers.
+
+    - S1/01: a session over exactly the missing ten minutes (starts where observed time stops)
+    - S1/02: a session starting 1 us after observed time stops
+    - S1/03: a session starting at the window end, where the last observed stretch also ends
+    """
+    chargers = [Charger("S1", "01", OLD), Charger("S1", "02", OLD), Charger("S1", "03", OLD)]
+    sessions = [
+        Session("S1", "01", _kst(7, 10), _kst(7, 10, 10)),
+        Session("S1", "02", _kst(7, 10) + MICROSECOND, _kst(7, 10, 5)),
+        Session("S1", "03", W_END, W_END + 30 * MINUTE),
+    ]
+    return _compute(spark, ONE_WEEK, GAP_INTERVALS, chargers, sessions)
+
+
+def test_session_starting_where_observed_time_ends_is_counted_though_the_next_run_is_missing(
+    gap: Result,
+) -> None:
+    # GIVEN S1/01, whose session starts at Monday 10:00 KST: the end of the stretch seen by the
+    # 10:00 run, with the 10:10 run missing
+    row = gap.chargers[("S1", "01", MON, 10)]
+
+    # WHEN / THEN the session counts once, in the cell it started in
+    assert row["session_count"] == 1
+    assert _total(gap, "S1", "01", "session_count") == 1
+
+
+def test_session_starting_where_observed_time_ends_occupies_nothing_but_still_counts(
+    gap: Result,
+) -> None:
+    # GIVEN S1/01, whose session covers only the ten minutes the missing run would have seen
+    row = gap.chargers[("S1", "01", MON, 10)]
+
+    # WHEN / THEN no second of it is occupied; only the session count is 1
+    assert (row["occupied_seconds"], row["session_count"]) == (0, 1)
+    assert _total(gap, "S1", "01", "occupied_seconds") == 0
+
+
+def test_session_starting_one_microsecond_after_observed_time_ends_is_not_counted(
+    gap: Result,
+) -> None:
+    # GIVEN S1/02, whose session starts at Monday 10:00:00.000001 KST, inside the missing ten
+    # minutes
+    row = gap.chargers[("S1", "02", MON, 10)]
+
+    # WHEN / THEN no cell counts it
+    assert row["session_count"] == 0
+    assert _total(gap, "S1", "02", "session_count") == 0
+
+
+def test_session_starting_at_the_window_end_is_not_counted(gap: Result) -> None:
+    # GIVEN S1/03, whose session starts at the window end (also the end of observed time)
+    # WHEN / THEN no cell counts it
+    assert _total(gap, "S1", "03", "session_count") == 0
+
+
+def test_session_starting_where_two_touching_stretches_meet_is_counted_once(
+    spark: SparkSession,
+) -> None:
+    # GIVEN two observed stretches touching at Tuesday 10:00 KST and a session starting there
+    intervals = [Interval(W_START, _kst(8, 10)), Interval(_kst(8, 10), W_END)]
+    sessions = [Session("S1", "01", _kst(8, 10), _kst(8, 10, 30))]
+
+    # WHEN rows are computed
+    result = _compute(spark, ONE_WEEK, intervals, [Charger("S1", "01", OLD)], sessions)
+
+    # THEN the session is counted once, in the Tuesday 10:00 cell
+    assert result.chargers[("S1", "01", TUE, 10)]["session_count"] == 1
+    assert _total(result, "S1", "01", "session_count") == 1
+
+
+# --- empty inputs and late chargers ---
+
+
+def test_without_observed_time_every_charger_gets_168_rows_of_zeros(spark: SparkSession) -> None:
+    # GIVEN no observed time at all, an old charger and one first seen Thursday 00:30 KST, both
+    # with sessions inside the window
+    chargers = [Charger("S1", "01", OLD), Charger("S1", "02", _kst(10, 0, 30))]
+    sessions = [
+        Session("S1", "01", _kst(7, 10), _kst(7, 11)),
+        Session("S1", "02", _kst(11, 9), None),
+    ]
+
+    # WHEN rows are computed
+    result = _compute(spark, ONE_WEEK, [], chargers, sessions)
+
+    # THEN each charger has 168 rows with nothing observable, occupied or counted
+    # (no closed session is counted, so there is no average)
+    old = _rows_of(result, "S1", "01")
+    new = _rows_of(result, "S1", "02")
+    assert len(old) == len(new) == 168
+    assert {_measures(r) for r in (*old.values(), *new.values())} == {(0, 0, 0, 0, None)}
+
+
+def test_without_sessions_every_charger_gets_168_rows_with_only_observable_time(
+    spark: SparkSession,
+) -> None:
+    # GIVEN the week observed except Tuesday 10:00-11:00 KST, an old charger, one first seen
+    # exactly at Thursday 00:00 KST, and no sessions
+    intervals = [Interval(W_START, _kst(8, 10)), Interval(_kst(8, 11), W_END)]
+    chargers = [Charger("S1", "01", OLD), Charger("S1", "02", _kst(10, 0))]
+
+    # WHEN rows are computed
+    result = _compute(spark, ONE_WEEK, intervals, chargers, [])
+
+    # THEN each charger has 168 rows, nothing occupied or counted, and observable time as
+    # observed: all but Tuesday 10:00 for the old charger, Thursday on for the new one
+    old = _rows_of(result, "S1", "01")
+    new = _rows_of(result, "S1", "02")
+    assert len(old) == len(new) == 168
+    rows = (*old.values(), *new.values())
+    assert {
+        (r["occupied_seconds"], r["session_count"], r["avg_session_seconds"]) for r in rows
+    } == {(0, 0, None)}
+    cells = [(d, h) for d in range(1, 8) for h in range(24)]
+    assert {c: (r["observable_seconds"], r["observable_weeks"]) for c, r in old.items()} == {
+        c: (0, 0) if c == (TUE, 10) else (3600, 1) for c in cells
+    }
+    assert {c: (r["observable_seconds"], r["observable_weeks"]) for c, r in new.items()} == {
+        c: (3600, 1) if c[0] >= THU else (0, 0) for c in cells
+    }
+
+
+def test_charger_first_seen_after_the_window_gets_168_rows_of_zeros(spark: SparkSession) -> None:
+    # GIVEN a fully observed week and a charger first seen 02:30 KST the day after the window,
+    # with one session inside the window (reported before the master listed it) and one after
+    late = W_END + 2 * HOUR + 30 * MINUTE
+    chargers = [Charger("S1", "01", late)]
+    sessions = [
+        Session("S1", "01", _kst(12, 10), _kst(12, 11)),
+        Session("S1", "01", late + HOUR, late + 2 * HOUR),
+    ]
+
+    # WHEN rows are computed
+    result = _compute(spark, ONE_WEEK, WHOLE_WEEK, chargers, sessions)
+
+    # THEN it has 168 rows and every value is zero (no closed session counted, so no average)
+    rows = _rows_of(result, "S1", "01")
+    assert len(rows) == 168
+    assert {_measures(r) for r in rows.values()} == {(0, 0, 0, 0, None)}
