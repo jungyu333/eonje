@@ -32,8 +32,9 @@ def mart_task(task_id: str, job: str, *, timeout_min: int) -> EonjeTask:
         network_mode=NETWORK,
         mount_tmp_dir=False,
         auto_remove="success",
-        # 변환이 어제 끝까지 오지 않았거나 같은 잡이 이미 돌고 있으면 잡이 99로 끝난다.
-        # 마트는 전날 내용으로 남고, 그날은 다시 시도하지 않는다 (건너뜀은 재시도하지 않는다)
+        # 잡이 99로 끝나는 경우: agg-occupancy는 변환이 어제 끝까지 오지 않았을 때,
+        # 두 잡 모두 같은 잡이 이미 돌고 있을 때. 마트는 전날 내용으로 남고,
+        # 그날은 다시 시도하지 않는다 (건너뜀은 재시도하지 않는다)
         skip_on_exit_code=SKIPPED,
         execution_timeout=timedelta(minutes=timeout_min),
         # 테이블을 통째로 바꾸므로 다시 돌려도 결과가 같다. 일시적인 실패만 한 번 더 해 본다.
