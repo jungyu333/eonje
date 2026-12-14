@@ -540,7 +540,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 - `TRUNCATE`는 커밋까지 조회를 막는다. `TRUNCATE` 자체는 0.24초였고 나머지는 `INSERT`다. 제약이 있는 테이블에 넣는 속도는 초당 약 21만 행이다 (첫 적재 58.8초에서 계산)
 - **`station`·`charger`는 `TRUNCATE` + `INSERT`로 한다.** 큰 쪽이 7만 6천 행이라 같은 속도면 0.4초쯤 막는다고 계산했고, 실제 교체에서 조회가 기다린 최대 시간은 0.39초였다 (아래 "행이 있는 차원으로 돌린 결과")
 - 큰 집계 테이블의 방식은 집계 잡 PR에서 정한다 (12장). 비우는 방식은 교체 함수 한 곳에만 둔다
-- `DELETE` 뒤의 `VACUUM`은 `could not resize shared memory segment ... No space left on device`로 실패했다. 디스크가 아니라 컨테이너의 `/dev/shm`(Docker 기본 64MB)이 모자란 것으로 본다 (요청 67,128,704바이트, compose의 postgres에 `shm_size`가 없다). 그래서 `DELETE`를 되풀이했을 때의 크기는 재지 못했다 (12장)
+- `DELETE` 뒤의 `VACUUM`은 `could not resize shared memory segment ... No space left on device`로 실패했다. 디스크가 아니라 컨테이너의 `/dev/shm`(Docker 기본 64MB)이 모자란 것이었다 (요청 67,128,704바이트). 그래서 이날은 `DELETE`를 되풀이했을 때의 크기를 재지 못했다. 2026.12.14에 `shm_size`를 256MB로 올려 고쳤다 (8.1 "postgres의 `/dev/shm`"). 되풀이했을 때의 크기는 집계 잡 PR에서 잰다 (12장)
 
 `copy-dims`의 첫 실행에서 확인한 것 (2026.12.10, 차원이 비어 있는 개발 PC에서 `make copy-dims`. 수집과 적재를 한 번도 하지 않은 DB다):
 - **빈 차원에서는 멈추고 마트를 건드리지 않는다.** 잡이 `EmptyStagingError: station__stg is empty: station is left unchanged`로 끝났고 종료 코드는 1이다. `mart.station`은 0행 그대로였다 (실행 뒤 조회)
@@ -855,6 +855,22 @@ Iceberg는 커밋마다 스냅샷을 하나 만들고, 스냅샷은 그때의 �
 - A (B 전): OS·Docker 1~1.5, Airflow 2~2.5, Postgres 1.5~2, SeaweedFS·API·cloudflared ~1, collector ~0.3, Spark master 0.5 + worker 데몬 0.7 + executor 3~4 + 드라이버 1 → 피크 12.5~14GB. 메모리는 증설할 수 없으므로 부족하면 B 추가로 해결
 - B: OS·Docker 1, 모니터링 1.5~2, worker 데몬 ~1, 나머지를 executor에. 모델 학습은 Spark 큰 배치와 시간대를 겹치지 않게 스케줄
 
+**postgres의 `/dev/shm` (2026.12.14).** compose의 postgres에 `shm_size: 256m`을 둔다. Docker의 기본값은 64MB다.
+- **원인**: 손으로 돌린 `VACUUM`은 인덱스가 둘 이상이면 인덱스를 병렬로 정리하고, 그때 `maintenance_work_mem`(기본 64MB)만큼을 `/dev/shm`에 잡는다 (`dynamic_shared_memory_type = posix`). 잡으려는 크기(67,128,704바이트 = 64MB + 19,840바이트)가 `/dev/shm` 전체보다 커서 `could not resize shared memory segment ... No space left on device`로 끝난다. 디스크와는 상관없다
+- 확인한 것 (개발 PC에서 측정. Postgres 16.13, `agg_occupancy_hourly` 모양의 테이블 12,768,840행을 모두 지운 뒤 `VACUUM`. `/dev/shm` 사용량은 0.3초마다 `df`로 읽었다):
+
+  | | 64MB (고치기 전) | 256MB (고친 뒤) |
+  |---|---|---|
+  | `VACUUM` | 실패, 1.0초 | 성공, 43.5초 |
+  | `/dev/shm`을 가장 많이 쓴 때 | 1.0MB (잡기 전에 실패) | 65.2MB |
+  | `VACUUM (PARALLEL 0)` | 성공, 36.6초 | 재지 않음 (앞의 `VACUUM`이 이미 치웠다) |
+
+- **병렬을 끄면(`PARALLEL 0`) 64MB에서도 된다.** 원인이 병렬 정리라는 것이 여기서 확인된다. 자동 `VACUUM`은 병렬로 돌지 않는다고 알고 있어서 날마다 도는 자동 정리는 이 오류를 내지 않을 것으로 본다 (자동 정리가 이 테이블에서 도는 것을 보지는 못했다)
+- 256MB로 정한 이유: 병렬 `VACUUM` 하나(65MB)와 병렬 쿼리 몇 개가 함께 들어가야 한다. 병렬 쿼리의 해시 조인도 여기를 쓰는데 얼마나 쓰는지는 재지 않았다. 이 값은 상한이라 쓴 만큼만 메모리를 차지하고, 위 배분의 Postgres 몫(1.5~2GB) 안이다. **`maintenance_work_mem`을 올리면 이 값도 그보다 크게 올린다**
+- **고친 이유는 속도가 아니라 실패를 없애는 것이다.** 이 측정에서 병렬 정리(43.5초)는 병렬을 끈 것(36.6초)보다 빠르지 않았다. 한 번씩 잰 값이라 차이에 뜻을 두지는 않는다
+- Postgres의 설정(`maintenance_work_mem`, 병렬 작업자 수)은 기본값 그대로 뒀다. 병렬 정리를 끄는 것(`max_parallel_maintenance_workers = 0`)으로도 이 오류는 사라지지만 고르지 않았다: 병렬 쿼리가 쓰는 `/dev/shm`은 그대로 64MB로 남고, Postgres의 기본 동작을 바꾸는 설정을 하나 더 들고 가게 된다
+- **이 설정을 바꾸면 postgres 컨테이너가 새로 만들어진다.** 개발 PC에서 `make up`으로 다시 만드는 동안 0.2초마다 접속해 보니 1.4~1.8초 동안 접속이 되지 않았다 (84번 중 5번 실패. 측정). 다른 컨테이너는 다시 만들어지지 않았다. 운영에서는 배포 스크립트가 돌고 있는 태스크를 기다리기 전에 postgres부터 올리므로 (8.3), 그 순간 돌던 태스크와 Airflow가 접속을 잃는다. 10분마다 도는 수집과 변환이 걸릴 가능성이 가장 높고, 재시도(수집 2회, 변환 1회, 1분 간격)로 넘어갈 것으로 본다. 하루 한 번 도는 것도 같다: 마스터 수집은 배포하지 않는 시간대(KST 03:05~03:35)라 겹치지 않지만, Iceberg 유지보수(`lake_maintenance_daily`, KST 04:30)는 그 밖이라 이때 배포하면 카탈로그 접속을 잃는다 (재시도 1회, 5분 간격). 운영의 값은 배포 뒤에 적는다
+
 **B 추가 신호** (처음부터 Spark 태스크 소요 시간·메모리를 기록한다): 10분 변환 소요 시간이 계속 늘어 주기를 위협, Spark pool 대기가 잦음, A의 메모리·스왑 사용이 상시 높음. 구현 단계가 아니라 측정으로 결정한다.
 
 ### 8.2 Spark 실행
@@ -1160,7 +1176,7 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - 집계의 계산 비용: 본 시간을 이어진 토막으로 다루게 되어 세션을 10분 단위로 펼칠 필요는 없어졌다 (6장). 세션을 시간 칸으로 펼친 행 수와 운영 노드의 Spark(executor 1g)가 감당하는지는 재지 않았다 (잡과 교체 PR)
 - 큰 집계 테이블의 교체 방식: `TRUNCATE` + `INSERT`는 1,277만 행에서 조회를 61초 막고, `DELETE` + `INSERT`는 막지 않지만 145초가 걸리고 테이블이 2배가 된다 (6장 "마트에 쓰는 방법"). 정하기 전에 잴 것: `DELETE`를 날마다 되풀이했을 때 크기가 2배에서 멈추는지, 새 테이블에 넣고 이름을 바꿔 교체하는 방법(조회를 막지 않고 크기도 늘지 않지만 Django가 만든 인덱스·제약 이름을 파이프라인이 다시 맞춰야 한다). 집계 잡 PR에서 정한다
 - 운영 `.env`가 `.env.example`을 따라가지 못한다: `EONJE_SERVE_ZCODES`가 운영에 없었던 것을 `copy-dims`를 손으로 돌리다 알았다 (2026.12.14, 6장). 기본값이 없거나 비어 있으면 실패하는 설정은 배포가 미리 확인하게 할지(`DJANGO_SECRET_KEY`는 배포 스크립트가 본다), 새 설정을 넣는 PR이 운영에 넣을 값을 적게 할지 정한다. 집계 DAG(11장 5번)를 켜기 전에 한다
-- postgres 컨테이너의 `/dev/shm`: Docker 기본값 64MB라 1,277만 행 테이블의 수동 `VACUUM`이 `could not resize shared memory segment`로 실패했다 (2026.12.09, 개발 PC). 운영 compose도 같은 설정이다. 병렬 쿼리도 같은 오류를 낼 수 있다. `shm_size`를 얼마로 둘지 정해 따로 고친다
+- postgres의 `/dev/shm`을 병렬 쿼리가 얼마나 쓰는가: `shm_size`는 256MB로 올렸다 (8.1, 2026.12.14). 병렬 `VACUUM`은 65MB를 쓰는 것을 쟀지만 병렬 해시 조인은 재지 않았다. 조회 API가 큰 집계 테이블을 조인하기 시작하면(FR-13) 동시 요청에서 본다
 - 파이프라인 테이블을 읽는 backend 코드의 테스트: 테스트의 `search_path`에 `public`이 없어 그 테이블이 보이지 않는다. 임시 스키마 안에 테스트용으로 만들어 줘야 한다. 조회 API를 만들 때 정한다 (9장)
 - 유지보수로 줄어든 디스크: 세션의 옛 버전과 합치기 전 파일은 3일이 지나야 지워진다. 2026.12.10 이후 실행 뒤에 디스크와 SeaweedFS 용량을 재서 "3일을 남기면 옛 버전이 약 7.5GB"라는 계산값을 실제 값으로 바꾼다. 실패한 쓰기가 남긴 데이터 파일을 고아로 찾아 지우는 것도 아직 못 봤다 (`data=`가 0이 아닌 실행). 7장 `lake_maintenance_daily`
 - 셔플 조각 수(`spark.sql.shuffle.partitions`, 기본 200): 전이 계산의 평소 회차와 Spark 테스트에서 작은 데이터를 200조각으로 나눠 돈다. 줄였을 때 평소 회차와 하루치 묶음(약 250만 행)이 각각 어떻게 되는지 재고 정한다 (7장 "전이 계산")
