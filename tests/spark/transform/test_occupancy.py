@@ -1,5 +1,6 @@
 """Spark tests for eonje.transform.occupancy: sessions plus observed time -> mart rows
-(occupancy, charger_rows, station_rows).
+(occupancy, charger_rows, station_rows), and core.dim_charger -> the chargers to aggregate
+(known_chargers).
 
 Expected values are computed from docs/design.md section 6 ("집계 규칙" and "집계 규칙의 세부"):
 - observable time is observed time from the first full hour at or after the charger first
@@ -14,17 +15,26 @@ Expected values are computed from docs/design.md section 6 ("집계 규칙" and 
 
 Inputs are built by hand: cells and intervals come from eonje.load.observed (hour_cells,
 Interval), chargers and sessions are rows in the shapes the module docstring gives.
+
+known_chargers is fed core.dim_charger versions (every DIM_CHARGER column) of real chargers of the
+getChargerInfo page in tests/fixtures/evcharger, and the stations in the shape mart_stations
+gives them (STATION_COLUMNS). Its expected values follow design.md section 6 ("집계 잡의 규칙"):
+the current chargers of the given stations, first seen at the earliest valid_from of all their
+versions, with the del_yn of the current version.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+import json
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import functions as F
 from pyspark.sql.types import (
     IntegerType,
     StringType,
@@ -34,11 +44,14 @@ from pyspark.sql.types import (
 )
 
 from eonje.load.observed import AggWindow, Interval, agg_window, hour_cells
+from eonje.storage.lake.iceberg import DIM_CHARGER, DIM_STATION
 from eonje.timeutil import KST
+from eonje.transform.mart_dims import STATION_COLUMNS
 from eonje.transform.occupancy import (
     CHARGER_HOURLY_COLUMNS,
     STATION_HOURLY_COLUMNS,
     charger_rows,
+    known_chargers,
     occupancy,
     station_rows,
 )
@@ -757,3 +770,189 @@ def test_charger_first_seen_after_the_window_gets_168_rows_of_zeros(spark: Spark
     rows = _rows_of(result, "S1", "01")
     assert len(rows) == 168
     assert {_measures(r) for r in rows.values()} == {(0, 0, 0, 0, None)}
+
+
+# --- known_chargers ---
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "evcharger"
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# valid_to of a current version
+OPEN_END = datetime(9999, 12, 31, tzinfo=KST)
+# collected_at of three daily master runs that made versions (valid_from), oldest first
+V1 = datetime(2026, 11, 2, 3, 10, tzinfo=KST)
+V2 = V1 + 3 * DAY
+V3 = V2 + 4 * DAY
+
+Item = Mapping[str, str]
+
+
+def _info_items() -> list[dict[str, str]]:
+    body = json.loads((FIXTURES / "real_info_page.json").read_text(encoding="utf-8"))
+    return list(body["items"]["item"])
+
+
+INFO_ITEMS = _info_items()
+
+
+def _info(stat_id: str, charger_id: str) -> Item:
+    (item,) = [i for i in INFO_ITEMS if (i["statId"], i["chgerId"]) == (stat_id, charger_id)]
+    return item
+
+
+# Real chargers: ME178009 has chargers 01 and 02; ME174013 and ME174027 have one each
+PAIR_01 = _info("ME178009", "01")
+PAIR_02 = _info("ME178009", "02")
+LONE = _info("ME174013", "01")
+OTHER_LONE = _info("ME174027", "01")
+
+
+def _key(item: Item) -> tuple[str, str]:
+    return (item["statId"], item["chgerId"])
+
+
+def _version(
+    item: Item, valid_from: datetime, valid_to: datetime | None = None, **overrides: Any
+) -> Row:
+    """One core.dim_charger version of the item's charger: current when valid_to is None, else
+    closed at valid_to. The key and del_yn come from the item; the other attributes, row_hash and
+    source_run_key are not read by known_chargers and get NULL or any value of the stored type."""
+    current = valid_to is None
+    row: Row = {c.name: None for c in DIM_CHARGER.columns}
+    row.update(
+        stat_id=item["statId"],
+        charger_id=item["chgerId"],
+        del_yn=item["delYn"],
+        valid_from=valid_from,
+        valid_to=OPEN_END if current else valid_to,
+        is_current=current,
+        row_hash=f"hash of the version from {valid_from:%Y-%m-%d}",
+        source_run_key="master run that made this version",
+    )
+    assert set(overrides) <= set(row), overrides
+    row.update(overrides)
+    return row
+
+
+def _history(item: Item, *valid_froms: datetime) -> list[Row]:
+    """The item's versions starting at valid_froms (oldest first): each closed when the next one
+    starts, the last one current."""
+    ends: list[datetime | None] = [*valid_froms[1:], None]
+    return [_version(item, start, end) for start, end in zip(valid_froms, ends, strict=True)]
+
+
+def _dim_chargers(spark: SparkSession, versions: Sequence[Row]) -> DataFrame:
+    """Versions as core.dim_charger reads: its columns, with their types, in table order."""
+    ddl = ", ".join(f"`{c.name}` {c.type}" for c in DIM_CHARGER.columns)
+    data = [tuple(v[c.name] for c in DIM_CHARGER.columns) for v in versions]
+    return spark.createDataFrame(data, ddl)
+
+
+def _stations(spark: SparkSession, items: Sequence[Item]) -> DataFrame:
+    """The items' stations as mart_stations gives them: STATION_COLUMNS, one row per station.
+    Only stat_id and zcode are filled; known_chargers reads no other station column."""
+    types = {c.name: c.type for c in DIM_STATION.columns}
+    ddl = ", ".join(f"`{c}` {types[c]}" for c in STATION_COLUMNS)
+    filled = {i["statId"]: {"stat_id": i["statId"], "zcode": i["zcode"]} for i in items}
+    rows = [tuple(station.get(c) for c in STATION_COLUMNS) for station in filled.values()]
+    return spark.createDataFrame(rows, ddl)
+
+
+def _known(spark: SparkSession, stations_of: Sequence[Item], versions: Sequence[Row]) -> list[Row]:
+    """known_chargers over the versions and the stations of `stations_of`, collected with
+    first_seen_at as a UTC datetime (collect() alone gives naive local time), sorted by key."""
+    out = known_chargers(_dim_chargers(spark, versions), _stations(spark, stations_of))
+    as_micros = out.select(
+        "stat_id", "charger_id", F.unix_micros("first_seen_at").alias("first_seen_us"), "del_yn"
+    )
+    rows = [
+        {
+            "stat_id": r["stat_id"],
+            "charger_id": r["charger_id"],
+            "first_seen_at": EPOCH + timedelta(microseconds=r["first_seen_us"]),
+            "del_yn": r["del_yn"],
+        }
+        for r in as_micros.collect()
+    ]
+    return sorted(rows, key=_row_key)
+
+
+def _row_key(row: Row) -> tuple[str, str]:
+    return (row["stat_id"], row["charger_id"])
+
+
+def test_known_chargers_are_the_current_chargers_of_the_given_stations_one_row_each(
+    spark: SparkSession,
+) -> None:
+    # GIVEN stations ME178009 and ME174013; ME178009/01 with two closed versions and its current
+    # one, ME178009/02 and ME174013/01 with a current version only
+    versions = [*_history(PAIR_01, V1, V2, V3), *_history(PAIR_02, V2), *_history(LONE, V1)]
+
+    # WHEN the chargers to aggregate are picked
+    rows = _known(spark, [PAIR_01, LONE], versions)
+
+    # THEN each of the three chargers comes out exactly once
+    assert [_row_key(r) for r in rows] == sorted([_key(PAIR_01), _key(PAIR_02), _key(LONE)])
+
+
+def test_first_seen_at_of_a_charger_with_several_versions_is_its_earliest_valid_from(
+    spark: SparkSession,
+) -> None:
+    # GIVEN station ME178009; charger 01 with versions from V1, V2 and V3 listed newest first, and
+    # charger 02 with one version from V2
+    versions = [*_history(PAIR_01, V1, V2, V3)[::-1], *_history(PAIR_02, V2)]
+
+    # WHEN the chargers to aggregate are picked
+    rows = _known(spark, [PAIR_01], versions)
+
+    # THEN 01 was first seen at V1, not at its current version's V3; 02 at its own V2, not at
+    # the earliest valid_from of its station
+    assert {_row_key(r): r["first_seen_at"] for r in rows} == {
+        _key(PAIR_01): V1,
+        _key(PAIR_02): V2,
+    }
+
+
+def test_charger_of_a_station_that_was_not_given_is_left_out(spark: SparkSession) -> None:
+    # GIVEN the current versions of ME174013/01 and ME174027/01, and only station ME174013 given
+    versions = [*_history(LONE, V1), *_history(OTHER_LONE, V1)]
+
+    # WHEN the chargers to aggregate are picked
+    rows = _known(spark, [LONE], versions)
+
+    # THEN only ME174013/01 comes out
+    assert [_row_key(r) for r in rows] == [_key(LONE)]
+
+
+def test_charger_without_a_current_version_is_left_out(spark: SparkSession) -> None:
+    # GIVEN station ME178009; charger 01 with a closed and a current version, charger 02 with two
+    # closed versions and no current one
+    versions = [
+        *_history(PAIR_01, V1, V2),
+        _version(PAIR_02, V1, V2),
+        _version(PAIR_02, V2, V3),
+    ]
+
+    # WHEN the chargers to aggregate are picked
+    rows = _known(spark, [PAIR_01], versions)
+
+    # THEN only charger 01 comes out
+    assert [_row_key(r) for r in rows] == [_key(PAIR_01)]
+
+
+def test_charger_marked_deleted_is_kept_with_the_del_yn_of_its_current_version(
+    spark: SparkSession,
+) -> None:
+    # GIVEN station ME178009; charger 01 marked deleted (Y) in its current version after an N
+    # version, charger 02 marked deleted in its closed version and N in its current one
+    versions = [
+        _version(PAIR_01, V1, V2, del_yn="N"),
+        _version(PAIR_01, V2, del_yn="Y"),
+        _version(PAIR_02, V1, V2, del_yn="Y"),
+        _version(PAIR_02, V2, del_yn="N"),
+    ]
+
+    # WHEN the chargers to aggregate are picked
+    rows = _known(spark, [PAIR_01], versions)
+
+    # THEN both come out, each with the del_yn of its current version
+    assert {_row_key(r): r["del_yn"] for r in rows} == {_key(PAIR_01): "Y", _key(PAIR_02): "N"}

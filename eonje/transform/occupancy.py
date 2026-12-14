@@ -7,6 +7,7 @@
 
 입력 표의 모양:
 - chargers: stat_id, charger_id, first_seen_at(차원에 처음 나타난 시각), del_yn. 충전기마다 한 행
+  (known_chargers가 만든다)
 - sessions: stat_id, charger_id, started_at, ended_at(진행 중이면 NULL)
 - cells: 기간의 모든 한 시간. cell_start, dow, hour, week, observed_seconds (load/observed.py)
 - intervals: 본 시간의 토막. obs_start, obs_end. 서로 겹치지 않는다
@@ -36,6 +37,23 @@ STATION_HOURLY_COLUMNS = ("stat_id", *CELL, *_MEASURES)
 
 _MICROS = 1_000_000
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def known_chargers(chargers: DataFrame, stations: DataFrame) -> DataFrame:
+    """core.dim_charger → 집계할 충전기. 컬럼은 stat_id, charger_id, first_seen_at, del_yn이다.
+
+    stations는 transform/mart_dims.py의 mart_stations가 고른 충전소다. 현재 버전이면서 그
+    충전소에 속한 충전기만 남긴다. mart.charger와 같은 기준이다. first_seen_at은 그 충전기의
+    모든 버전 중 가장 이른 valid_from이다. 속성이 바뀌어 새 버전이 생겨도 처음 나타난 때는
+    그대로다. del_yn은 현재 버전의 값이고 거르지 않는다 (station_rows가 본다).
+    """
+    first_seen = chargers.groupBy(*CHARGER_KEY).agg(F.min("valid_from").alias("first_seen_at"))
+    return (
+        chargers.where(F.col("is_current"))
+        .join(stations.select("stat_id"), "stat_id", "left_semi")
+        .join(first_seen, list(CHARGER_KEY))
+        .select(*CHARGER_KEY, "first_seen_at", "del_yn")
+    )
 
 
 def occupancy(
