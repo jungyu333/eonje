@@ -20,6 +20,7 @@ COPY manage.py ./
 COPY config/ config/
 COPY mart/ mart/
 COPY pipeline/ pipeline/
+COPY stations/ stations/
 
 RUN useradd --create-home --uid 10001 app
 USER app
