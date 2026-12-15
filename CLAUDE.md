@@ -99,6 +99,13 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   and never put exception text in a response. Logs go to stdout through `logging_config` (`DJANGO_LOG_LEVEL`,
   upper-case names only); use `logging.getLogger(__name__)`, never `print`. DRF has no authentication classes
   because there is no `auth` app: with DRF's defaults every DRF view answers 500 (design.md section 9).
+- **Only the serving process limits query time.** `DJANGO_DB_STATEMENT_TIMEOUT_MS` defaults to 0 (no limit) and
+  only the compose `backend` service sets it (5000); never give it to `backend-migrate`, tests or a hand-run
+  `manage.py`, or a large migration dies at the limit. The value must stay below the pipeline's
+  `EONJE_MART_LOCK_TIMEOUT_SEC` (10 s) so that no API query can outlast the aggregate job's wait for the swap
+  lock; the two settings live on different sides, so check one when changing the other. Lock waits count toward
+  the limit. Connections are reused (`CONN_MAX_AGE`) with health checks on; a reused connection reads a table
+  swapped by rename without error (design.md section 9, "조회 서버의 DB 접속").
 - **`web/` meets the rest only through the API.** It never opens a database connection and never reads code from
   `eonje/` or `backend/`. It is its own Node project (`web/package.json`, `web/pnpm-lock.yaml`; pnpm pinned by
   `packageManager`), and its image is built from the `web/` context. Computation (occupancy, "not enough data")

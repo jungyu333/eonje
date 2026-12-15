@@ -1212,6 +1212,15 @@ API의 기반으로 만든 것 (2026.12.15):
 - **재사용하기 전에 접속이 살아 있는지 확인한다** (`CONN_HEALTH_CHECKS`). 배포가 Postgres를 다시 띄우면 쥐고 있던 접속이 끊긴다
 - 접속 풀은 두지 않는다. 워커마다 접속 하나로 충분하다. 워커나 스레드를 늘릴 때 다시 본다
 
+만든 것과 확인한 범위 (2026.12.15, 맥):
+- `Env.db_statement_timeout_ms`(기본 0)와 `database_config`의 인자 `statement_timeout_ms`. 0보다 크면 접속 옵션에 `-c statement_timeout=<ms>`를 더한다. 재사용 시간(600초)과 접속 확인은 설정으로 빼지 않고 함수 안에 두었다. 바꿀 일이 생기면 설정으로 뺀다
+- compose는 `backend` 서비스에만 `DJANGO_DB_STATEMENT_TIMEOUT_MS`를 넘긴다 (기본 5000). `backend-migrate`에는 그 줄이 없다
+- **띄운 컨테이너에서 값을 읽었다** (`make build`, `make backend-up` 뒤 컨테이너 안의 Django 접속으로 `show statement_timeout`): `backend` 서비스는 `5s`, 같은 이미지에서 그 변수를 비우면 `0`이다. 재사용 600초와 접속 확인은 둘 다 같다
+- `make backend-migrate-image`는 `No migrations to apply.`로 끝났다. 마이그레이션 경로가 새 설정으로 돈다
+- `make backend-check`는 138개가 통과한다. `database_config`의 기존 테스트는 고치지 않았다 (새 인자의 기본값이 0이다)
+- 테스트의 접속에는 제한이 걸리지 않는다. 하네스(`conftest.py`)가 접속 옵션을 임시 스키마의 `search_path` 하나로 통째로 바꾼다
+- **보지 못한 것**: `backend-migrate` 서비스를 직접 띄워 값을 읽지는 않았다 (같은 이미지에 변수를 비워서 봤다). 실제 조회가 5초 안에 끝나는지. 운영 노드에서의 동작 (backend를 아직 띄우지 않는다). 배포가 Postgres를 다시 띄운 뒤의 첫 요청 (탐침에서는 접속을 손으로 끊었다)
+
 API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는 호출 1회로 상세 화면 전체(요구사항 FR-04~09)를 받는다. 1단계는 인증 없이 열고, 인증 헤더가 들어갈 자리를 비워 둔다.
 
 - `GET /v1/stations?zscode=&kind=&bbox=` — 충전소 목록 + 현재 시간대 점유율
@@ -1340,6 +1349,7 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - 집계 결과가 말이 되는지: 계산 함수는 작은 표본으로만 확인했고, 개발 실행은 값이 전부 0이었다 (6장). 운영에서 `agg-occupancy`를 손으로 한 번 돌린 뒤 충전소 몇 곳의 히트맵을 눈으로 보고, 점유된 시간은 있는데 세션 수가 0인 칸이 얼마나 되는지 센다. 집계 DAG(11장 5번)를 켜기 전에 한다
 - backend의 `manage.py check --deploy` 경고 6건 (CSRF·clickjacking 미들웨어, HSTS, SSL 리다이렉트, 짧은 비밀 키, 빈 `ALLOWED_HOSTS`): 세션과 폼이 없는 골격이라 넣지 않았다. 관리 화면을 넣을 때와 공개할 때 정한다. HTTPS는 Cloudflare가 끝내므로 리다이렉트·HSTS를 어느 쪽에 둘지도 그때 (9장)
 - backend 로그의 양: 허용하지 않는 Host로 온 요청마다 `ERROR`와 스택 전체가 찍힌다 (Django의 `django.security.DisallowedHost`. 9장에서 확인). 4xx도 요청마다 `WARNING` 한 줄이 gunicorn 접근 로그와 따로 찍힌다. 공개한 뒤 그런 요청이 많으면 그 로거의 레벨을 올리거나 스택을 빼는 것을 정한다. 공개 트래픽은 터널을 거쳐 정해진 Host로만 오므로 지금은 그대로 둔다 (추정)
+- 조회 서버의 쿼리 시간 제한 5초: 조회가 생기기 전에 정한 임시 값이다 (9장 "조회 서버의 DB 접속"). 조회 API를 만든 뒤 실제 조회 시간을 재고 고친다. 집계 잡의 `EONJE_MART_LOCK_TIMEOUT_SEC`(10초)보다 짧아야 한다는 조건은 두 설정이 서로 다른 쪽에 있어 코드로 지키지 못한다. 제한에 걸린 요청이 `500 server_error`로 나가는 것도 그대로 두었다: 웹이 "잠시 뒤 다시"와 고장을 구분해야 하면 코드를 따로 둔다
 - 목록 입력의 오류 모양: 입력 오류의 `fields`는 `{필드: [문자열]}`이라고 보고 만들었다. 여러 항목을 한 번에 받는 입력(`many=True`)이 실패하면 DRF의 오류가 항목별 사전의 목록으로 오고, 지금 코드는 그것을 통째로 `non_field_errors` 아래에 넣는다. 그런 입력을 받는 주소가 아직 없다. 처음 생길 때 모양을 정하고 9장에 적는다 (리뷰에서 지적, 2026.12.15)
 - backend의 요청 ID: 넣지 않았다 (9장 "API의 기반"). 웹이 API를 부르기 시작하면 웹의 로그와 backend의 로그를 한 요청으로 잇는 수단이 없다. 화면 PR에서 정한다
 - backend의 `TIME_ZONE`: 지금은 `UTC`다. API 응답의 시각 표기(UTC인지 KST인지)는 조회 API를 만들 때 정한다
