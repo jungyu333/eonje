@@ -13,12 +13,12 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "pytest>=8",
-    "pytest-django>=4.9",
-    "ruff>=0.5",
-    "mypy>=1.10",
-    "django-stubs>=5.2",
-    "djangorestframework-stubs>=3.18.2",
+  "pytest>=8",
+  "pytest-django>=4.9",
+  "ruff>=0.5",
+  "mypy>=1.10",
+  "django-stubs>=5.2",
+  "djangorestframework-stubs>=3.18.2",
 ]
 
 # 설치할 패키지가 아니라 실행하는 앱이다. 빌드하지 않는다
@@ -34,7 +34,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.mypy]
 strict = true
-files = ["config", "mart", "pipeline", "tests", "manage.py"]
+files = ["config", "mart", "pipeline", "stations", "tests", "manage.py"]
 plugins = ["mypy_django_plugin.main", "pydantic.mypy"]
 
 [tool.django-stubs]

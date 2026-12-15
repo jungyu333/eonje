@@ -132,6 +132,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "mart",
     "pipeline",
+    "stations",
 ]
 
 # 앞의 mart에 Django의 테이블이 생기고, 뒤의 public은 파이프라인 테이블을 읽기 위한 것이다.
