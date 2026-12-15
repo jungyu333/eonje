@@ -463,6 +463,9 @@ services:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-}
       DJANGO_DEBUG: ${DJANGO_DEBUG:-}
       DJANGO_LOG_LEVEL: ${DJANGO_LOG_LEVEL:-}
+      # 조회 서버만 쿼리 시간 제한을 건다. backend-migrate에는 주지 않는다 (design.md 9장).
+      # 집계 잡이 잠금을 기다리는 시간(EONJE_MART_LOCK_TIMEOUT_SEC, 10초)보다 짧아야 한다
+      DJANGO_DB_STATEMENT_TIMEOUT_MS: ${DJANGO_DB_STATEMENT_TIMEOUT_MS:-5000}
       DJANGO_ALLOWED_HOSTS: '${DJANGO_ALLOWED_HOSTS:-["localhost","127.0.0.1","backend"]}'
       EONJE_DATABASE_URL: postgresql+psycopg://eonje:${EONJE_DB_PASSWORD:?set EONJE_DB_PASSWORD in .env}@postgres:5432/eonje
     ports:
