@@ -99,6 +99,7 @@ jobs:
               - backend/manage.py
               - backend/config/**
               - backend/mart/**
+              - backend/pipeline/**
               - backend/pyproject.toml
               - backend/uv.lock
               - docker/backend/**
