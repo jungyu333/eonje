@@ -19,6 +19,7 @@ def _clear_django_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "DJANGO_SECRET_KEY",
         "DJANGO_ALLOWED_HOSTS",
         "DJANGO_LOG_LEVEL",
+        "DJANGO_DB_STATEMENT_TIMEOUT_MS",
         "DJANGO_DATABASE_URL",
         "EONJE_DATABASE_URL",
     ):
@@ -199,6 +200,112 @@ def test_database_config_rejects_a_non_postgresql_url() -> None:
     # THEN it is rejected
     with pytest.raises(ValueError):
         database_config(url, search_path="mart,public")
+
+
+def test_unset_statement_timeout_is_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    # GIVEN DJANGO_DB_STATEMENT_TIMEOUT_MS unset
+    monkeypatch.setenv("DJANGO_SECRET_KEY", "given-key")
+
+    # WHEN the settings are built
+    env = Env(_env_file=None)
+
+    # THEN the timeout is 0 (no limit)
+    assert env.db_statement_timeout_ms == 0
+
+
+def test_given_statement_timeout_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    # GIVEN DJANGO_DB_STATEMENT_TIMEOUT_MS=5000
+    monkeypatch.setenv("DJANGO_DB_STATEMENT_TIMEOUT_MS", "5000")
+    monkeypatch.setenv("DJANGO_SECRET_KEY", "given-key")
+
+    # WHEN the settings are built
+    env = Env(_env_file=None)
+
+    # THEN the timeout is 5000 ms
+    assert env.db_statement_timeout_ms == 5000
+
+
+def test_empty_statement_timeout_is_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    # GIVEN DJANGO_DB_STATEMENT_TIMEOUT_MS set to an empty string
+    monkeypatch.setenv("DJANGO_DB_STATEMENT_TIMEOUT_MS", "")
+    monkeypatch.setenv("DJANGO_SECRET_KEY", "given-key")
+
+    # WHEN the settings are built
+    env = Env(_env_file=None)
+
+    # THEN the default 0 is used
+    assert env.db_statement_timeout_ms == 0
+
+
+@pytest.mark.parametrize("value", ["-1", "abc", "5s"])
+def test_negative_or_non_numeric_statement_timeout_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    # GIVEN DJANGO_DB_STATEMENT_TIMEOUT_MS that is negative or not a number
+    monkeypatch.setenv("DJANGO_DB_STATEMENT_TIMEOUT_MS", value)
+    monkeypatch.setenv("DJANGO_SECRET_KEY", "given-key")
+
+    # WHEN the settings are built
+    # THEN validation fails
+    with pytest.raises(ValidationError):
+        Env(_env_file=None)
+
+
+_URL = "postgresql+psycopg://user:pw@host:5432/name"
+
+
+def test_database_config_without_statement_timeout_has_no_statement_timeout_option() -> None:
+    # GIVEN a URL and no statement timeout
+    # WHEN it is turned into a Django database entry
+    config = database_config(_URL, search_path="mart,public")
+
+    # THEN the connection options do not set statement_timeout
+    assert "statement_timeout" not in str(config["OPTIONS"])
+
+
+def test_database_config_with_zero_statement_timeout_has_no_statement_timeout_option() -> None:
+    # GIVEN a URL and a statement timeout of 0
+    # WHEN it is turned into a Django database entry
+    config = database_config(_URL, search_path="mart,public", statement_timeout_ms=0)
+
+    # THEN the connection options do not set statement_timeout
+    assert "statement_timeout" not in str(config["OPTIONS"])
+
+
+def test_database_config_with_statement_timeout_sets_it_next_to_search_path() -> None:
+    # GIVEN a URL, a search path and a statement timeout of 5000 ms
+    # WHEN it is turned into a Django database entry
+    config = database_config(_URL, search_path="mart,public", statement_timeout_ms=5000)
+
+    # THEN the connection options set both the search path and the timeout
+    options = config["OPTIONS"]
+    assert isinstance(options, dict)
+    assert options["options"].split() == [
+        "-c",
+        "search_path=mart,public",
+        "-c",
+        "statement_timeout=5000",
+    ]
+
+
+def test_database_config_reuses_connections() -> None:
+    # GIVEN a URL
+    # WHEN it is turned into a Django database entry
+    config = database_config(_URL, search_path="mart,public")
+
+    # THEN connections are kept for reuse for some time
+    max_age = config["CONN_MAX_AGE"]
+    assert isinstance(max_age, int)
+    assert max_age > 0
+
+
+def test_database_config_checks_a_connection_before_reusing_it() -> None:
+    # GIVEN a URL
+    # WHEN it is turned into a Django database entry
+    config = database_config(_URL, search_path="mart,public")
+
+    # THEN health checks are on
+    assert config["CONN_HEALTH_CHECKS"] is True
 
 
 def test_database_url_is_read_from_eonje_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
