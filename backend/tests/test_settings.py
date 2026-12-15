@@ -6,6 +6,7 @@ import traceback
 from collections.abc import Iterator
 
 import pytest
+from django.conf import settings
 from django.utils.log import DEFAULT_LOGGING
 from pydantic import ValidationError
 
@@ -306,6 +307,16 @@ def test_database_config_checks_a_connection_before_reusing_it() -> None:
 
     # THEN health checks are on
     assert config["CONN_HEALTH_CHECKS"] is True
+
+
+def test_settings_do_not_wrap_requests_in_a_transaction() -> None:
+    # GIVEN the loaded Django settings
+    # WHEN the default database entry is read
+    entry = settings.DATABASES["default"]
+
+    # THEN ATOMIC_REQUESTS is not on (absent means Django's default, off), so a read lock is
+    # released with each query and the statement timeout bounds how long it is held
+    assert entry.get("ATOMIC_REQUESTS", False) is False
 
 
 def test_database_url_is_read_from_eonje_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
