@@ -1264,13 +1264,131 @@ API의 기반으로 만든 것 (2026.12.15):
 - 테스트의 접속에는 제한이 걸리지 않는다. 하네스(`conftest.py`)가 접속 옵션을 임시 스키마의 `search_path` 하나로 통째로 바꾼다
 - **보지 못한 것**: `backend-migrate` 서비스를 직접 띄워 값을 읽지는 않았다 (같은 이미지에 변수를 비워서 봤다). 실제 조회가 5초 안에 끝나는지. 운영 노드에서의 동작 (backend를 아직 띄우지 않는다). 배포가 Postgres를 다시 띄운 뒤의 첫 요청 (탐침에서는 접속을 손으로 끊었다)
 
-API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는 호출 1회로 상세 화면 전체(요구사항 FR-04~09)를 받는다. 1단계는 인증 없이 열고, 인증 헤더가 들어갈 자리를 비워 둔다.
+**조회 API의 규칙 (2026.12.15 결정).** 주소는 `/v1/` 아래에 둔다. 1단계는 인증 없이 열고, 인증 헤더가 들어갈 자리를 비워 둔다.
 
-- `GET /v1/stations?zscode=&kind=&bbox=` — 충전소 목록 + 현재 시간대 점유율
-- `GET /v1/stations/{stat_id}` — 상세 화면 전체: 기본 정보, 요약 지표, 히트맵, 비는 시간대, 충전기 목록
-- `GET /v1/stations/{stat_id}/chargers/{charger_id}` — 충전기 단위 패턴 (펼침용)
-- `GET /v1/abnormal?zscode=&min_days=` — 장기 비정상 충전기
-- `GET /v1/stats?by=kind|zscode|busi&dow=&hour=` — 단면 통계
+REST로 만든다:
+
+- **주소는 자원의 이름이다.** 복수 명사만 쓴다 (`/v1/stations`). 동사와 화면 이름을 쓰지 않는다. 끝에 `/`를 붙이지 않는다
+- **식별자는 자연 키다.** 응답의 `id`는 충전소의 `stat_id`, 충전기의 `charger_id`다. 마트 테이블의 `id` 컬럼은 교체 때마다 바뀌므로 내보내지 않는다 (6장)
+- 1단계는 읽기뿐이라 `GET`만 받는다. 그 밖의 메서드는 `405`다
+- **상태 코드는 자원을 기준으로 정한다.** 있으면 `200`, 없으면 `404`, 입력이 틀리면 `400`, 서버 오류는 `500`. 본문은 "API의 기반"의 오류 모양이다. 집계가 아직 없는 충전소는 `200`이다: 자원은 있고 그 속성 하나가 비어 있는 것이다
+- 목록을 거르고 정렬하고 나누는 것은 쿼리 문자열로 한다 (`?sigungu_code=`). 경로에 넣지 않는다
+- **표현은 JSON이고 필드는 `snake_case`다. 필드 이름은 DB의 컬럼 이름과 따로 짓는다** (`stat_nm` → `name`, `busi_nm` → `operator.name`). 컬럼 이름은 원천 API의 줄임말에서 왔고 (`stat`, `chger`, `busi`, `zscode`) 부르는 쪽이 읽기 어렵다. 더 큰 이유는 묶임이다: 컬럼 이름을 그대로 내보내면 마트의 컬럼을 바꿀 때마다 API의 버전이 걸린다. 응답은 한번 내보내면 바꾸지 못하고 (NFR-21) 마트는 파이프라인과 맞춰 바뀐다
+  - **옮기는 곳은 한 곳이다: DRF의 serializer.** 컬럼 이름과 응답 이름이 만나는 유일한 자리다. 뷰와 조회 코드는 모델의 이름만 쓰고, 응답용 dict를 손으로 만들지 않는다
+  - 처음에는 내부 이름을 그대로 쓰기로 했다 (낱말을 한 번만 옮긴다는 2.4의 규칙을 응답까지 이으려 했다). 그 규칙은 파이프라인 안의 이름에 대한 것이고, 밖으로 내보내는 계약에는 맞지 않아 바꿨다 (2026.12.15)
+  - 쿼리 문자열의 이름도 응답의 이름을 따른다 (`?sigungu_code=`)
+  - 오류의 `fields`에 나오는 이름도 응답과 요청의 이름이다. 컬럼 이름이 나오지 않는다
+- 없는 값은 필드를 빼지 않고 `null`로 준다. 부르는 쪽이 필드가 있는지 묻지 않아도 된다
+- 서버는 요청 사이에 아무것도 기억하지 않는다
+- 필드를 더하는 것은 같은 버전에서 한다. 지우거나 뜻을 바꾸는 것은 새 버전이다 (NFR-21)
+- **상세는 하위 자원을 품는다.** 충전소 하나의 표현에 충전기 목록과 점유 패턴이 들어 있다. 요구사항이 상세 화면을 호출 1회로 받게 했다 (NFR-20. 모바일이 느린 회선에서 여러 번 왕복하지 않게 한다). 하위 자원을 따로 읽는 주소는 필요해질 때 같은 모양으로 연다 (`/v1/stations/{stat_id}/chargers/{charger_id}`)
+- 응답에 다음 주소의 링크를 넣지 않는다 (HATEOAS). 부르는 쪽이 이 서비스의 웹과 앱뿐이라 얻는 것이 없고 응답만 커진다
+
+주소:
+
+- `GET /v1/stations/{stat_id}` — 충전소 하나: 기본 정보, 충전기 목록과 마지막 상태, 점유 패턴. **이번에 만든다** (11장 6-2-1)
+- `GET /v1/stations?sigungu_code=&facility=&bbox=` — 충전소 목록 + 현재 시간대 점유율. 다음 PR (11장 6-2-2). 필터, 정렬, 페이지는 그때 정한다
+- `GET /v1/stations/{stat_id}/chargers/{charger_id}` — 충전기 한 대의 패턴 (FR-12). 나중
+- 초안의 `GET /v1/abnormal?zscode=&min_days=`(장기 비정상 충전기)와 `GET /v1/stats?by=kind|zscode|busi&dow=&hour=`(단면 통계)는 자원의 이름이 아니다. 만들 때 위 규칙으로 주소를 다시 정한다
+
+충전소 상세의 응답 (`GET /v1/stations/{stat_id}`):
+
+```json
+{
+  "id": "ME000001",
+  "name": "…", "address": "…", "address_detail": null, "location": null,
+  "lat": 37.5, "lng": 127.0, "sido_code": "11", "sigungu_code": "11680",
+  "facility": {"code": "H0", "label": "공동주택", "detail_code": "H003"},
+  "operator": {"id": "ME", "name": "…", "phone": "…"},
+  "opening_hours": "24시간 이용가능", "free_parking": true,
+  "restricted": false, "restriction_detail": null, "note": null,
+  "charger_count": {"total": 6, "fast": 2, "slow": 4},
+  "output_kw": {"min": 7, "max": 100},
+  "chargers": [
+    {
+      "id": "01", "connector": {"code": "06", "label": null}, "output_kw": 100, "speed": "fast",
+      "charging_method": "단독", "floor": {"type": "B", "number": "2"},
+      "status": {"code": "3", "label": "충전중", "group": "occupied", "observed_at": "2026-12-15T11:00:00Z"}
+    }
+  ],
+  "now": {"dow": 2, "hour": 20},
+  "occupancy": {
+    "period": {"start": "2026-11-17", "end": "2026-12-14", "weeks": 4, "min_observable_weeks": 2, "computed_at": "2026-12-15T11:09:57Z"},
+    "session_count": 412, "avg_session_seconds": 5310,
+    "cells": [
+      {"dow": 1, "hour": 0, "rate": 0.4167, "insufficient": false, "observable_weeks": 4, "session_count": 3, "avg_session_seconds": 5400}
+    ]
+  }
+}
+```
+
+컬럼과 응답의 이름:
+
+| 마트의 컬럼 | 응답 | |
+|---|---|---|
+| `station.stat_id` | `id` | |
+| `stat_nm`, `addr`, `addr_detail`, `location` | `name`, `address`, `address_detail`, `location` | `location`은 상세 위치 설명이다 |
+| `lat`, `lng`, `note` | 그대로 | |
+| `zcode`, `zscode` | `sido_code`, `sigungu_code` | 값은 받은 그대로 |
+| `kind`, `kind_detail` | `facility.code`, `facility.label`, `facility.detail_code` | |
+| `busi_id`, `busi_nm`, `busi_call` | `operator.id`, `operator.name`, `operator.phone` | |
+| `use_time` | `opening_hours` | 받은 글 그대로 |
+| `parking_free` | `free_parking` | `Y`/`N` → `true`/`false` |
+| `limit_yn`, `limit_detail` | `restricted`, `restriction_detail` | `Y`/`N` → `true`/`false` |
+| `charger.charger_id` | `chargers[].id` | 충전소 안에서만 고유하다 |
+| `chger_type` | `connector.code`, `connector.label` | `label`은 아직 `null` (아래 "코드의 뜻") |
+| `output_kw`, `speed` | 그대로 | |
+| `method` | `charging_method` | |
+| `floor_type`, `floor_num` | `floor.type`, `floor.number` | |
+| `charger_state.status_code`, `observed_at` | `status.code`, `status.observed_at` | |
+| `occupied_seconds` ÷ `observable_seconds` | `cells[].rate` | |
+| `dow`, `hour`, `observable_weeks`, `session_count`, `avg_session_seconds` | 그대로 | |
+| `agg_period.period_start`, `period_end` | `period.start`, `period.end` | 나머지는 그대로 |
+
+- 없는 충전소는 `404`이고 `code`는 `station_not_found`다. 서빙하지 않는 지역의 충전소도 `mart.station`에 없으므로 같다
+- **시각은 UTC다** (ISO 8601, `Z`). 기간의 날짜는 KST의 날짜다 (`agg_period`가 그렇게 적는다). Django의 `TIME_ZONE`은 `UTC`로 둔다
+- **요일과 시간은 KST다.** `dow`는 1=월 … 7=일, `hour`는 0~23이다 (마트와 같다, 6장)
+- **`now`는 서버가 계산한 "지금 칸"이다** (KST의 요일과 시간). 웹과 앱이 시간대를 계산하지 않는다. 집계가 없어도 준다
+- **`occupancy.cells`는 언제나 168개이고 요일, 시간 순서다.** 부르는 쪽이 자리를 계산하지 않고 `now`와 같은 칸을 찾으면 된다
+- **칸의 `rate`는 점유된 시간 ÷ 볼 수 있었던 시간이다** (0~1, 소수 넷째 자리). 계산은 API가 한다. 마트는 두 시간을 따로 저장한다 (6장)
+- **"부족"은 API가 판정한다** (FR-11). 칸의 `observable_weeks`가 `agg_period.min_observable_weeks`보다 작으면 `insufficient`가 `true`이고 `rate`는 `null`이다. 값을 주고 웹이 가리게 하지 않는다: 가리는 것을 잊은 화면이 믿을 수 없는 값을 보여 준다
+- **칸의 `session_count`는 그 시간에 시작한 세션의 수다** (6장 "집계 규칙의 세부"). 점유된 시간이 있어도 0일 수 있다. 0이면 `avg_session_seconds`는 `null`이다
+- `occupancy.session_count`와 `avg_session_seconds`는 칸을 합친 값이다 (FR-05의 평균 세션 길이). 평균은 칸의 평균을 세션 수로 가중한 것이라 초 단위의 반올림이 섞인다
+- **집계가 없는 충전소는 `occupancy`가 `null`이다.** 삭제 표시가 아닌 충전기가 없는 충전소, 그리고 집계와 차원 복사 사이에 새로 생긴 충전소다 (2026.12.15에 13,137곳 중 88곳, 6장). `agg_period`가 비어 있을 때(집계를 한 번도 돌리지 않은 DB)도 같다
+- **삭제 표시(`del_yn = 'Y'`)인 충전기는 `chargers`와 `charger_count`에서 뺀다.** 충전소의 집계가 그 충전기를 빼므로 (6장) 대수와 히트맵의 기준이 같아진다. 충전기가 하나도 남지 않아도 충전소는 `200`이다
+- `charger_count`와 `output_kw`는 `chargers`에서 센 값이다 (FR-04). `speed`가 `null`인 충전기는 `total`에만 들어간다. 출력을 아는 충전기가 없으면 `output_kw`의 두 값이 `null`이다
+- `free_parking`과 `restricted`는 `Y`/`N`을 `true`/`false`로 옮긴 것이다. 그 밖의 값과 빈 값은 `null`이다
+
+충전기의 마지막 상태 (FR-08, FR-09):
+
+- **`charger_state`에서 읽는다.** 마트가 아니라 파이프라인 테이블이다 (`public`, 10분마다 갱신). backend에서는 관리하지 않는 모델(`managed = False`)로 읽기만 한다 (위 "경계"). 초안의 "집계·예측 테이블만 읽는다"는 이 테이블을 빠뜨린 문장이었다
+- `status.observed_at`은 그 충전기가 마지막으로 보고된 시각이다. 상태가 바뀌지 않아도 같은 상태가 다시 보고되면 갱신되고, 하루 한 번의 마스터에도 들어 있다 (7장 "전이 계산"). 그래서 조용한 충전기는 이 시각이 몇 시간 전일 수 있다. 그 사이에 바뀌었다면 변경분에 나왔을 것이므로 실제로는 더 최근까지 확인된 상태다. 그 "어디까지 확인했는지"(변환 워터마크)를 함께 줄지는 화면에서 문구를 정할 때 정한다 (12장)
+- 상태를 한 번도 보지 못한 충전기는 `status`가 `null`이다
+- 조회는 `mart.charger`에서 시작한다. `charger_state`에는 전국의 충전기가 있고 마스터에 없는 충전기도 있다 (12장)
+
+코드의 뜻:
+
+- **코드 값과 뜻을 함께 준다** (`{"code", "label"}`). 뜻은 API가 붙인다. 웹에 표를 두면 앱이 같은 표를 또 만든다. 마트는 코드를 받은 그대로 저장한다 (6장)
+- 표는 `backend/` 안에 둔다. `eonje/`를 import할 수 없고 (경계), `eonje/codes/`는 아직 비어 있다. 파이프라인이 코드표를 갖게 되면 같은 표가 두 곳에 있게 된다. 그때 한 곳(마트의 참조 테이블)으로 모을지 정한다 (12장)
+- **이번에 뜻을 붙이는 것은 상태(`stat`)와 시설(`kind`)이다** (13장의 표). 커넥터(`chger_type`)는 `label`이 `null`이다. 표를 활용가이드에서 다시 옮겨야 한다. 자리는 미리 둔다: 나중에 값만 채우면 되고 모양이 바뀌지 않는다
+- `label`은 활용가이드의 이름이다 (자료다). 화면의 문구는 웹이 `group`과 `code`로 정한다 ([web-design.md](./web-design.md)의 말투)
+- **상태는 묶음(`group`)도 준다**: `available`(2), `occupied`(3, 6), `abnormal`(1, 4, 5, 9), `unknown`(0과 표에 없는 코드). 13장의 구분이다. 부르는 쪽은 `group`으로 분기한다
+- **모르는 코드는 오류가 아니다.** `label`이 `null`이고 상태의 `group`은 `unknown`이다. 값은 받은 그대로 준다
+
+이번에 넣지 않는 것:
+
+- 충전기 한 대의 패턴(FR-12), 급속/완속별 히트맵(FR-13), 비는 시간대 요약(FR-07): 뒤의 둘은 P2다. 필드와 주소를 더하면 된다
+- 비정상 지속 일수(FR-20): 집계(`agg_abnormal`)가 없다. 지금은 마지막 상태의 `group`이 `abnormal`인 것까지만 보인다
+- 빈 충전기가 있을 확률(FR-40): 9단계
+- **"가기 좋아요, 보통이에요, 붐벼요"의 단계와 결론 문장**: 기준값을 실제 히트맵을 보고 정하기로 했고 ([web-design.md](./web-design.md) 9장) 아직 보지 못했다. 상세 API가 운영에 뜬 뒤 값을 보고 정한다. 계산은 API의 몫이므로 정해지면 응답에 필드로 더한다
+- "보통 6대 중 4대"처럼 대수로 옮긴 값: 위와 같이 정한다
+- 요청 수 제한, CORS, 캐시 헤더, 요청 ID: 부르는 쪽이 아직 없다. 화면과 공개(8단계) 때 정한다
+
+운영에 띄우는 범위:
+
+- **이 PR에서 `eonje-backend`를 운영에 처음 띄운다.** compose의 프로필 `backend`를 빼고 배포 스크립트가 띄운다. 공개하지 않는다: 호스트에는 Tailscale 주소로만 연다 (`BACKEND_BIND`). 공개는 8단계다
+- 쿼리 시간 제한은 5초 그대로 두고, 운영에서 상세 조회의 시간을 잰 뒤 고친다 (12장)
+- 파이프라인 테이블을 읽는 코드의 테스트: 테스트의 임시 스키마에 픽스처가 `charger_state`를 만든다 (읽는 컬럼만). 실제 테이블의 정의는 `eonje/`의 모델에 있어 가져올 수 없다. 컬럼이 바뀌면 이 픽스처와 backend의 모델을 손으로 맞춰야 한다. 감수한다: 읽는 컬럼이 넷이고, 바뀌면 운영의 조회가 바로 실패해 드러난다
 
 **웹은 Next** (2026.12.08 확정). 초안은 정적 SPA(React + Vite)였다. 충전소 상세 페이지는 계정 없이 누구나 보고, 들어오는 길이 검색과 링크 공유다. 그래서 공개 페이지는 서버에서 그려 내보낸다: 충전소마다 고유한 주소, 페이지별 제목·설명, 사이트맵, 링크 미리보기. 로그인 뒤의 계정 페이지는 브라우저에서 그려도 된다. Node 서버가 하나 늘어난다.
 
@@ -1356,7 +1474,9 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 5. ~~집계 DAG: `ev_aggregate_daily`~~ **완료 (DAG는 2026.12.15에 만들고 같은 날 운영에서 켰다. 7장).** 켜기 전에 운영에서 `agg-occupancy`를 손으로 돌려 결과를 봤다 (6장). 태스크는 `agg_occupancy`와 `copy_dims` 둘이다. `agg_abnormal`과 `quality_metrics`는 잡이 없어 넣지 않았다. 첫 자동 실행의 확인이 남았다 (12장)
 6. API. 둘로 나눈다 (2026.12.15): 로그와 오류 응답은 조회와 다른 문제이고 데이터 없이 만들 수 있다
    1. ~~기반: 로그 설정, DRF 설정, 오류 응답의 모양 (9장 "API의 기반")~~ **완료(2026.12.15, 9장 "API의 기반으로 만든 것")**
-   2. 조회: 충전소 목록과 상세. `eonje-backend`를 운영에 처음 띄운다 (9장)
+   2. 조회. 둘로 나눈다 (2026.12.15): 상세는 키 하나로 읽고, 목록은 필터와 페이지가 따로 큰 문제다 (9장 "조회 API의 규칙")
+      1. 충전소 상세 (`GET /v1/stations/{stat_id}`). `eonje-backend`를 운영에 처음 띄운다
+      2. 충전소 목록 (`GET /v1/stations`)
 7. 화면: Next. 둘로 나눈다 (2026.12.11)
    1. ~~웹 골격: `web/`에 프로젝트, 이미지, compose 서비스, CI 검사. 화면은 없다. API나 데이터에 기대지 않아 순서와 상관없이 먼저 한다 (9장 "웹 골격")~~ **완료(2026.12.11, #41)**. 화면의 구조와 모양도 정했다 ([web-design.md](./web-design.md), #42)
    2. 화면: 충전소 목록과 상세. API(6번) 뒤에 한다. `eonje-web`을 운영에 처음 띄운다
@@ -1394,7 +1514,6 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - 조회 서버의 쿼리 시간 제한 5초: 조회가 생기기 전에 정한 임시 값이다 (9장 "조회 서버의 DB 접속"). 조회 API를 만든 뒤 실제 조회 시간을 재고 고친다. 집계 잡의 `EONJE_MART_LOCK_TIMEOUT_SEC`(10초)보다 짧아야 한다는 조건은 두 설정이 서로 다른 쪽에 있어 코드로 지키지 못한다. 제한에 걸린 요청이 `500 server_error`로 나가는 것도 그대로 두었다: 웹이 "잠시 뒤 다시"와 고장을 구분해야 하면 코드를 따로 둔다
 - 목록 입력의 오류 모양: 입력 오류의 `fields`는 `{필드: [문자열]}`이라고 보고 만들었다. 여러 항목을 한 번에 받는 입력(`many=True`)이 실패하면 DRF의 오류가 항목별 사전의 목록으로 오고, 지금 코드는 그것을 통째로 `non_field_errors` 아래에 넣는다. 그런 입력을 받는 주소가 아직 없다. 처음 생길 때 모양을 정하고 9장에 적는다 (리뷰에서 지적, 2026.12.15)
 - backend의 요청 ID: 넣지 않았다 (9장 "API의 기반"). 웹이 API를 부르기 시작하면 웹의 로그와 backend의 로그를 한 요청으로 잇는 수단이 없다. 화면 PR에서 정한다
-- backend의 `TIME_ZONE`: 지금은 `UTC`다. API 응답의 시각 표기(UTC인지 KST인지)는 조회 API를 만들 때 정한다
 - 옛 sha로의 롤백을 해 보지 않았다. `eonje-backend`가 없던 sha는 이미지 확인에서 빠진다는 것까지만 봤다 (8.3). 롤백이 처음 필요해질 때가 첫 확인이 된다
 - 큰 마트 테이블의 구조를 바꾸는 마이그레이션에는 시간 제한이 없다 (배포 스크립트의 `backend-migrate`에 `timeout`을 붙이지 않았다). 집계 테이블이 커진 뒤 그런 변경이 생기면 잠금 시간과 함께 정한다 (9장)
 - 배포 워크플로와 스크립트를 정적으로 검사하는 도구(`actionlint`, `shellcheck`)가 CI에도 개발 PC에도 없다. 이 둘은 머지한 뒤에야 처음 돈다
@@ -1408,7 +1527,9 @@ API는 `/v1/` 접두. 집계·예측 테이블만 읽는다. 충전소 상세는
 - 집계 잡의 준비 단계와 마이그레이션이 겹칠 때: 준비 트랜잭션은 끝날 때까지(개발 PC에서 104~110초) 대상에 읽기 잠금을 쥔다 (`CREATE TABLE ... LIKE`가 건다. 조회로 확인). 그동안 들어온 `ALTER TABLE`은 기다리고, 기다리는 `ALTER TABLE` 뒤로 새 조회가 줄을 선다. 배포 스크립트가 돌고 있는 태스크를 최대 5분 기다린 뒤에 마이그레이션을 돌리므로 겹칠 일은 드물다고 본다 (추정). 겹치는 일이 생기면 준비를 테이블마다 따로 커밋하거나 마이그레이션에 `lock_timeout`을 둔다
 - 운영 `.env`가 `.env.example`을 따라가지 못한다: `EONJE_SERVE_ZCODES`가 운영에 없었던 것을 `copy-dims`를 손으로 돌리다 알았다 (2026.12.14, 6장). 기본값이 없거나 비어 있으면 실패하는 설정은 배포가 미리 확인하게 할지(`DJANGO_SECRET_KEY`는 배포 스크립트가 본다), 새 설정을 넣는 PR이 운영에 넣을 값을 적게 할지 정한다. 집계 DAG의 두 잡에 필요한 설정은 켜기 전에 손으로 확인했다 (2026.12.15). 규칙은 아직 없다
 - postgres의 `/dev/shm`을 병렬 쿼리가 얼마나 쓰는가: `shm_size`는 256MB로 올렸다 (8.1, 2026.12.14). 병렬 `VACUUM`은 65MB를 쓰는 것을 쟀지만 병렬 해시 조인은 재지 않았다. 조회 API가 큰 집계 테이블을 조인하기 시작하면(FR-13) 동시 요청에서 본다
-- 파이프라인 테이블을 읽는 backend 코드의 테스트: 테스트의 `search_path`에 `public`이 없어 그 테이블이 보이지 않는다. 임시 스키마 안에 테스트용으로 만들어 줘야 한다. 조회 API를 만들 때 정한다 (9장)
+- 충전기 상태가 "언제 기준"인가: API는 충전기가 마지막으로 보고된 시각(`charger_state.observed_at`)을 준다 (9장). 조용한 충전기는 이 시각이 몇 시간 전이지만 실제로는 변환이 따라온 시각까지 확인된 상태다. 화면의 "N분 전 기준"(FR-09)을 어느 시각으로 쓸지, 변환 워터마크를 응답에 더할지는 화면 PR에서 정한다
+- 코드표가 두 곳에 생길 수 있다: 조회 API가 상태와 시설의 뜻을 `backend/` 안의 표로 붙인다 (9장). `eonje/codes/`가 채워지면 같은 표가 둘이 된다. 그때 마트의 참조 테이블 하나로 모을지 정한다. 커넥터(`chger_type`)의 뜻은 아직 어디에도 없다
+- 조회 API의 단계와 문장: "가기 좋아요, 보통이에요, 붐벼요"의 기준값, 결론 문장, 대수로 옮긴 값은 상세 API에 넣지 않았다 (9장). 운영의 히트맵을 보고 정한다
 - 유지보수로 줄어든 디스크: 세션의 옛 버전과 합치기 전 파일은 3일이 지나야 지워진다. 2026.12.10 이후 실행 뒤에 디스크와 SeaweedFS 용량을 재서 "3일을 남기면 옛 버전이 약 7.5GB"라는 계산값을 실제 값으로 바꾼다. 실패한 쓰기가 남긴 데이터 파일을 고아로 찾아 지우는 것도 아직 못 봤다 (`data=`가 0이 아닌 실행). 7장 `lake_maintenance_daily`
 - 셔플 조각 수(`spark.sql.shuffle.partitions`, 기본 200): 전이 계산의 평소 회차와 Spark 테스트에서 작은 데이터를 200조각으로 나눠 돈다. 줄였을 때 평소 회차와 하루치 묶음(약 250만 행)이 각각 어떻게 되는지 재고 정한다 (7장 "전이 계산")
 - Spark 앱별 자원(`spark.executor.memory`, `spark.cores.max`): 지금은 지정하지 않아 기본값으로 돈다(executor 1g, worker의 코어 전부). 차원 적재(52만 행)는 이대로 충분했다. 관측 적재도 하루치 묶음(원본 203만 행)까지 힙 1g로 돌았다 (로컬 측정, 7장). 8.2의 3g 요청은 전이·세션 변환에서 측정하고 정한다
