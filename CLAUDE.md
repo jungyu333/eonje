@@ -99,6 +99,15 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   and never put exception text in a response. Logs go to stdout through `logging_config` (`DJANGO_LOG_LEVEL`,
   upper-case names only); use `logging.getLogger(__name__)`, never `print`. DRF has no authentication classes
   because there is no `auth` app: with DRF's defaults every DRF view answers 500 (design.md section 9).
+- **Backend layers go one way: view -> selector -> rules; view -> serializer.** `views.py` does HTTP only (read
+  the URL values, call a selector, answer through a serializer, raise a DRF exception). `selectors.py` holds every
+  ORM query of the app and returns plain result objects. Rule modules (`stations/occupancy.py`, `stations/codes.py`)
+  never touch the database or import Django models: they take a `Protocol`. `serializers.py` is the only place
+  where a column name meets a response name; a serializer never queries and never computes. Response and query
+  parameter names are chosen for the API, not copied from columns. Writes will go in `services.py` (none in
+  phase 1). Apps are split by owner: `mart` (tables Django owns), `pipeline` (unmanaged, read-only models of
+  pipeline tables; change them only to follow `eonje/storage/postgres/models.py`), `stations` (the `/v1/stations`
+  code, no models) (design.md section 9, "backend의 층").
 - **Only the serving process limits query time.** `DJANGO_DB_STATEMENT_TIMEOUT_MS` defaults to 0 (no limit) and
   only the compose `backend` service sets it (5000); never give it to `backend-migrate`, tests or a hand-run
   `manage.py`, or a large migration dies at the limit. The value must stay below the pipeline's

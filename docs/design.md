@@ -1291,6 +1291,23 @@ REST로 만든다:
 - `GET /v1/stations/{stat_id}/chargers/{charger_id}` — 충전기 한 대의 패턴 (FR-12). 나중
 - 초안의 `GET /v1/abnormal?zscode=&min_days=`(장기 비정상 충전기)와 `GET /v1/stats?by=kind|zscode|busi&dow=&hour=`(단면 통계)는 자원의 이름이 아니다. 만들 때 위 규칙으로 주소를 다시 정한다
 
+backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 주지 않는다. 뷰나 serializer에 쌓이기 전에 자리를 정한다. 읽기와 쓰기를 나누는 구분(selector와 service)을 따른다.
+
+| 층 | 파일 (앱 안) | 하는 일 | 하지 않는 일 |
+|---|---|---|---|
+| 뷰 | `views.py` | HTTP: 주소의 값을 받고, selector를 부르고, serializer로 답한다. 없으면 DRF 예외를 던진다 | 쿼리, 규칙, 응답 본문 조립 |
+| 읽기 | `selectors.py` | 응답 하나에 필요한 행을 읽고 규칙을 적용해 결과 객체를 만든다 | HTTP, 응답의 이름 |
+| 규칙 | 하는 일의 이름 (`occupancy.py`, `codes.py`) | "부족" 판정, 점유율, 지금 칸, 코드의 뜻. 같은 입력에 같은 결과 | DB, HTTP |
+| 표현 | `serializers.py` | 결과 객체의 값을 응답의 이름과 모양으로 옮긴다 (위 "옮기는 곳은 한 곳이다") | 쿼리, 계산 |
+| 쓰기 | `services.py` | DB에 쓰는 일. **1단계에는 없다.** 관심 충전소 같은 쓰기가 생길 때(2단계) 둔다 | |
+
+- 의존은 한 방향이다: 뷰 → 읽기 → 규칙, 뷰 → 표현. 아래 층은 위 층을 import하지 않는다
+- **ORM 쿼리는 `selectors.py`에만 있다.** 요청 하나가 쿼리를 몇 번 보내는지 한 파일에서 보이고, 테스트가 그 수를 고정한다
+- **serializer는 DB를 읽지 않는다.** selector가 다 읽은 객체만 받는다. DRF에서 serializer가 관계를 따라가며 행마다 쿼리를 보내는 것(N+1)이 가장 흔한 함정이다
+- 규칙 모듈은 Django 모델을 import하지 않는다. 필요한 필드만 적은 `Protocol`로 받는다 (`occupancy.Measures`). 테스트가 DB 없이 돈다
+- 파이프라인의 층과 같은 생각이다: `cli/jobs`(얇은 진입점) → `load`(엮기) → `transform`(순수한 규칙), `storage`(읽고 쓰기). 2.4
+- 앱은 주인과 역할로 나눈다: `mart`(Django가 주인인 테이블의 모델), `pipeline`(파이프라인의 테이블을 읽기만 하는 모델), `stations`(`/v1/stations`를 답하는 코드. 모델이 없다). 모델과 API를 한 앱에 두지 않는 것은 주소가 늘 때 여러 API가 같은 마트 모델을 읽기 때문이다
+
 충전소 상세의 응답 (`GET /v1/stations/{stat_id}`):
 
 ```json
