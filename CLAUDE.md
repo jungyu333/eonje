@@ -104,8 +104,10 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   `manage.py`, or a large migration dies at the limit. The value must stay below the pipeline's
   `EONJE_MART_LOCK_TIMEOUT_SEC` (10 s) so that no API query can outlast the aggregate job's wait for the swap
   lock; the two settings live on different sides, so check one when changing the other. Lock waits count toward
-  the limit. Connections are reused (`CONN_MAX_AGE`) with health checks on; a reused connection reads a table
-  swapped by rename without error (design.md section 9, "조회 서버의 DB 접속").
+  the limit. This holds only while each query commits on its own: never turn on `ATOMIC_REQUESTS`, and never wrap
+  mart reads in `transaction.atomic()` (the read lock would last for the whole transaction, not one query).
+  Connections are reused (`CONN_MAX_AGE`) with health checks on; a reused connection reads a table swapped by
+  rename without error (design.md section 9, "조회 서버의 DB 접속").
 - **`web/` meets the rest only through the API.** It never opens a database connection and never reads code from
   `eonje/` or `backend/`. It is its own Node project (`web/package.json`, `web/pnpm-lock.yaml`; pnpm pinned by
   `packageManager`), and its image is built from the `web/` context. Computation (occupancy, "not enough data")
