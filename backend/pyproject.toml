@@ -34,7 +34,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.mypy]
 strict = true
-files = ["config", "mart", "tests", "manage.py"]
+files = ["config", "mart", "pipeline", "tests", "manage.py"]
 plugins = ["mypy_django_plugin.main", "pydantic.mypy"]
 
 [tool.django-stubs]
