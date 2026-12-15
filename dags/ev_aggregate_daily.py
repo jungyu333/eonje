@@ -10,8 +10,8 @@ IMAGE_REPO = os.environ.get("EONJE_IMAGE_REPO", "eonje")
 SPARK_IMAGE = f"{IMAGE_REPO}-spark:{os.environ.get('EONJE_IMAGE_TAG', 'dev')}"
 NETWORK = os.environ.get("EONJE_TASK_NETWORK", "eonje_default")
 
-# 임시 값이다. 개발 PC의 집계는 3분 30초쯤이었지만 값이 전부 0인 실행이었다 (design.md 6장).
-# 운영에서 손으로 돌려 본 뒤 고친다
+# 운영에서 손으로 돌린 집계는 444초였다 (2026.12.15, design.md 6장).
+# 자동 실행을 며칠 본 뒤 줄일지 정한다
 AGG_TIMEOUT_MIN = 30
 # 충전소·충전기 복사는 운영에서 18초였다 (design.md 6장)
 DIMS_TIMEOUT_MIN = 10
