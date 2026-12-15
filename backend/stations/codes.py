@@ -76,3 +76,8 @@ def yes_no(value: str | None) -> bool | None:
     if value == "N":
         return False
     return None
+
+
+def connector_label(code: str | None) -> str | None:
+    """커넥터 코드(chger_type)의 이름. 표를 아직 옮기지 않아 언제나 None이다 (design.md 9장)."""
+    return None

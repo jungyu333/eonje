@@ -1,6 +1,13 @@
 import pytest
 
-from stations.codes import StatusGroup, facility_label, status_group, status_label, yes_no
+from stations.codes import (
+    StatusGroup,
+    connector_label,
+    facility_label,
+    status_group,
+    status_label,
+    yes_no,
+)
 
 # design.md section 13. Code 2 is written there as "충전대기(사용가능)"; the parenthesis is read
 # as a note on the code, not as part of its name.
@@ -181,3 +188,18 @@ def test_any_value_other_than_y_or_n_is_none(value: str | None) -> None:
 
     # THEN it is None (not known), not False
     assert result is None
+
+
+# --- Connector ---
+
+
+@pytest.mark.parametrize(
+    "code", ["01", "06", "07", "99", "", None], ids=["01", "06", "07", "99", "empty", "none"]
+)
+def test_connector_code_has_no_label_for_any_code_or_none(code: str | None) -> None:
+    # GIVEN a connector code (the connector table is not copied yet, design.md section 9)
+    # WHEN its label is looked up
+    label = connector_label(code)
+
+    # THEN there is no label, and no error
+    assert label is None
