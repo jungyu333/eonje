@@ -1362,7 +1362,11 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 | `dow`, `hour`, `observable_weeks`, `session_count`, `avg_session_seconds` | 그대로 | |
 | `agg_period.period_start`, `period_end` | `period.start`, `period.end` | 나머지는 그대로 |
 
+- 주소의 `stat_id`에 NUL 문자(`%00`)가 있으면 DB에 묻지 않고 `404`다. 그대로 보내면 Postgres가 글자 값으로 받지 않아 `500`이 된다
+- **상세 하나에 쿼리는 다섯 번이다**: 충전소, 충전기, 충전기의 상태, 집계 기간, 집계 행. 조인하지 않고 키로 따로 읽는다. 집계 기간이 없으면 집계 행을 읽지 않아 네 번, 없는 충전소는 한 번이다. 테스트가 이 수를 고정한다
+- selector는 읽는 함수(`station_detail`)와 엮는 함수(`_assemble`)로 나눈다. 엮는 쪽은 저장하지 않은 모델 객체로 DB 없이 테스트된다
 - 없는 충전소는 `404`이고 `code`는 `station_not_found`다. 서빙하지 않는 지역의 충전소도 `mart.station`에 없으므로 같다
+- **시각은 초까지만 준다** (`2026-12-15T11:09:57Z`). DRF의 기본 형식은 마이크로초가 있는 값에만 소수를 붙여서 (`…57.185035Z`) 같은 필드의 모양이 값에 따라 달라진다. `REST_FRAMEWORK`의 `DATETIME_FORMAT`을 `%Y-%m-%dT%H:%M:%SZ`로 고정한다. `TIME_ZONE`이 `UTC`인 동안만 맞는 형식이다 (DRF는 그 시간대로 옮긴 뒤 찍는다)
 - **시각은 UTC다** (ISO 8601, `Z`). 기간의 날짜는 KST의 날짜다 (`agg_period`가 그렇게 적는다). Django의 `TIME_ZONE`은 `UTC`로 둔다
 - **요일과 시간은 KST다.** `dow`는 1=월 … 7=일, `hour`는 0~23이다 (마트와 같다, 6장)
 - **`now`는 서버가 계산한 "지금 칸"이다** (KST의 요일과 시간). 웹과 앱이 시간대를 계산하지 않는다. 집계가 없어도 준다
@@ -1492,7 +1496,10 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 6. API. 둘로 나눈다 (2026.12.15): 로그와 오류 응답은 조회와 다른 문제이고 데이터 없이 만들 수 있다
    1. ~~기반: 로그 설정, DRF 설정, 오류 응답의 모양 (9장 "API의 기반")~~ **완료(2026.12.15, 9장 "API의 기반으로 만든 것")**
    2. 조회. 둘로 나눈다 (2026.12.15): 상세는 키 하나로 읽고, 목록은 필터와 페이지가 따로 큰 문제다 (9장 "조회 API의 규칙")
-      1. 충전소 상세 (`GET /v1/stations/{stat_id}`). `eonje-backend`를 운영에 처음 띄운다
+      1. 충전소 상세 (`GET /v1/stations/{stat_id}`). `eonje-backend`를 운영에 처음 띄운다. **진행 중 (브랜치 `feat/station-detail-api`, 2026.12.15)**
+         - 끝난 커밋: ① 규칙 문서 (9장 "조회 API의 규칙", "backend의 층") ② `pipeline` 앱과 `charger_state` 읽기 전용 모델 ③ `stations` 앱의 규칙 모듈 (`codes.py`, `occupancy.py`)과 테스트
+         - 남은 커밋: ④ 조회와 응답 (`selectors.py`, `serializers.py`, `views.py`, `urls.py`, `config/urls.py`의 `/v1/`, `DATETIME_FORMAT`, `codes.connector_label`). 한 번 써서 ruff, mypy, DB 없는 조립까지 확인했지만 레포에 넣지 않았고 초안은 그 PC에만 있다. 다른 PC에서는 9장의 규칙(응답의 모양, 이름표, 층, 쿼리 다섯 번)으로 다시 쓴다. 그때 다시 만나는 것 하나: serializer의 필드 이름 `label`은 DRF `Field`의 속성과 이름이 같아 mypy가 막는다. 실행에는 문제가 없어 그 줄만 `# type: ignore[assignment]`로 둔다. 테스트는 둘로 쓴다: `tests/test_station_selectors.py`(DB. 쿼리 수, 삭제 표시, 상태, 수와 출력 범위, 집계가 없는 경우)와 `tests/test_station_detail_api.py`(HTTP. 키가 문서와 같은지, 컬럼 이름이 나오지 않는지, 시각 형식, 404와 405의 모양) ⑤ 운영에 띄우기 (compose의 프로필 `backend` 빼기, 배포 스크립트가 띄우고 건강한지 확인) ⑥ 문서 (만든 것과 잰 것, `CLAUDE.md`, `README.md`)
+         - 운영 노드의 설정 파일에는 `BACKEND_BIND`와 `DJANGO_ALLOWED_HOSTS`를 이미 넣었다 (2026.12.15. `AIRFLOW_BIND`와 같은 Tailscale 주소). ⑤가 머지될 때 손댈 것이 없다
       2. 충전소 목록 (`GET /v1/stations`)
 7. 화면: Next. 둘로 나눈다 (2026.12.11)
    1. ~~웹 골격: `web/`에 프로젝트, 이미지, compose 서비스, CI 검사. 화면은 없다. API나 데이터에 기대지 않아 순서와 상관없이 먼저 한다 (9장 "웹 골격")~~ **완료(2026.12.11, #41)**. 화면의 구조와 모양도 정했다 ([web-design.md](./web-design.md), #42)
@@ -1546,6 +1553,7 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 - postgres의 `/dev/shm`을 병렬 쿼리가 얼마나 쓰는가: `shm_size`는 256MB로 올렸다 (8.1, 2026.12.14). 병렬 `VACUUM`은 65MB를 쓰는 것을 쟀지만 병렬 해시 조인은 재지 않았다. 조회 API가 큰 집계 테이블을 조인하기 시작하면(FR-13) 동시 요청에서 본다
 - 충전기 상태가 "언제 기준"인가: API는 충전기가 마지막으로 보고된 시각(`charger_state.observed_at`)을 준다 (9장). 조용한 충전기는 이 시각이 몇 시간 전이지만 실제로는 변환이 따라온 시각까지 확인된 상태다. 화면의 "N분 전 기준"(FR-09)을 어느 시각으로 쓸지, 변환 워터마크를 응답에 더할지는 화면 PR에서 정한다
 - 코드표가 두 곳에 생길 수 있다: 조회 API가 상태와 시설의 뜻을 `backend/` 안의 표로 붙인다 (9장). `eonje/codes/`가 채워지면 같은 표가 둘이 된다. 그때 마트의 참조 테이블 하나로 모을지 정한다. 커넥터(`chger_type`)의 뜻은 아직 어디에도 없다
+- backend의 읽기 전용 모델이 실제 테이블과 맞는지 확인하는 수단이 없다: `pipeline.ChargerState`와 `eonje/storage/postgres/models.py`의 `charger_state`는 서로 import하지 않아 한 테스트에서 비교하지 못한다. 어긋나면 운영의 조회가 실패해서 드러난다 (9장). 읽는 파이프라인 테이블이 둘 이상이 되면 CI에서 두 쪽의 마이그레이션을 한 DB에 적용하고 읽어 보는 검사를 둔다
 - 조회 API의 단계와 문장: "가기 좋아요, 보통이에요, 붐벼요"의 기준값, 결론 문장, 대수로 옮긴 값은 상세 API에 넣지 않았다 (9장). 운영의 히트맵을 보고 정한다
 - 유지보수로 줄어든 디스크: 세션의 옛 버전과 합치기 전 파일은 3일이 지나야 지워진다. 2026.12.10 이후 실행 뒤에 디스크와 SeaweedFS 용량을 재서 "3일을 남기면 옛 버전이 약 7.5GB"라는 계산값을 실제 값으로 바꾼다. 실패한 쓰기가 남긴 데이터 파일을 고아로 찾아 지우는 것도 아직 못 봤다 (`data=`가 0이 아닌 실행). 7장 `lake_maintenance_daily`
 - 셔플 조각 수(`spark.sql.shuffle.partitions`, 기본 200): 전이 계산의 평소 회차와 Spark 테스트에서 작은 데이터를 200조각으로 나눠 돈다. 줄였을 때 평소 회차와 하루치 묶음(약 250만 행)이 각각 어떻게 되는지 재고 정한다 (7장 "전이 계산")
