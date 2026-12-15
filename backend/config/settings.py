@@ -36,6 +36,9 @@ class Env(BaseSettings):
     allowed_hosts: list[str] = []
     # 대문자 이름만 받는다. 모르는 값은 기본값으로 넘어가지 않고 시작할 때 멈춘다
     log_level: LogLevel = "INFO"
+    # 쿼리 하나의 시간 제한(ms). 0이면 제한이 없다. 조회 서버(compose의 backend 서비스)만 값을 준다:
+    # 마이그레이션과 테스트에는 걸리지 않아야 한다 (design.md 9장 "조회 서버의 DB 접속")
+    db_statement_timeout_ms: int = Field(default=0, ge=0)
     # 파이프라인과 같이 쓰는 DB 주소. DJANGO_ 접두사가 붙지 않는 유일한 값이다
     database_url: SecretStr = Field(
         default=SecretStr("postgresql+psycopg://eonje:eonje@localhost:5432/eonje"),
@@ -53,11 +56,20 @@ class Env(BaseSettings):
         return self
 
 
-def database_config(url: str, *, search_path: str) -> dict[str, object]:
-    """SQLAlchemy 형식의 주소(postgresql+psycopg://...)를 Django의 DATABASES 항목으로 바꾼다."""
+def database_config(
+    url: str, *, search_path: str, statement_timeout_ms: int = 0
+) -> dict[str, object]:
+    """SQLAlchemy 형식의 주소(postgresql+psycopg://...)를 Django의 DATABASES 항목으로 바꾼다.
+
+    statement_timeout_ms가 0보다 크면 이 접속의 쿼리는 그 시간 뒤에 끊긴다.
+    잠금을 기다린 시간도 들어간다.
+    """
     parts = urlsplit(url)
     if not parts.scheme.startswith("postgresql"):
         raise ValueError("EONJE_DATABASE_URL must be a postgresql URL")
+    options = f"-c search_path={search_path}"
+    if statement_timeout_ms > 0:
+        options += f" -c statement_timeout={statement_timeout_ms}"
     return {
         "ENGINE": "django.db.backends.postgresql",
         "NAME": parts.path.lstrip("/"),
@@ -65,7 +77,12 @@ def database_config(url: str, *, search_path: str) -> dict[str, object]:
         "PASSWORD": unquote(parts.password or ""),
         "HOST": parts.hostname or "",
         "PORT": str(parts.port or ""),
-        "OPTIONS": {"options": f"-c search_path={search_path}"},
+        "OPTIONS": {"options": options},
+        # 접속을 요청마다 새로 맺지 않는다. 워커마다 접속 하나를 쥐고 다시 쓴다
+        "CONN_MAX_AGE": 600,
+        # 다시 쓰기 전에 살아 있는지 확인한다. Postgres가 다시 뜨면 쥐고 있던 접속이 끊기는데,
+        # 확인하지 않으면 그 뒤 첫 요청이 500이다
+        "CONN_HEALTH_CHECKS": True,
     }
 
 
@@ -120,7 +137,9 @@ INSTALLED_APPS = [
 # mart 스키마가 없으면 테이블이 조용히 public에 생기므로 migrate 앞에 ensure_schema를 돌린다
 DATABASES = {
     "default": database_config(
-        _env.database_url.get_secret_value(), search_path=f"{MART_SCHEMA},public"
+        _env.database_url.get_secret_value(),
+        search_path=f"{MART_SCHEMA},public",
+        statement_timeout_ms=_env.db_statement_timeout_ms,
     )
 }
 
