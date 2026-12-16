@@ -1,13 +1,23 @@
-"""충전소 응답의 모양. 컬럼 이름이 응답 이름과 만나는 유일한 자리다.
+"""충전소 응답의 모양과 입력의 이름. 컬럼 이름이 API의 이름과 만나는 유일한 자리다.
 
-selector가 만든 결과 객체(selectors.StationDetail)를 받아 값을 옮기기만 한다. DB를 읽지 않고
+응답: selector가 만든 결과 객체(selectors.StationDetail)를 받아 값을 옮기기만 한다. DB를 읽지 않고
 계산하지 않는다. 없는 값은 필드를 빼지 않고 null로 준다. 필드를 더하는 것은 같은 버전에서
 하고, 지우거나 뜻을 바꾸지 않는다 (design.md 9장 "조회 API의 규칙").
+
+입력: 쿼리 파라미터를 읽어 값을 검사하고 selector의 인자 이름으로 옮긴다
+(StationListQuerySerializer. design.md 9장 "충전소 목록의 규칙").
 """
 
 from typing import Any
 
 from rest_framework import serializers
+
+from mart.models import Charger
+
+# 한 파라미터에 쉼표로 줄 수 있는 값의 수. 넘으면 400이다
+MAX_VALUES = 50
+MAX_PAGE_SIZE = 100
+DEFAULT_PAGE_SIZE = 20
 
 
 class _ReadOnlySerializer(serializers.Serializer[Any]):
@@ -119,3 +129,55 @@ class StationDetailSerializer(_ReadOnlySerializer):
     chargers = ChargerSerializer(many=True)
     now = SlotSerializer()
     occupancy = OccupancySerializer()
+
+
+class CommaSeparatedField(serializers.Field[list[str], str, str, Any]):
+    """쉼표로 이은 값들을 목록으로 읽는다 (`a,b,c`). 앞뒤 공백과 빈 조각은 버린다.
+
+    조각이 하나도 남지 않으면 빈 목록이다: 거르지 않는다는 뜻이다. 값을 고치거나 표와 맞춰 보지
+    않는다. 없는 코드는 오류가 아니라 결과가 없는 것이다.
+    """
+
+    default_error_messages = {
+        "invalid": "Not a valid string.",
+        "null_characters": "Null characters are not allowed.",
+        "too_many": "Ensure this parameter has no more than {max_values} values.",
+    }
+
+    def to_internal_value(self, data: str) -> list[str]:
+        if not isinstance(data, str):
+            self.fail("invalid")
+        # NUL 문자는 Postgres가 글자 값으로 받지 않는다. 그대로 보내면 500이다
+        if "\x00" in data:
+            self.fail("null_characters")
+        values = [value for value in (piece.strip() for piece in data.split(",")) if value]
+        if len(values) > MAX_VALUES:
+            self.fail("too_many", max_values=MAX_VALUES)
+        return values
+
+    def to_representation(self, value: list[str]) -> str:
+        return ",".join(value)
+
+
+class StationListQuerySerializer(serializers.Serializer[Any]):
+    """GET /v1/stations의 쿼리 파라미터. 검사한 값은 selectors.station_list의 인자 이름으로 나온다.
+
+    파라미터의 이름은 응답의 이름이고 (sigungu_code, facility), source가 모델의 이름이다.
+    주지 않았거나 빈 값이면 기본값이다. 여기 없는 파라미터는 읽지 않는다 (오류가 아니다).
+    같은 이름을 되풀이하면 마지막 값만 읽는다. 틀린 값은 ValidationError다 (400 invalid).
+    """
+
+    sigungu_code = CommaSeparatedField(source="zscodes", required=False, default=list)
+    facility = CommaSeparatedField(source="kinds", required=False, default=list)
+    # 기본 문장은 받은 값을 그대로 되돌려 준다. 고정한 문장으로 바꾼다
+    speed = serializers.ChoiceField(
+        choices=[(speed, speed.label) for speed in Charger.Speed],
+        required=False,
+        default=None,
+        error_messages={"invalid_choice": "Must be one of: fast, slow."},
+    )
+    page = serializers.IntegerField(required=False, default=1, min_value=1)
+    # 범위를 넘는 값을 조용히 줄이지 않는다: 부르는 쪽이 받은 줄 수를 잘못 믿는다
+    page_size = serializers.IntegerField(
+        required=False, default=DEFAULT_PAGE_SIZE, min_value=1, max_value=MAX_PAGE_SIZE
+    )
