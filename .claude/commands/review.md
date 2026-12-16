@@ -20,7 +20,9 @@ Review the current branch against `main` following the project's boundary and da
 - [ ] `dags/` does not import `eonje`; DAG files only wire `DockerOperator` calls to `eonje.cli`, and secrets reach the
       task as `private_environment` read at execution time (never at parse time)
 - [ ] No HTTP, DB, or filesystem access in `transform/`
-- [ ] No business logic in `backend/` — it only queries aggregate tables and shapes responses
+- [ ] `backend/` layers go one way (view -> selector -> rules; view -> serializer): no ORM query outside
+      `selectors.py`; rule modules (`stations/occupancy.py`, `stations/codes.py`) take a `Protocol` and never touch
+      the database; a serializer never queries or computes; no pipeline logic (collecting, deriving, aggregating)
 - [ ] API field names (`statId`, `chgerId`, `stat`, ...) appear only in `client/` and `transform/observations.py`
 - [ ] Settings are read via `config.py`, not `os.environ` scattered in code (DAG files excepted)
 - [ ] `__init__.py` files are empty; `cli/jobs/*` contain wiring only, no business logic
