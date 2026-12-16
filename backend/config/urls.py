@@ -1,9 +1,10 @@
-from django.urls import URLPattern, path
+from django.urls import URLPattern, URLResolver, include, path
 
 from config.views import healthz
 
-urlpatterns: list[URLPattern] = [
+urlpatterns: list[URLPattern | URLResolver] = [
     path("healthz", healthz, name="healthz"),
+    path("v1/", include("stations.urls")),
 ]
 
 # DRF 밖에서 난 오류도 같은 모양의 JSON으로 답한다 (design.md 9장 "API의 기반")

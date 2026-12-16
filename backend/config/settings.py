@@ -131,6 +131,8 @@ ALLOWED_HOSTS = list(dict.fromkeys([*_env.allowed_hosts, "127.0.0.1"]))
 INSTALLED_APPS = [
     "rest_framework",
     "mart",
+    "pipeline",
+    "stations",
 ]
 
 # 앞의 mart에 Django의 테이블이 생기고, 뒤의 public은 파이프라인 테이블을 읽기 위한 것이다.
@@ -153,6 +155,9 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [],
     "UNAUTHENTICATED_USER": None,
     "EXCEPTION_HANDLER": "config.errors.exception_handler",
+    # 시각은 초까지만 준다. 기본 형식은 마이크로초가 있는 값에만 소수를 붙여 모양이 값마다 달라진다.
+    # TIME_ZONE이 UTC인 동안만 맞는 형식이다: DRF는 그 시간대로 옮긴 뒤 찍는다
+    "DATETIME_FORMAT": "%Y-%m-%dT%H:%M:%SZ",
 }
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

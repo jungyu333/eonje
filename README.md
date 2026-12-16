@@ -172,13 +172,13 @@ make lake-remove-orphans  # 위 목록 중 3일 넘은 파일을 지운다
 
 ## 백엔드 돌려 보기
 
-`backend/`는 조회 API가 들어갈 Django 프로젝트다. 지금은 마트 테이블(모델·마이그레이션), `GET /healthz`,
-그리고 API의 기반(로그 설정, 한 가지 모양의 오류 응답)이 있다. 조회 주소는 아직 없다
+`backend/`는 조회 API의 Django 프로젝트다. 마트 테이블(모델·마이그레이션), `GET /healthz`,
+API의 기반(로그 설정, 한 가지 모양의 오류 응답), 그리고 충전소 상세 `GET /v1/stations/{stat_id}`가 있다
 ([설계 §9](docs/design.md#9-서빙-초안)). `eonje/`와 의존성이 따로라 가상환경도 따로 쓴다 (`backend/.venv`).
 
 ```bash
 make backend-install   # backend 의존성 설치
-make up                # Postgres. 마이그레이션과 테스트가 쓴다
+make up SERVICES=postgres   # Postgres. 마이그레이션과 테스트가 쓴다 (make up은 backend 컨테이너까지 띄운다. 아래)
 make backend-migrate   # mart 스키마를 만들고 마이그레이션 적용
 make backend-check     # ruff, mypy, manage.py check, 마이그레이션 누락 검사, pytest (CI와 같음)
 make backend-run       # 개발 서버. 저장하면 다시 읽는다. http://127.0.0.1:8000/healthz
@@ -201,13 +201,17 @@ make backend-migrate
 
 ```bash
 make build             # eonje-backend:dev 포함
-make backend-up        # 컨테이너 시작, 헬스체크 대기
+make up                # backend도 함께 뜬다. 헬스체크 대기
 curl http://127.0.0.1:8000/healthz   # {"status": "ok"}
-make backend-down
+curl http://127.0.0.1:8000/v1/stations/<stat_id>   # 충전소 하나. 마트에 없으면 404 station_not_found
+make backend-up        # 이미지를 다시 만든 뒤 backend만 다시 띄울 때
+make backend-down      # backend만 내릴 때
 ```
 
-- `make up`·`make down`은 backend를 건드리지 않는다. compose 프로필 `backend` 아래에 있어서다. 운영 배포도 같은 이유로 아직 띄우지 않는다
-- `make backend-up`이 `unhealthy`로 끝나면 `docker logs eonje-backend-1`을 본다. `DJANGO_SECRET_KEY is empty`면 `.env`에 위 값이 없는 것이다.
+- `make up`·`make down`이 backend도 띄우고 내린다. 이미지가 없거나 위 값이 없으면 `make up`이 실패한다
+- 응답에 데이터가 나오려면 마트가 채워져 있어야 한다 (`make copy-dims`, `make agg-occupancy`)
+- 운영 배포도 backend를 띄운다. 공개하지 않고 Tailscale 주소로만 연다 (`BACKEND_BIND`)
+- `make up`이나 `make backend-up`이 `unhealthy`로 끝나면 `docker logs eonje-backend-1`을 본다. `DJANGO_SECRET_KEY is empty`면 `.env`에 위 값이 없는 것이다.
   그대로 두면 컨테이너가 재시작을 되풀이하므로 값을 넣고 다시 띄우거나 `make backend-down`으로 내린다
 - `DJANGO_ALLOWED_HOSTS`는 JSON 목록이다: `["localhost","127.0.0.1","backend"]` (없으면 이 값)
 - 로그는 표준 출력에 한 줄씩 나온다 (`docker logs eonje-backend-1`). 레벨은 `DJANGO_LOG_LEVEL`이고 대문자 이름만 받는다 (없으면 `INFO`)
@@ -273,9 +277,9 @@ main에 머지되면 CI가 이미지를 GHCR에 푸시하고 eonje-a에 배포�
 상태 전이(`core.evt_transition`)를 만들고, 전이에서 충전기가 점유된 구간(`core.fact_session`)을 만든다.
 Iceberg 테이블은 매일 정리한다(`lake_maintenance_daily`). 서빙 쪽은 Django 프로젝트(`backend/`)와 마트 테이블,
 웹 프로젝트의 골격(`web/`)까지 있다. 마트 테이블은 운영 DB에도 만들어져 있다 (배포가 마이그레이션을 적용한다).
-충전소·충전기 정보는 손으로 한 번 복사했고, 점유 집계는 잡(`agg-occupancy`)까지 있지만 운영에서는 아직 돌리지 않았다.
-두 잡을 매일 돌리는 DAG(`ev_aggregate_daily`, KST 04:00)는 만들었고 운영에서는 아직 켜지 않았다.
-다음은 조회 API다
+충전소·충전기 정보의 복사와 점유 집계는 DAG(`ev_aggregate_daily`, KST 04:00)가 매일 돌린다 (2026.12.15에 켰다).
+조회 API는 충전소 상세(`GET /v1/stations/{stat_id}`)까지 있고, 운영에서는 Tailscale 주소로만 연다.
+다음은 충전소 목록이다
 ([설계 §11](docs/design.md#11-구현-순서-우선순위)).
 
 ## 데이터 출처

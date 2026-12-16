@@ -180,11 +180,11 @@ backend-check: backend-lint backend-typecheck backend-django-check backend-migra
 backend-run:     ## backend 개발 서버. http://127.0.0.1:8000/healthz
 	cd backend && uv run python manage.py runserver
 
-backend-up:      ## backend 컨테이너 시작 (make build 먼저). http://127.0.0.1:8000/healthz
-	$(COMPOSE) --profile backend up -d --wait backend
+backend-up:      ## backend 컨테이너만 다시 시작 (make build 먼저). http://127.0.0.1:8000/healthz
+	$(COMPOSE) up -d --wait backend
 
-backend-down:    ## backend 컨테이너 중지·삭제 (make down은 프로필 서비스를 건드리지 않는다)
-	$(COMPOSE) --profile backend rm -sf backend
+backend-down:    ## backend 컨테이너만 중지·삭제
+	$(COMPOSE) rm -sf backend
 
 # Next는 기본으로 사용 통계를 Vercel에 보낸다. 끈다
 web-install web-lint web-format web-typecheck web-test web-build web-check web-run: export NEXT_TELEMETRY_DISABLED ?= 1

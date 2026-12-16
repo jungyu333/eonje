@@ -559,3 +559,12 @@ def test_logged_exception_is_one_line_of_time_level_logger_message_then_the_stac
     assert _LOG_LINE.match(lines[0]), lines[0]
     assert lines[1] == "Traceback (most recent call last):"
     assert lines[-1] == "ValueError: boom"
+
+
+def test_rest_framework_formats_datetimes_to_the_second_in_utc_with_z() -> None:
+    # GIVEN the loaded Django settings
+    # WHEN the DRF datetime format is read
+    datetime_format = settings.REST_FRAMEWORK["DATETIME_FORMAT"]
+
+    # THEN it gives whole seconds and a literal Z
+    assert datetime_format == "%Y-%m-%dT%H:%M:%SZ"
