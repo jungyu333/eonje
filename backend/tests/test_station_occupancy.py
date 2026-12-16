@@ -9,6 +9,7 @@ from stations.occupancy import (
     SessionSummary,
     Slot,
     current_slot,
+    day_strip,
     grid,
     summarize_sessions,
     to_cell,
@@ -262,6 +263,192 @@ def test_grid_without_rows_is_insufficient_in_all_168_cells() -> None:
     assert len(cells) == 168
     assert all(cell.insufficient for cell in cells)
     assert all(cell.rate is None for cell in cells)
+
+
+# --- day_strip ---
+
+HOURS_OF_DAY = list(range(24))
+
+
+def _rows_on(dow: int, hours: list[int]) -> list[Row]:
+    """One row per hour of one day, occupied hour + 1 of 100 seconds: a value shows its hour."""
+    return [
+        Row(dow=dow, hour=hour, occupied_seconds=hour + 1, observable_seconds=100) for hour in hours
+    ]
+
+
+@pytest.mark.parametrize(
+    "hours",
+    [[], [12], HOURS_OF_DAY],
+    ids=["no-rows", "one-row", "all-24-rows"],
+)
+def test_day_strip_has_24_values_for_any_number_of_rows(hours: list[int]) -> None:
+    # GIVEN rows for none, one or all hours of Wednesday
+    rows = _rows_on(3, hours)
+
+    # WHEN the strip of Wednesday is built
+    strip = day_strip(rows, dow=3, min_observable_weeks=MIN_WEEKS)
+
+    # THEN it has 24 values
+    assert len(strip) == 24
+
+
+def test_day_strip_is_ordered_from_hour_0_to_23() -> None:
+    # GIVEN rows for every hour of Wednesday, each with a rate that shows its hour
+    rows = _rows_on(3, HOURS_OF_DAY)
+
+    # WHEN the strip of Wednesday is built
+    strip = day_strip(rows, dow=3, min_observable_weeks=MIN_WEEKS)
+
+    # THEN value i is the rate of hour i: (i + 1) / 100
+    assert strip == [(hour + 1) / 100 for hour in HOURS_OF_DAY]
+
+
+def test_day_strip_of_shuffled_rows_is_the_same_as_of_ordered_rows() -> None:
+    # GIVEN the rows of every hour of Wednesday, in order and shuffled
+    ordered = _rows_on(3, HOURS_OF_DAY)
+    shuffled = list(ordered)
+    random.Random(20261217).shuffle(shuffled)
+    assert [row.hour for row in shuffled] != HOURS_OF_DAY
+
+    # WHEN the strip is built from each
+    from_ordered = day_strip(ordered, dow=3, min_observable_weeks=MIN_WEEKS)
+    from_shuffled = day_strip(shuffled, dow=3, min_observable_weeks=MIN_WEEKS)
+
+    # THEN both strips are the same
+    assert from_shuffled == from_ordered
+
+
+def test_day_strip_value_is_occupied_over_observable_rounded_to_four_places() -> None:
+    # GIVEN Wednesday 9h occupied for one third of its observable time
+    rows = [
+        Row(dow=3, hour=9, occupied_seconds=1_200, observable_seconds=3_600, observable_weeks=4)
+    ]
+
+    # WHEN the strip of Wednesday is built
+    strip = day_strip(rows, dow=3, min_observable_weeks=MIN_WEEKS)
+
+    # THEN 9h is 1/3 rounded to four decimal places
+    assert strip[9] == 0.3333
+
+
+def test_day_strip_hour_with_observable_weeks_equal_to_the_minimum_has_a_value() -> None:
+    # GIVEN Wednesday 9h observed for exactly the minimum number of weeks
+    rows = [
+        Row(
+            dow=3,
+            hour=9,
+            occupied_seconds=1_800,
+            observable_seconds=3_600,
+            observable_weeks=MIN_WEEKS,
+        )
+    ]
+
+    # WHEN the strip of Wednesday is built
+    strip = day_strip(rows, dow=3, min_observable_weeks=MIN_WEEKS)
+
+    # THEN 9h has its rate
+    assert strip[9] == 0.5
+
+
+def test_day_strip_hour_with_one_week_fewer_than_the_minimum_is_none() -> None:
+    # GIVEN Wednesday 9h observed for one week fewer than the minimum
+    rows = [
+        Row(
+            dow=3,
+            hour=9,
+            occupied_seconds=1_800,
+            observable_seconds=3_600,
+            observable_weeks=MIN_WEEKS - 1,
+        )
+    ]
+
+    # WHEN the strip of Wednesday is built
+    strip = day_strip(rows, dow=3, min_observable_weeks=MIN_WEEKS)
+
+    # THEN 9h has no value
+    assert strip[9] is None
+
+
+def test_day_strip_hour_without_observable_seconds_is_none_even_with_enough_weeks() -> None:
+    # GIVEN Wednesday 9h with enough weeks but zero observable seconds
+    rows = [Row(dow=3, hour=9, occupied_seconds=0, observable_seconds=0, observable_weeks=4)]
+
+    # WHEN the strip of Wednesday is built (no division by zero)
+    strip = day_strip(rows, dow=3, min_observable_weeks=MIN_WEEKS)
+
+    # THEN 9h has no value
+    assert strip[9] is None
+
+
+def test_day_strip_hour_without_occupied_seconds_is_zero_not_none() -> None:
+    # GIVEN Wednesday 9h observed long enough and never occupied
+    rows = [Row(dow=3, hour=9, occupied_seconds=0, observable_seconds=3_600, observable_weeks=4)]
+
+    # WHEN the strip of Wednesday is built
+    strip = day_strip(rows, dow=3, min_observable_weeks=MIN_WEEKS)
+
+    # THEN 9h is 0.0, a value, not a missing one
+    assert strip[9] is not None
+    assert strip[9] == 0.0
+
+
+def test_day_strip_hour_without_a_row_is_none() -> None:
+    # GIVEN rows for every hour of Wednesday except 9h
+    rows = _rows_on(3, [hour for hour in HOURS_OF_DAY if hour != 9])
+
+    # WHEN the strip of Wednesday is built
+    strip = day_strip(rows, dow=3, min_observable_weeks=MIN_WEEKS)
+
+    # THEN 9h has no value while its neighbours have one
+    assert strip[9] is None
+    assert strip[8] is not None
+    assert strip[10] is not None
+
+
+def test_day_strip_without_rows_is_none_in_all_24_hours() -> None:
+    # GIVEN no rows at all
+    # WHEN the strip of Wednesday is built
+    strip = day_strip([], dow=3, min_observable_weeks=MIN_WEEKS)
+
+    # THEN all 24 hours have no value
+    assert strip == [None] * 24
+
+
+def test_day_strip_ignores_rows_of_another_day() -> None:
+    # GIVEN only a Thursday 9h row with a valid rate
+    rows = [
+        Row(dow=4, hour=9, occupied_seconds=1_800, observable_seconds=3_600, observable_weeks=4)
+    ]
+
+    # WHEN the strip of Wednesday is built
+    strip = day_strip(rows, dow=3, min_observable_weeks=MIN_WEEKS)
+
+    # THEN Wednesday 9h has no value
+    assert strip[9] is None
+
+
+def test_day_strip_matches_the_rates_of_that_day_in_the_grid() -> None:
+    # GIVEN a week of rows mixing valid, zero, insufficient, unobservable and missing hours
+    rows = [
+        Row(
+            dow=dow,
+            hour=hour,
+            occupied_seconds=0 if hour == 0 else dow * 100 + hour * 13,
+            observable_seconds=0 if hour == 5 else 3_600,
+            observable_weeks=MIN_WEEKS - 1 if hour in (2, 17) else MIN_WEEKS + hour % 3,
+        )
+        for dow, hour in WEEK_ORDER
+        if hour not in (11, 23)
+    ]
+    cells = grid(rows, min_observable_weeks=MIN_WEEKS)
+
+    for dow in range(1, 8):
+        # WHEN the strip of that day is built from the same rows
+        strip = day_strip(rows, dow=dow, min_observable_weeks=MIN_WEEKS)
+
+        # THEN each hour's value equals the rate of that day's cell in the grid
+        assert strip == [cell.rate for cell in cells if cell.dow == dow]
 
 
 # --- summarize_sessions ---
