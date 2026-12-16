@@ -452,12 +452,11 @@ services:
       airflow-init:
         condition: service_completed_successfully
 
-  # 조회 API가 생길 때까지 운영에 띄우지 않는다: 프로필 없이 도는 up은 이 서비스를 건드리지 않는다.
-  # 그래서 DJANGO_SECRET_KEY를 ${VAR:?}로 걸지 않는다 (걸면 값이 없는 운영 노드의 모든 compose 명령이 멈춘다).
-  # 비어 있으면 컨테이너가 설정 검사에서 멈춘다 (design.md 9장)
+  # 조회 API. 운영에서는 Tailscale 주소로만 연다 (BACKEND_BIND). 공개는 8단계다.
+  # DJANGO_SECRET_KEY를 ${VAR:?}로 걸지 않는다: 개발 PC는 DJANGO_DEBUG=1만으로 돈다.
+  # 둘 다 비어 있으면 컨테이너가 설정 검사에서 멈춘다. 운영은 배포 스크립트가 미리 본다 (design.md 9장)
   backend:
     image: ${EONJE_IMAGE_REPO:-eonje}-backend:${EONJE_IMAGE_TAG:-dev}
-    profiles: [ "backend" ]
     restart: unless-stopped
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-}
