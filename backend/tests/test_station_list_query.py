@@ -8,7 +8,7 @@ from rest_framework.exceptions import ValidationError
 from mart.models import Charger
 from stations.serializers import StationListQuerySerializer
 
-DEFAULTS = {"zscodes": [], "kinds": [], "speed": None, "page": 1, "page_size": 20}
+DEFAULTS: dict[str, Any] = {"zscodes": [], "kinds": [], "speed": None, "page": 1, "page_size": 20}
 
 
 def _validated(query: str) -> dict[str, Any]:
@@ -23,7 +23,7 @@ def _errors(query: str) -> dict[str, Any]:
         serializer.is_valid(raise_exception=True)
     detail = excinfo.value.detail
     assert isinstance(detail, dict)
-    return dict(detail)
+    return {str(name): errors for name, errors in detail.items()}
 
 
 # --- Defaults and names ---
