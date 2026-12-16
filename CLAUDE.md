@@ -236,7 +236,8 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   reads the other's output, and one failing or skipping must not stop the other. Mart tasks set
   `skip_on_exit_code=SKIPPED`; a skipped day is not retried (the next day recomputes the whole window). It
   has been on in production since 2026-12-15. Its timeouts and memory limit fit the first hand run there (444 s,
-  driver 931 MiB); the scheduled runs are still to be watched (design.md sections 6, 7 and 12).
+  driver 931 MiB) and the first scheduled run (about 422 s and 22 s, both done before 04:09 KST); a few more
+  days are still to be watched (design.md sections 6, 7 and 12).
 - A model change needs its migration in the same commit (`make backend-check` runs `makemigrations --check`). Run
   `uv run ruff format backend/mart/migrations` on a new migration before `make format`: generated lines are too
   long and the check step stops first. A new Django app also needs its `COPY` line in `docker/backend/Dockerfile` and its path in the `deploy` filter of
