@@ -1068,13 +1068,13 @@ Iceberg는 커밋마다 스냅샷을 하나 만들고, 스냅샷은 그때의 �
   1. sha 형식을 확인하고, 그 sha를 체크아웃한 뒤 이미지가 GHCR에 있는지 확인. **필요한 이미지는 그 sha의 compose 파일로 정한다**: `backend-migrate` 서비스가 있을 때만 `eonje-backend`를 요구한다 (2026.12.14. 이유는 아래 롤백)
   2. 러너가 Tailscale 임시 노드(`tag:ci`, OAuth 클라이언트)로 tailnet에 접속. ACL은 `tag:ci → eonje-a:22`만 허용하고, 저장할 때마다 정책 테스트로 확인한다
   3. `deploy` 계정으로 compose 파일 두 개, `init.sh`, 배포 스크립트를 `scp`
-  4. 서버에 복사한 `infra/deploy/node-a.sh <sha>`를 ssh로 실행(표준입력으로 흘려 넣지 않음: `docker compose run`이 남은 스크립트를 먹는다): **`.env`에 `DJANGO_SECRET_KEY`가 있는지 확인**(아래) → 모든 이미지 pull(collector 포함, `--profile tools`) → Postgres·SeaweedFS 기동 → **실행 중인 태스크 컨테이너 대기**(Airflow가 띄운 eonje 이미지 컨테이너, 최대 5분. 마이그레이션과 Airflow 재시작이 수집 중인 태스크를 끊지 않게) → `migrate`(Alembic) → **`backend-migrate`**(마트: `ensure_schema` 다음 Django `migrate`. 아래) → 원본·웨어하우스 버킷 확인(둘 다 "만들었음" 또는 "이미 있음"이어야 통과) → `up -d --wait`(헬스체크 대기) → **`ensure-iceberg-tables`**(Iceberg 테이블 생성·컬럼 추가. Spark 클러스터가 떠 있어야 하므로 `up` 뒤) → **`spark-check`**(둘 다 `timeout 300`. worker가 없으면 executor를 기다리며 멈추므로). 실패하면 그 자리에서 멈추고 `image.env`는 직전 성공 sha를 유지하며 `deploy` 브랜치도 옮기지 않는다. 컨테이너는 이미 새 이미지로 떠 있지만 수집은 Spark와 무관해서 계속 돈다
+  4. 서버에 복사한 `infra/deploy/node-a.sh <sha>`를 ssh로 실행(표준입력으로 흘려 넣지 않음: `docker compose run`이 남은 스크립트를 먹는다): **`.env`에 `DJANGO_SECRET_KEY`가 있는지 확인**(아래) → 모든 이미지 pull(collector 포함, `--profile tools`) → **backend 설정 확인**(`manage.py check`. 2026.12.16, 9장 "운영에 띄우려고 바꾼 것") → Postgres·SeaweedFS 기동 → **실행 중인 태스크 컨테이너 대기**(Airflow가 띄운 eonje 이미지 컨테이너, 최대 5분. 마이그레이션과 Airflow 재시작이 수집 중인 태스크를 끊지 않게) → `migrate`(Alembic) → **`backend-migrate`**(마트: `ensure_schema` 다음 Django `migrate`. 아래) → 원본·웨어하우스 버킷 확인(둘 다 "만들었음" 또는 "이미 있음"이어야 통과) → `up -d --wait`(헬스체크 대기. backend도 여기서 뜬다) → **`ensure-iceberg-tables`**(Iceberg 테이블 생성·컬럼 추가. Spark 클러스터가 떠 있어야 하므로 `up` 뒤) → **`spark-check`**(둘 다 `timeout 300`. worker가 없으면 executor를 기다리며 멈추므로). 실패하면 그 자리에서 멈추고 `image.env`는 직전 성공 sha를 유지하며 `deploy` 브랜치도 옮기지 않는다. 컨테이너는 이미 새 이미지로 떠 있지만 수집은 Spark와 무관해서 계속 돈다
   5. 성공하면 `deploy` 브랜치를 `<sha>`로 force 이동 → GitDagBundle이 새 DAG를 가져감 (`refresh_interval` 60초)
 - **마트 마이그레이션도 배포가 적용한다** (2026.12.14). compose의 `backend-migrate` 서비스(`tools` 프로필, `eonje-backend` 이미지)가 `manage.py ensure_schema`와 `manage.py migrate`를 차례로 돌린다. 규칙:
   - **Alembic 다음, 전체 기동 앞에 둔다.** 두 마이그레이션은 스키마가 달라(`public`과 `mart`) 서로 기대지 않는다. 저장소를 준비하는 단계를 한곳에 모으려고 붙여 두었다. 태스크 대기 뒤라서 돌고 있는 마트 잡을 끊지 않는다
   - **실패하면 배포를 멈춘다.** Alembic과 같다: `image.env`는 직전 성공 sha를 유지하고 `deploy` 브랜치도 옮기지 않는다. 이때 Alembic은 이미 적용된 채로 남는다. 마이그레이션을 되돌리지 않는다는 규칙(아래 롤백)이 둘 모두에 적용된다
   - **비밀 키는 맨 앞에서 본다.** Django 설정은 `DJANGO_SECRET_KEY` 없이는 로드되지 않아 `migrate`도 돌지 않는다 (9장). 이것을 마이그레이션 단계에서야 알면 이미지를 받고 Alembic까지 적용한 뒤에 멈춘다. 그래서 스크립트가 무엇이든 하기 전에 `.env`에 그 줄이 있고 값이 비어 있지 않은지 본다. 값은 출력하지 않는다. compose에서 `${VAR:?}`로 걸지 않는 이유는 9장에 있다 (개발 PC의 모든 compose 명령이 키를 요구하게 된다)
-  - 서비스(`backend`)는 띄우지 않는다. 프로필 `backend` 아래에 그대로 있다
+  - 서비스(`backend`)는 전체 기동에서 함께 뜬다 (2026.12.16에 프로필 `backend`를 뺐다. 9장). 그 전에는 프로필 아래에 두어 띄우지 않았다
   - **첫 배포** (#44, 2026.12.14 KST 08:27. 아래 값은 모두 배포 로그에서 읽었다): `schema ready: mart`, `Applying mart.0001_initial... OK`, `Applying mart.0002_charger_speed... OK`. 뒤 단계(버킷, 전체 기동, Iceberg 테이블, Spark 확인)도 평소처럼 끝났고 `deploy` 브랜치가 옮겨졌다. `eonje-backend` 패키지는 public으로 생겼다 (서버가 로그인 없이 받았다). 키 확인도 통과했다
   - **배포 시간은 늘지 않았다.** 이미지 하나를 더 받고 컨테이너를 한 번 더 띄우니 늘 것이라고 예상했는데, 배포 잡 전체가 122초로 직전 배포(#41, 147초)보다 짧았다 (잡의 시작·종료 시각에서 계산). 더해진 몫은 backend 이미지 받기 약 4초와 마트 마이그레이션 단계 약 3초다 (로그의 시각 차이에서 계산. 마이그레이션 둘을 처음 적용한 값이고, 적용할 것이 없는 날은 더 짧을 것이다). 배포 시간은 그날 새로 받는 이미지의 양이 정한다. 단계 하나를 더할 때 몇 초를 걱정할 일이 아니다
   - 운영 DB를 직접 열어 테이블을 보지는 않았다. `mart`에 생겼다는 것은 위 로그에서 읽은 것이다
@@ -1144,15 +1144,15 @@ compose로 시작하고 B 추가 시 k3s를 다시 검토한다 (2026.10.22 결�
   - `127.0.0.1`은 `DJANGO_ALLOWED_HOSTS`에 없어도 항상 받는다. 컨테이너 헬스체크가 그 주소로 묻기 때문이다. 목록에 공개 도메인만 넣어도 헬스체크가 400으로 실패하지 않는다 (리뷰에서 발견, 2026.12.09)
   - `DJANGO_ALLOWED_HOSTS`는 JSON 목록이다 (`["localhost","127.0.0.1"]`, `EONJE_SERVE_ZCODES`와 같은 표기). 디버그가 꺼진 서버는 목록에 없는 Host에 400을 주므로 비워 두면 `/healthz`도 400이다. compose의 기본값은 `["localhost","127.0.0.1","backend"]`다
 - **앱은 `mart` 하나다** (마트 테이블의 모델·마이그레이션, 스키마를 만드는 명령). `auth`·`admin`처럼 Django가 가져오는 테이블이 필요한 앱은 아직 넣지 않았다. 골격 때는 DB를 아예 쓰지 않았고, 마트 테이블 PR에서 붙였다 (아래 "DB 접속과 마트 스키마")
-- **유일한 주소는 `GET /healthz`다.** DB에 묻지 않고 200을 준다. Postgres가 내려가 있어도 컨테이너는 healthy다. compose 헬스체크와 CI의 이미지 확인이 쓴다
+- **`GET /healthz`는 DB에 묻지 않고 200을 준다.** Postgres가 내려가 있어도 컨테이너는 healthy다. compose 헬스체크와 CI의 이미지 확인이 쓴다
 - **포트는 8000이다.** 컨테이너 안에서 gunicorn이 `0.0.0.0:8000`에 붙고, 호스트에는 `${BACKEND_BIND:-127.0.0.1}:8000`으로 연다 (운영은 Tailscale IP, Airflow UI와 같은 방식). 공개 트래픽과 Next 서버는 compose 네트워크 안에서 `http://backend:8000`으로 붙는다. 호스트 포트를 거치지 않는다
-- **운영에는 아직 띄우지 않는다.** compose 서비스를 프로필 `backend` 아래에 두어 운영의 `up`이 건드리지 않는다. 이미지는 GHCR에 올리지만 (2026.12.14) 운영에서는 마트 마이그레이션에만 쓴다 (8.3). 프로필을 빼고 서비스를 띄우는 것은 조회 API가 생기는 PR에서 한다 (11장). compose에서 `DJANGO_SECRET_KEY`를 필수(`${VAR:?}`)로 걸지 않는 것도 같은 이유다: 프로필 밖이어도 값이 없으면 운영 노드의 모든 compose 명령이 멈춘다
+- **조회 API가 생길 때까지는 운영에 띄우지 않았다.** compose 서비스를 프로필 `backend` 아래에 두어 운영의 `up`이 건드리지 않게 했고, 이미지는 GHCR에 올려 (2026.12.14) 마트 마이그레이션에만 썼다 (8.3). 프로필은 상세 조회를 만든 PR에서 뺐다 (2026.12.16, 아래 "운영에 띄우려고 바꾼 것"). compose에서 `DJANGO_SECRET_KEY`를 필수(`${VAR:?}`)로 걸지 않는다: 값이 없는 PC의 모든 compose 명령이 멈춘다
 - 이미지의 빌드 컨텍스트는 `backend/`다. `eonje/`가 이미지에 들어갈 수 없으므로 서로 import하지 않는 규칙이 구조로 지켜진다
 - 검사는 `backend/`의 환경(`backend/.venv`)에서 따로 돈다: `make backend-check` (ruff, mypy strict + django-stubs, `manage.py check`, 모델과 마이그레이션의 일치(`makemigrations --check`), pytest). 테스트가 DB를 쓰므로 Postgres가 떠 있어야 한다 (`make up`). 검사가 설정을 읽으므로 make 타깃이 검사용 키를 넣는다. 루트의 `make check`는 `eonje`만 본다 (ruff만 `backend/`의 파일도 본다)
 
 골격에서 확인한 것 (2026.12.09, 개발 PC에서 측정):
 - 이미지 `eonje-backend`는 364MB다. 안에는 `.venv`·`config/`·`manage.py`만 있고 `eonje`는 import되지 않는다
-- 프로필 없이 도는 `up`은 backend를 띄우지 않고, 프로필 없는 `down`은 떠 있는 backend를 내리지 않는다 (backend 서비스 하나만 둔 compose 파일로 확인). 그래서 `make backend-up`·`make backend-down`을 따로 둔다
+- 프로필 없이 도는 `up`은 backend를 띄우지 않고, 프로필 없는 `down`은 떠 있는 backend를 내리지 않는다 (backend 서비스 하나만 둔 compose 파일로 확인). 그래서 `make backend-up`·`make backend-down`을 따로 두었다. 2026.12.16에 프로필을 뺀 뒤로는 `make up`·`make down`이 backend도 다룬다
 - 비밀 키와 `DJANGO_DEBUG`가 둘 다 비어 있으면 컨테이너는 끝나지 않고 재시작을 되풀이한다 (gunicorn이 `Worker failed to boot`로 끝나고 `restart: unless-stopped`가 다시 띄운다). `up --wait`는 `unhealthy`로 끝나고 이유는 컨테이너 로그에 있다
 - gunicorn에 `--check-config`를 주면 키가 없을 때 종료 코드 1, 있을 때 0이다. CI의 이미지 확인이 이것으로 "키 없이는 뜨지 않는다"를 본다
 - GitHub Actions의 backend 잡은 #38에서 처음 돌아 둘 다 통과했다 (로그에서 읽음): `backend-check` 12초, `backend-image` 33초. Postgres를 띄우고 마이그레이션과 DB 테스트를 돌리게 된 #39에서는 26초와 45초다 (로그에서 읽음)
@@ -1286,7 +1286,7 @@ REST로 만든다:
 
 주소:
 
-- `GET /v1/stations/{stat_id}` — 충전소 하나: 기본 정보, 충전기 목록과 마지막 상태, 점유 패턴. **이번에 만든다** (11장 6-2-1)
+- `GET /v1/stations/{stat_id}` — 충전소 하나: 기본 정보, 충전기 목록과 마지막 상태, 점유 패턴. **만들었다** (2026.12.16, 아래 "상세 조회로 만든 것")
 - `GET /v1/stations?sigungu_code=&facility=&bbox=` — 충전소 목록 + 현재 시간대 점유율. 다음 PR (11장 6-2-2). 필터, 정렬, 페이지는 그때 정한다
 - `GET /v1/stations/{stat_id}/chargers/{charger_id}` — 충전기 한 대의 패턴 (FR-12). 나중
 - 초안의 `GET /v1/abnormal?zscode=&min_days=`(장기 비정상 충전기)와 `GET /v1/stats?by=kind|zscode|busi&dow=&hour=`(단면 통계)는 자원의 이름이 아니다. 만들 때 위 규칙으로 주소를 다시 정한다
@@ -1411,6 +1411,37 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 - 쿼리 시간 제한은 5초 그대로 두고, 운영에서 상세 조회의 시간을 잰 뒤 고친다 (12장)
 - 파이프라인 테이블을 읽는 코드의 테스트: 테스트의 임시 스키마에 픽스처가 `charger_state`를 만든다 (읽는 컬럼만). 실제 테이블의 정의는 `eonje/`의 모델에 있어 가져올 수 없다. 컬럼이 바뀌면 이 픽스처와 backend의 모델을 손으로 맞춰야 한다. 감수한다: 읽는 컬럼이 넷이고, 바뀌면 운영의 조회가 바로 실패해 드러난다
 
+상세 조회로 만든 것 (2026.12.16. 개발 PC에서 확인했다. 운영에서는 머지 뒤에 처음 뜬다):
+
+- **`GET /v1/stations/{stat_id}`를 만들었다.** `stations/`의 `selectors.py`(조회와 조립), `serializers.py`(이름 옮기기), `views.py`, `urls.py`, 그리고 `config/urls.py`의 `/v1/`. 응답의 모양과 이름은 위 규칙 그대로다. 테스트는 `tests/test_station_selectors.py`(DB)와 `tests/test_station_detail_api.py`(HTTP)다. `make backend-check`는 테스트 304개로 통과한다
+- **쿼리 수는 정한 대로다** (테스트가 센다): 상세 한 번에 5번, 집계 기간(`agg_period`)이 없으면 4번, 없는 충전소는 1번, `stat_id`에 NUL이 있으면 0번
+- **`charger_state`는 충전소 단위로 한 번에 읽는다.** `stat_id`로 그 충전소의 행을 모두 읽고 충전기와는 파이썬에서 맞춘다. 충전기마다 묻지 않는다. 실행 계획은 보지 않았다 (12장)
+- **`OPTIONS`는 405다.** 규칙에는 "GET만"이라고만 적었는데, DRF는 `OPTIONS`에 기본으로 200과 뷰의 설명글(docstring)을 내보낸다. 뷰에서 받는 메서드를 `GET`과 `HEAD`로 좁혔다. `HEAD`는 200이다. 브라우저가 API를 직접 부르게 되면 CORS 사전 요청이 `OPTIONS`로 오므로 그때 다시 정한다 (12장)
+- 시각 형식은 DRF 설정(`DATETIME_FORMAT`)으로 한 번에 정했다. `TIME_ZONE`이 UTC인 동안만 끝의 `Z`가 맞다
+- serializer의 필드 이름 `label`은 DRF `Field`의 속성과 이름이 같아 mypy가 막는다. 실행에는 문제가 없어 그 줄만 `# type: ignore[assignment]`로 두었다
+
+운영에 띄우려고 바꾼 것 (2026.12.16):
+
+- **compose의 프로필 `backend`를 뺐다.** 배포 스크립트의 마지막 `up -d --wait --remove-orphans`가 backend도 띄우고 건강해질 때까지 기다린다. 띄우는 줄을 따로 넣지 않았다 (프로필 없는 `up`의 시험 실행(`--dry-run`)에서 backend가 만들고 기다리는 대상에 들어가는 것을 봤다)
+- **배포가 이미지를 받은 직후 backend의 설정을 읽혀 본다** (`run --rm -T --no-deps --entrypoint python backend manage.py check`. 이미지의 시작 명령이 gunicorn이라 `--entrypoint`가 필요하다). backend가 설정을 읽지 못하면 `up --wait`는 Airflow까지 새 이미지로 바꾼 뒤에야 `unhealthy`로 끝난다. 그 전에 멈추게 했다. 개발 PC의 compose로 돌려 봤다: 정상 값에서 종료 코드 0, `DJANGO_ALLOWED_HOSTS`를 JSON이 아닌 값으로 두면 0이 아닌 코드로 끝나고 값은 출력되지 않는다. 형식이 틀린 것만 잡는다. 주소가 틀린 것(`BACKEND_BIND`가 Tailscale 주소가 아님)은 잡지 못한다
+- **`DJANGO_SECRET_KEY`는 여전히 필수(`${VAR:?}`)로 걸지 않는다.** 걸면 개발 PC가 `DJANGO_DEBUG=1`만으로 돌지 못한다. 운영은 배포 스크립트가 맨 앞에서 본다 (8.3)
+- **개발 PC의 `make up`도 backend를 띄운다.** 먼저 이미지(`make build`)와 `.env`의 `DJANGO_DEBUG=1` 또는 비밀 키가 있어야 한다. 없으면 `make up`이 `unhealthy`로 끝난다. CI는 `make up SERVICES=postgres`만 써서 영향이 없다. `make backend-up`·`make backend-down`은 backend만 다시 띄우거나 내릴 때 쓴다
+- **프로필이 있던 sha로 롤백하면 backend는 내려가지 않는다.** 옛 compose 파일에서는 backend가 프로필 아래에 있어 `up --remove-orphans`가 떠 있는 backend를 건드리지 않는다 (개발 PC에서 시험 실행으로 확인). 새 이미지인 채로 계속 돈다. 내리려면 노드에서 손으로 내린다
+
+새 이미지의 컨테이너에서 본 것 (2026.12.16, 개발 PC, `curl`):
+
+| 요청 | 응답 |
+|---|---|
+| `GET /healthz` | 200 |
+| `GET /v1/stations/NOPE` (없는 충전소) | `404 station_not_found` |
+| `GET /v1/stations/A%00B` (NUL) | `404 station_not_found` |
+| `POST /v1/stations/NOPE` | `405 method_not_allowed` |
+| `GET /v1/stations/NOPE/` (끝에 `/`) | Django의 디버그 HTML 404 |
+
+- 마지막 줄은 개발 PC의 컨테이너가 `DJANGO_DEBUG=1`로 돌아서다. 디버그가 꺼진 테스트에서는 JSON `404 not_found`였다. 운영은 디버그를 켜지 않으므로 JSON일 것으로 본다 (추정. 운영에서 확인한다)
+- 컨테이너 메모리는 111.5MiB였다 (`docker stats`. gunicorn 워커 2개, 요청 몇 번 뒤)
+- **실제 충전소의 200 응답은 컨테이너에서 보지 못했다.** 그 PC의 마트와 `charger_state`가 0행이었다. 200은 테스트가 넣은 행으로만 확인했다. 응답 시간과 크기, 5초 제한이 맞는지는 운영에서 잰다 (12장)
+
 **웹은 Next** (2026.12.08 확정). 초안은 정적 SPA(React + Vite)였다. 충전소 상세 페이지는 계정 없이 누구나 보고, 들어오는 길이 검색과 링크 공유다. 그래서 공개 페이지는 서버에서 그려 내보낸다: 충전소마다 고유한 주소, 페이지별 제목·설명, 사이트맵, 링크 미리보기. 로그인 뒤의 계정 페이지는 브라우저에서 그려도 된다. Node 서버가 하나 늘어난다.
 
 **웹은 노드 A의 컨테이너로 돌린다** (2026.12.11 결정). 공개는 Cloudflare Tunnel이 `eonje-web`으로 보내고, 도메인은 하나다.
@@ -1496,10 +1527,10 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 6. API. 둘로 나눈다 (2026.12.15): 로그와 오류 응답은 조회와 다른 문제이고 데이터 없이 만들 수 있다
    1. ~~기반: 로그 설정, DRF 설정, 오류 응답의 모양 (9장 "API의 기반")~~ **완료(2026.12.15, 9장 "API의 기반으로 만든 것")**
    2. 조회. 둘로 나눈다 (2026.12.15): 상세는 키 하나로 읽고, 목록은 필터와 페이지가 따로 큰 문제다 (9장 "조회 API의 규칙")
-      1. 충전소 상세 (`GET /v1/stations/{stat_id}`). `eonje-backend`를 운영에 처음 띄운다. **진행 중 (브랜치 `feat/station-detail-api`, 2026.12.15)**
-         - 끝난 커밋: ① 규칙 문서 (9장 "조회 API의 규칙", "backend의 층") ② `pipeline` 앱과 `charger_state` 읽기 전용 모델 ③ `stations` 앱의 규칙 모듈 (`codes.py`, `occupancy.py`)과 테스트
-         - 남은 커밋: ④ 조회와 응답 (`selectors.py`, `serializers.py`, `views.py`, `urls.py`, `config/urls.py`의 `/v1/`, `DATETIME_FORMAT`, `codes.connector_label`). 한 번 써서 ruff, mypy, DB 없는 조립까지 확인했지만 레포에 넣지 않았고 초안은 그 PC에만 있다. 다른 PC에서는 9장의 규칙(응답의 모양, 이름표, 층, 쿼리 다섯 번)으로 다시 쓴다. 그때 다시 만나는 것 하나: serializer의 필드 이름 `label`은 DRF `Field`의 속성과 이름이 같아 mypy가 막는다. 실행에는 문제가 없어 그 줄만 `# type: ignore[assignment]`로 둔다. 테스트는 둘로 쓴다: `tests/test_station_selectors.py`(DB. 쿼리 수, 삭제 표시, 상태, 수와 출력 범위, 집계가 없는 경우)와 `tests/test_station_detail_api.py`(HTTP. 키가 문서와 같은지, 컬럼 이름이 나오지 않는지, 시각 형식, 404와 405의 모양) ⑤ 운영에 띄우기 (compose의 프로필 `backend` 빼기, 배포 스크립트가 띄우고 건강한지 확인) ⑥ 문서 (만든 것과 잰 것, `CLAUDE.md`, `README.md`)
-         - 운영 노드의 설정 파일에는 `BACKEND_BIND`와 `DJANGO_ALLOWED_HOSTS`를 이미 넣었다 (2026.12.15. `AIRFLOW_BIND`와 같은 Tailscale 주소). ⑤가 머지될 때 손댈 것이 없다
+      1. 충전소 상세 (`GET /v1/stations/{stat_id}`). `eonje-backend`를 운영에 처음 띄운다. **코드는 끝났다 (2026.12.16, 브랜치 `feat/station-detail-api`. 9장 "상세 조회로 만든 것")**. 머지가 운영의 첫 기동이다. 머지 뒤 운영에서 볼 것은 12장에 있다
+         - 앞의 커밋 (2026.12.15): ① 규칙 문서 (9장 "조회 API의 규칙", "backend의 층") ② `pipeline` 앱과 `charger_state` 읽기 전용 모델 ③ `stations` 앱의 규칙 모듈 (`codes.py`, `occupancy.py`)과 테스트
+         - 뒤의 커밋 (2026.12.16): ④ 조회와 응답 (`selectors.py`, `serializers.py`, `views.py`, `urls.py`, `config/urls.py`의 `/v1/`, `DATETIME_FORMAT`, `codes.connector_label`) ⑤ 운영에 띄우기 (compose의 프로필 `backend` 빼기, 배포의 설정 확인) ⑥ 문서
+         - 운영 노드의 설정 파일에는 `BACKEND_BIND`와 `DJANGO_ALLOWED_HOSTS`를 이미 넣었다 (2026.12.15. `AIRFLOW_BIND`와 같은 Tailscale 주소). 머지할 때 노드에서 손댈 것이 없다. 값이 맞게 들어갔는지는 첫 배포에서 드러난다: 형식은 배포의 설정 확인이, 주소는 띄운 뒤의 요청이 본다
       2. 충전소 목록 (`GET /v1/stations`)
 7. 화면: Next. 둘로 나눈다 (2026.12.11)
    1. ~~웹 골격: `web/`에 프로젝트, 이미지, compose 서비스, CI 검사. 화면은 없다. API나 데이터에 기대지 않아 순서와 상관없이 먼저 한다 (9장 "웹 골격")~~ **완료(2026.12.11, #41)**. 화면의 구조와 모양도 정했다 ([web-design.md](./web-design.md), #42)
@@ -1538,7 +1569,7 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 - 조회 서버의 쿼리 시간 제한 5초: 조회가 생기기 전에 정한 임시 값이다 (9장 "조회 서버의 DB 접속"). 조회 API를 만든 뒤 실제 조회 시간을 재고 고친다. 집계 잡의 `EONJE_MART_LOCK_TIMEOUT_SEC`(10초)보다 짧아야 한다는 조건은 두 설정이 서로 다른 쪽에 있어 코드로 지키지 못한다. 제한에 걸린 요청이 `500 server_error`로 나가는 것도 그대로 두었다: 웹이 "잠시 뒤 다시"와 고장을 구분해야 하면 코드를 따로 둔다
 - 목록 입력의 오류 모양: 입력 오류의 `fields`는 `{필드: [문자열]}`이라고 보고 만들었다. 여러 항목을 한 번에 받는 입력(`many=True`)이 실패하면 DRF의 오류가 항목별 사전의 목록으로 오고, 지금 코드는 그것을 통째로 `non_field_errors` 아래에 넣는다. 그런 입력을 받는 주소가 아직 없다. 처음 생길 때 모양을 정하고 9장에 적는다 (리뷰에서 지적, 2026.12.15)
 - backend의 요청 ID: 넣지 않았다 (9장 "API의 기반"). 웹이 API를 부르기 시작하면 웹의 로그와 backend의 로그를 한 요청으로 잇는 수단이 없다. 화면 PR에서 정한다
-- 옛 sha로의 롤백을 해 보지 않았다. `eonje-backend`가 없던 sha는 이미지 확인에서 빠진다는 것까지만 봤다 (8.3). 롤백이 처음 필요해질 때가 첫 확인이 된다
+- 옛 sha로의 롤백을 해 보지 않았다. `eonje-backend`가 없던 sha는 이미지 확인에서 빠진다는 것까지만 봤다 (8.3). 롤백이 처음 필요해질 때가 첫 확인이 된다. 하나는 미리 안다: backend의 프로필을 빼기 전 sha(상세 조회 PR의 머지 이전)로 롤백하면 backend는 내려가지 않고 새 이미지로 계속 돈다 (9장 "운영에 띄우려고 바꾼 것"). 내려야 하면 노드에서 손으로 내린다
 - 큰 마트 테이블의 구조를 바꾸는 마이그레이션에는 시간 제한이 없다 (배포 스크립트의 `backend-migrate`에 `timeout`을 붙이지 않았다). 집계 테이블이 커진 뒤 그런 변경이 생기면 잠금 시간과 함께 정한다 (9장)
 - 배포 워크플로와 스크립트를 정적으로 검사하는 도구(`actionlint`, `shellcheck`)가 CI에도 개발 PC에도 없다. 이 둘은 머지한 뒤에야 처음 돈다
 - backend만 바뀐 PR에서도 루트 `check` 잡이 돈다 (`python` 필터가 `**/*.py`). 필터에서 `backend/`를 빼지 않기로 했다 (2026.12.11). 아끼는 것은 그 잡 한 번(#41에서 55초)인데, 빼려면 경로 필터 전체의 동작 방식을 바꾸거나 `.py`가 있는 폴더를 하나씩 나열해야 한다. 나열하면 새 폴더를 목록에 넣지 않았을 때 검사가 조용히 빠진다. 필터 도구(`dorny/paths-filter`)가 제외 패턴을 어떻게 다루는지는 문서로 확인하지 않았다. 잡이 몇 분으로 길어지면 그때 확인하고 다시 본다 (8.3)
@@ -1551,6 +1582,9 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 - 집계 잡의 준비 단계와 마이그레이션이 겹칠 때: 준비 트랜잭션은 끝날 때까지(개발 PC에서 104~110초) 대상에 읽기 잠금을 쥔다 (`CREATE TABLE ... LIKE`가 건다. 조회로 확인). 그동안 들어온 `ALTER TABLE`은 기다리고, 기다리는 `ALTER TABLE` 뒤로 새 조회가 줄을 선다. 배포 스크립트가 돌고 있는 태스크를 최대 5분 기다린 뒤에 마이그레이션을 돌리므로 겹칠 일은 드물다고 본다 (추정). 겹치는 일이 생기면 준비를 테이블마다 따로 커밋하거나 마이그레이션에 `lock_timeout`을 둔다
 - 운영 `.env`가 `.env.example`을 따라가지 못한다: `EONJE_SERVE_ZCODES`가 운영에 없었던 것을 `copy-dims`를 손으로 돌리다 알았다 (2026.12.14, 6장). 기본값이 없거나 비어 있으면 실패하는 설정은 배포가 미리 확인하게 할지(`DJANGO_SECRET_KEY`는 배포 스크립트가 본다), 새 설정을 넣는 PR이 운영에 넣을 값을 적게 할지 정한다. 집계 DAG의 두 잡에 필요한 설정은 켜기 전에 손으로 확인했다 (2026.12.15). 규칙은 아직 없다
 - postgres의 `/dev/shm`을 병렬 쿼리가 얼마나 쓰는가: `shm_size`는 256MB로 올렸다 (8.1, 2026.12.14). 병렬 `VACUUM`은 65MB를 쓰는 것을 쟀지만 병렬 해시 조인은 재지 않았다. 조회 API가 큰 집계 테이블을 조인하기 시작하면(FR-13) 동시 요청에서 본다
+- 상세 조회의 운영 확인: 개발 PC에는 마트 데이터가 없어 실제 충전소의 응답을 보지 못했다 (9장 "상세 조회로 만든 것"). 머지 뒤 운영에서 볼 것: backend가 배포에서 뜨고 건강한지, Tailscale 주소로 `/healthz`가 답하는지, 실제 `stat_id`로 부른 상세의 응답 시간과 크기(충전기가 많은 충전소 포함), 끝에 `/`를 붙인 주소가 JSON 404인지, 컨테이너가 A에서 쓰는 메모리(개발 PC 111.5MiB). 잰 값으로 5초 제한을 고친다 (위 항목)
+- 상세 조회가 `charger_state`를 읽는 방법: `stat_id`로 한 충전소의 행을 읽는다. 인덱스를 타는지 실행 계획을 보지 않았다. 운영에서 응답 시간을 잴 때 함께 본다
+- `OPTIONS`를 닫았다 (405. 9장): 브라우저가 API를 직접 부르면 CORS 사전 요청이 `OPTIONS`로 온다. 1단계는 Next 서버가 부르므로 필요 없다. CORS를 정할 때(화면 또는 공개) 다시 연다
 - 충전기 상태가 "언제 기준"인가: API는 충전기가 마지막으로 보고된 시각(`charger_state.observed_at`)을 준다 (9장). 조용한 충전기는 이 시각이 몇 시간 전이지만 실제로는 변환이 따라온 시각까지 확인된 상태다. 화면의 "N분 전 기준"(FR-09)을 어느 시각으로 쓸지, 변환 워터마크를 응답에 더할지는 화면 PR에서 정한다
 - 코드표가 두 곳에 생길 수 있다: 조회 API가 상태와 시설의 뜻을 `backend/` 안의 표로 붙인다 (9장). `eonje/codes/`가 채워지면 같은 표가 둘이 된다. 그때 마트의 참조 테이블 하나로 모을지 정한다. 커넥터(`chger_type`)의 뜻은 아직 어디에도 없다
 - backend의 읽기 전용 모델이 실제 테이블과 맞는지 확인하는 수단이 없다: `pipeline.ChargerState`와 `eonje/storage/postgres/models.py`의 `charger_state`는 서로 import하지 않아 한 테스트에서 비교하지 못한다. 어긋나면 운영의 조회가 실패해서 드러난다 (9장). 읽는 파이프라인 테이블이 둘 이상이 되면 CI에서 두 쪽의 마이그레이션을 한 DB에 적용하고 읽어 보는 검사를 둔다

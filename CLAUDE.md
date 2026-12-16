@@ -62,6 +62,9 @@ backend/      # Django + DRF. Owns the serving (mart) tables: models and migrati
               #   Separate uv project. config/ (settings.py: Env via pydantic-settings, urls.py, views.py: /healthz, wsgi.py,
               #   errors.py: the one error body shape, the DRF exception handler, handler400..500),
               #   mart/ (models.py: the mart tables, migrations/, management/commands/ensure_schema.py),
+              #   pipeline/ (models.py: unmanaged, read-only models of pipeline tables: charger_state),
+              #   stations/ (GET /v1/stations/{stat_id}: urls.py, views.py, selectors.py, serializers.py, and the
+              #   rule modules occupancy.py and codes.py; no models),
               #   tests/ (pytest-django; conftest.py runs DB tests in a throwaway schema). No auth/admin apps yet.
 web/          # Next (TypeScript, App Router). Calls the API only; no business logic. Separate Node project (pnpm).
               #   Runs as a container on node A behind the `web` compose profile. Skeleton only: no screens yet.
@@ -285,8 +288,13 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
 - Images per runtime under `docker/`; image name = folder name (`eonje-collector`, `eonje-spark`, `eonje-ml`,
   `eonje-backend`, `eonje-web`).
   Same entrypoint for every task image: `python -m eonje.cli <job> --run-id <id> --run-after <iso8601>`. Airflow's image never contains eonje or Spark.
-  `eonje-backend` runs gunicorn on port 8000. Its compose service sits behind the `backend` profile and is not
-  started in production yet; the published image is used there only by the `backend-migrate` tool service, which
+  `eonje-backend` runs gunicorn on port 8000. Its compose service has no profile: the deploy script's final `up`
+  starts it and waits for its health check, and `make up` starts it on a dev PC too (build the image first, and
+  set `DJANGO_DEBUG=1` or a secret key in the env file). It is not public: the host port opens on `BACKEND_BIND`
+  only (the Tailscale address in production). Right after the pull the deploy script runs `manage.py check`
+  through the `backend` service, so a setting that cannot be parsed stops the deploy before anything is replaced.
+  A rollback to a sha whose compose file still has the `backend` profile leaves the backend running on the newer image.
+  The same image runs the `backend-migrate` tool service, which
   the deploy script runs after Alembic (`ensure_schema`, then `migrate`; design.md sections 8.3 and 9). So a merged
   model change alters the production schema: keep mart migrations compatible with the previous image. Its database
   address is `EONJE_DATABASE_URL`, the one setting it shares with the pipeline. The settings model hides input
@@ -333,7 +341,7 @@ make backend-check     # backend: ruff + mypy + manage.py check + makemigrations
                        # (tests need Postgres: make up first)
 make backend-test ARGS="tests/test_health.py"   # paths relative to backend/
 make backend-run       # Django dev server on 127.0.0.1:8000 (DJANGO_DEBUG=1)
-make backend-up        # backend container (compose profile `backend`); make backend-down removes it
+make backend-up        # restart only the backend container (make up starts it too); make backend-down removes it
 make web-install       # web/ dependencies from the lockfile (needs Node 26 and pnpm 12; no corepack in Node 26)
 make web-check         # web: ESLint + Prettier check + tsc + Vitest + next build — same as CI
 make web-test ARGS="tests/app/healthz.test.ts"   # paths relative to web/
