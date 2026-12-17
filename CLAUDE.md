@@ -108,11 +108,11 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   ORM query of the app and returns plain result objects. Rule modules (`stations/occupancy.py`, `stations/codes.py`)
   never touch the database or import Django models: they take a `Protocol`. `serializers.py` is the only place
   where a column name meets a response name; a serializer never queries and never computes. Response and query
-  parameter names are chosen for the API, not copied from columns. A query that sorts text a user will see names
-  its collation (`Collate(..., NAME_COLLATION)` in `stations/selectors.py`, `ko-x-icu`): the database default
-  (`en_US.utf8`) does not put Korean in dictionary order and took 1.7 s to sort 13,000 names. Writes will go in
-  `services.py` (none in phase 1). Apps are split by owner: `mart` (tables Django owns), `pipeline` (unmanaged,
-  read-only models of
+  parameter names are chosen for the API, not copied from columns. A query that sorts by a name a user will see
+  states its collation (`Collate(..., NAME_COLLATION)` in `stations/selectors.py`, `ko-x-icu`): the database
+  default (`en_US.utf8`) does not put Korean in dictionary order and took 1.7 s to sort 13,000 names. Sorting by
+  an ID (`charger_id`) only needs a stable order and keeps the default. Writes will go in `services.py` (none in
+  phase 1). Apps are split by owner: `mart` (tables Django owns), `pipeline` (unmanaged, read-only models of
   pipeline tables; change them only to follow `eonje/storage/postgres/models.py`), `stations` (the `/v1/stations`
   code, no models) (design.md section 9, "backend의 층").
 - **Only the serving process limits query time.** `DJANGO_DB_STATEMENT_TIMEOUT_MS` defaults to 0 (no limit) and
