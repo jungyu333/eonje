@@ -63,8 +63,9 @@ backend/      # Django + DRF. Owns the serving (mart) tables: models and migrati
               #   errors.py: the one error body shape, the DRF exception handler, handler400..500),
               #   mart/ (models.py: the mart tables, migrations/, management/commands/ensure_schema.py),
               #   pipeline/ (models.py: unmanaged, read-only models of pipeline tables: charger_state),
-              #   stations/ (GET /v1/stations/{stat_id}: urls.py, views.py, selectors.py, serializers.py, and the
-              #   rule modules occupancy.py and codes.py; no models),
+              #   stations/ (GET /v1/stations and /v1/stations/{stat_id}: urls.py, views.py, selectors.py,
+              #   serializers.py (responses, and the query serializer that maps parameter names to model
+              #   names), and the rule modules occupancy.py and codes.py; no models),
               #   tests/ (pytest-django; conftest.py runs DB tests in a throwaway schema). No auth/admin apps yet.
 web/          # Next (TypeScript, App Router). Calls the API only; no business logic. Separate Node project (pnpm).
               #   Runs as a container on node A behind the `web` compose profile. Skeleton only: no screens yet.

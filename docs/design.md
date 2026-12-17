@@ -1302,7 +1302,7 @@ REST로 만든다:
 주소:
 
 - `GET /v1/stations/{stat_id}` — 충전소 하나: 기본 정보, 충전기 목록과 마지막 상태, 점유 패턴. **만들었다** (2026.12.16, 아래 "상세 조회로 만든 것")
-- `GET /v1/stations?sigungu_code=&facility=&speed=&page=&page_size=` — 충전소 목록과 오늘의 점유 패턴. 규칙을 정했다 (2026.12.16, 아래 "충전소 목록의 규칙"). 지도 범위(`bbox`)와 검색(`q`)은 같은 주소에 나중에 더한다
+- `GET /v1/stations?sigungu_code=&facility=&speed=&page=&page_size=` — 충전소 목록과 오늘의 점유 패턴. 만들었다 (2026.12.17, 아래 "충전소 목록의 규칙"과 "목록 조회로 만든 것"). 지도 범위(`bbox`)와 검색(`q`)은 같은 주소에 나중에 더한다
 - `GET /v1/stations/{stat_id}/chargers/{charger_id}` — 충전기 한 대의 패턴 (FR-12). 나중
 - 초안의 `GET /v1/abnormal?zscode=&min_days=`(장기 비정상 충전기)와 `GET /v1/stats?by=kind|zscode|busi&dow=&hour=`(단면 통계)는 자원의 이름이 아니다. 만들 때 위 규칙으로 주소를 다시 정한다
 
@@ -1488,7 +1488,7 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 - 컨테이너 메모리는 117MiB였다 (`docker stats`, 요청 수십 번 뒤. 개발 PC 111.5MiB)
 - **보지 못한 것**: `occupancy.session_count`와 `occupancy.avg_session_seconds`의 운영 값 (확인 스크립트가 다른 이름으로 읽었다. 테스트는 본다). 동시 요청에서의 시간. 호스트 밖(Tailscale의 다른 기기)에서 부른 시간. 실행 계획
 
-**충전소 목록의 규칙 (2026.12.16 결정).** `GET /v1/stations`. 찾기 화면의 목록이 쓴다 (FR-01, FR-03. [web-design.md](./web-design.md) 7장 "충전소 한 줄"). 아직 만들지 않았다 (11장 6-2-2).
+**충전소 목록의 규칙 (2026.12.16 결정).** `GET /v1/stations`. 찾기 화면의 목록이 쓴다 (FR-01, FR-03. [web-design.md](./web-design.md) 7장 "충전소 한 줄"). 만들었다 (2026.12.17, 아래 "목록 조회로 만든 것").
 
 ```json
 {
@@ -1561,11 +1561,48 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 
 조회:
 
-- **페이지 하나에 쿼리는 다섯 번이다**: 수 세기, 충전소 한 페이지, 그 충전소들의 충전기 수(충전소와 종류로 묶어 센다), 집계 기간, 그 충전소들의 오늘 요일 집계 행(최대 100곳 × 24행). 충전소마다 묻지 않는다. 집계 기간이 없으면 집계 행을 읽지 않고, 빈 페이지는 충전기와 집계 행을 읽지 않는다. 테스트가 이 수를 고정한다
+- **페이지 하나에 쿼리는 다섯 번이다**: 수 세기, 충전소 한 페이지, 그 충전소들의 충전기 수(충전소와 종류로 묶어 센다), 집계 기간, 그 충전소들의 오늘 요일 집계 행(최대 100곳 × 24행). 충전소마다 묻지 않는다. 집계 기간이 없으면 집계 행을 읽지 않아 네 번이다. 줄이 없는 페이지(끝을 넘었거나 거른 결과가 없다)는 수 세기와 집계 기간, 두 번이다: 수를 세고 나면 끝을 넘은 것을 알므로 충전소도 읽지 않는다 (2026.12.17에 고쳤다. 처음에는 충전기와 집계 행만 건너뛴다고 적었다. 아래 "목록 조회로 만든 것"). 틀린 입력은 0번이다. 테스트가 이 수를 고정한다
 - 인덱스는 있는 것으로 된다 (모델을 바꾸지 않는다): `station`의 `zscode`와 `kind`, `charger`의 `(stat_id, charger_id)`, `agg_station_hourly`의 `(stat_id, dow, hour)`. `speed` 필터는 `charger`에 그런 행이 있는지를 묻는 하위 쿼리다. 실행 계획은 운영에서 본다
 - 층은 상세와 같다 ("backend의 층"). 입력을 읽고 이름을 옮기는 serializer, 쿼리와 조립은 `selectors.station_list`, 하루 띠를 만드는 규칙은 `occupancy.py`, 응답의 이름은 serializer
 - 상세와 같이 쿼리들이 한 시점을 보지 않는다 (12장). 04:00의 교체에 걸친 요청은 `count`와 줄, 기간과 집계 행이 서로 다른 날의 것일 수 있다. 다음 요청에서 바로잡힌다
 - **쿼리 시간 제한 5초는 이 조회를 운영에서 잰 뒤 정한다** (12장). 잴 것: 필터 없는 첫 페이지, 충전소가 가장 많은 시군구, `speed`, 마지막 페이지, `page_size=100`
+
+목록 조회로 만든 것 (2026.12.17. 개발 PC에서 확인했다. 운영에서는 머지 뒤에 본다):
+
+- **`GET /v1/stations`를 만들었다.** `occupancy.day_strip`(하루 띠), `selectors.station_list`(쿼리와 조립), `serializers.py`의 `StationListQuerySerializer`(입력)와 `StationListSerializer`(응답), `views.StationListView`, `urls.py`. 모델, 마이그레이션, Dockerfile, CI는 바뀌지 않았다. 테스트는 `tests/test_station_occupancy.py`와 `tests/test_station_selectors.py`에 더했고, `tests/test_station_list_query.py`(입력)와 `tests/test_station_list_api.py`(HTTP)를 새로 썼다. `make backend-check`는 테스트 431개로 통과한다
+- **이름을 옮기는 자리는 입력 serializer의 `source` 하나다**: `sigungu_code` → `zscodes`, `facility` → `kinds`. 검사한 값을 뷰가 `selectors.station_list`에 그대로 넘긴다. 오류의 `fields`에는 파라미터의 이름이 나온다
+- **쿼리 수는 정한 대로다** (테스트가 센다): 5번, 집계 기간이 없으면 4번, 줄이 없는 페이지는 2번, 틀린 입력은 0번
+- **끝을 넘은 페이지는 충전소도 읽지 않는다.** 규칙에 없던 것을 만들면서 넣었다. `page`에 상한이 없어 `page=10^30` 같은 값이 그대로 오는데, 그 값으로 `OFFSET`을 만들면 DB의 정수 범위를 넘어 `500`이 된다. 수를 먼저 세고 끝을 넘었으면 읽지 않게 해서 규칙대로 `200`에 빈 목록이 된다. `page`에 상한을 두지 않아도 된다
+- **`speed` 필터는 `EXISTS` 하위 쿼리다** (SQL을 찍어 봤다: `WHERE EXISTS(SELECT 1 FROM charger ... LIMIT 1)`). 조인이 아니라서 충전기가 여러 대인 충전소가 `count`와 줄에 한 번만 나온다
+- **충전기 수는 DB에서 충전소와 종류로 묶어 센다.** 한 페이지의 충전기 행을 읽어 오지 않는다. `speed`가 `NULL`인 충전기는 `total`에만 들어간다
+- **이름 없는 충전소를 맨 뒤에 두는 것은 `ORDER BY stat_nm ASC NULLS LAST, stat_id ASC`다.** 한글과 영문의 순서는 DB의 정렬 규칙이 정한다. 개발 PC의 DB에서는 영문 이름이 한글 뒤에 왔다. 운영 DB에서는 보지 않았다 (12장)
+- **집계가 없는 충전소의 `occupancy`는 `{"today": null}`이 아니라 `null`이다.** selector의 결과에는 `today`만 있어서, 응답 serializer가 `today`가 없을 때 객체 전체를 `null`로 낸다 (`DayOccupancySerializer.get_attribute`)
+- **`speed`의 오류 문장은 고정했다** (`Must be one of: fast, slow.`). DRF의 기본 문장은 받은 값을 응답에 그대로 되돌려 준다
+
+입력에서 규칙에 없어 정한 것 (2026.12.17):
+
+| 경우 | 동작 |
+|---|---|
+| 빈 값 (`?page=`, `?speed=`) | 주지 않은 것으로 본다. `facility`만이 아니라 모든 파라미터가 같다 |
+| `sigungu_code= 11110 ,,41135,` | 앞뒤 공백과 빈 조각을 버린다. 두 값이다 |
+| `sigungu_code=,` | 남는 값이 없어 거르지 않는다 |
+| `page=1.0`, 앞뒤에 공백이 있는 숫자 | 1로 받는다. DRF 정수 필드의 동작이고 막지 않았다 |
+| `page`의 숫자가 1,000자를 넘는다 | `400`이다. DRF 정수 필드의 한도다 |
+
+새 이미지의 컨테이너에서 본 것 (2026.12.17, 개발 PC, `curl`. 그 PC의 마트는 0행이다):
+
+| 요청 | 응답 |
+|---|---|
+| `GET /v1/stations` | 200. `count` 0, `period` `null`, 빈 `results` |
+| `GET /v1/stations?page=abc&speed=zz` | `400 invalid`. `fields`의 키는 `page`, `speed` |
+| `GET /v1/stations?sigungu_code=a%00b` (NUL) | `400 invalid` |
+| `GET /v1/stations?page_size=100&speed=fast&sigungu_code=11110` | 200. 빈 `results` |
+| `POST /v1/stations` | `405 method_not_allowed` |
+
+- 줄이 있는 응답은 테스트의 임시 스키마에 넣은 충전소 3곳으로 봤다 (테스트 클라이언트): 키가 규칙과 같고, `today`가 24개이며 주가 모자란 시간만 `null`이다. 끝에 `/`를 붙인 `/v1/stations/`는 JSON `404 not_found`이고, `OPTIONS`는 405, `HEAD`는 200이다. 상세 주소는 그대로 동작한다
+- 응답 크기: 충전소 3곳에서 934바이트였고 집계가 있는 한 줄이 약 370바이트다. `page_size=100`이면 40KB 안팎으로 본다 (계산값. 운영에서 잰다)
+- 컨테이너 메모리는 111.2MiB였다 (`docker stats`. 상세만 있던 때 111.5MiB)
+- **실제 충전소가 든 응답, 응답 시간, 실행 계획은 보지 못했다.** 운영에서 잰다 (12장)
 
 **웹은 Next** (2026.12.08 확정). 초안은 정적 SPA(React + Vite)였다. 충전소 상세 페이지는 계정 없이 누구나 보고, 들어오는 길이 검색과 링크 공유다. 그래서 공개 페이지는 서버에서 그려 내보낸다: 충전소마다 고유한 주소, 페이지별 제목·설명, 사이트맵, 링크 미리보기. 로그인 뒤의 계정 페이지는 브라우저에서 그려도 된다. Node 서버가 하나 늘어난다.
 
@@ -1656,10 +1693,10 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
          - 앞의 커밋 (2026.12.15): ① 규칙 문서 (9장 "조회 API의 규칙", "backend의 층") ② `pipeline` 앱과 `charger_state` 읽기 전용 모델 ③ `stations` 앱의 규칙 모듈 (`codes.py`, `occupancy.py`)과 테스트
          - 뒤의 커밋 (2026.12.16): ④ 조회와 응답 (`selectors.py`, `serializers.py`, `views.py`, `urls.py`, `config/urls.py`의 `/v1/`, `DATETIME_FORMAT`, `codes.connector_label`) ⑤ 운영에 띄우기 (compose의 프로필 `backend` 빼기, 배포의 설정 확인) ⑥ 문서
          - 운영 노드의 설정 파일에는 `BACKEND_BIND`와 `DJANGO_ALLOWED_HOSTS`를 이미 넣었다 (2026.12.15. `AIRFLOW_BIND`와 같은 Tailscale 주소). 머지할 때 노드에서 손댄 것이 없다. 값은 맞았다: 배포의 설정 확인을 통과했고 띄운 뒤 Tailscale 주소로 부른 요청이 200이었다
-      2. 충전소 목록 (`GET /v1/stations`). **규칙을 정했다 (2026.12.16, 9장 "충전소 목록의 규칙"). 코드는 아직 없다.** 브랜치 `feat/station-list-api`
-         - ① 규칙 문서 (9장, 이 항목) — 끝
+      2. 충전소 목록 (`GET /v1/stations`). **코드는 끝났다 (2026.12.17, 브랜치 `feat/station-list-api`. 9장 "목록 조회로 만든 것")**. 머지 뒤 운영에서 잴 것은 12장에 있다
+         - ① 규칙 문서 (9장, 이 항목)
          - ② 규칙 모듈: `stations/occupancy.py`에 하루 띠(한 요일의 집계 행 → 24개의 값, 부족과 빠진 시간은 `null`). DB를 쓰지 않는다. 테스트는 `tests/test_station_occupancy.py`에 더한다
-         - ③ 조회와 응답: 입력을 읽는 serializer(이름 옮기기, `400`), `selectors.station_list`(다섯 쿼리, 조립), 응답 serializer, `views.py`, `urls.py`. 테스트는 `tests/test_station_selectors.py`(DB: 거르기, 순서, 페이지, 쿼리 수)와 `tests/test_station_list_api.py`(HTTP: 모양, 이름, `400`, `405`)
+         - ③ 조회와 응답: 입력을 읽는 serializer(이름 옮기기, `400`), `selectors.station_list`(다섯 쿼리, 조립), 응답 serializer, `views.py`, `urls.py`. 커밋은 셋으로 나눴다 (selector, 입력 serializer, 응답과 주소). 테스트는 `tests/test_station_selectors.py`(DB: 거르기, 순서, 페이지, 쿼리 수), `tests/test_station_list_query.py`(입력: 기본값, 이름 옮기기, 틀린 값), `tests/test_station_list_api.py`(HTTP: 모양, 이름, `400`, `405`)
          - ④ 문서: 만든 것과 개발 PC에서 본 것, `CLAUDE.md`, `README.md`
          - 모델과 마이그레이션, Dockerfile, CI는 바뀌지 않는다 (새 앱과 새 인덱스가 없다). 머지하면 backend 이미지가 다시 배포된다
          - 머지 뒤 운영에서 조회 시간을 재고 (9장 "조회"의 마지막 줄) 5초 제한을 정한다. 그 다음이 디자인 검토다 (7-2)
@@ -1726,6 +1763,9 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 - 충전기 상태가 "언제 기준"인가: API는 충전기가 마지막으로 보고된 시각(`charger_state.observed_at`)을 준다 (9장). 조용한 충전기는 이 시각이 몇 시간 전이지만 실제로는 변환이 따라온 시각까지 확인된 상태다. 운영에서 본 예: 21:31에 부른 응답에서 한 충전기의 `observed_at`이 그날 03:11(마스터 수집)이었다. 18시간 동안 상태가 바뀌지 않은 것이다 (9장 "운영 첫 기동"). 화면의 "N분 전 기준"(FR-09)을 어느 시각으로 쓸지, 변환 워터마크를 응답에 더할지는 화면 PR에서 정한다
 - 코드표가 두 곳에 생길 수 있다: 조회 API가 상태와 시설의 뜻을 `backend/` 안의 표로 붙인다 (9장). `eonje/codes/`가 채워지면 같은 표가 둘이 된다. 그때 마트의 참조 테이블 하나로 모을지 정한다. 커넥터(`chger_type`)의 뜻은 아직 어디에도 없다
 - backend의 읽기 전용 모델이 실제 테이블과 맞는지 확인하는 수단이 없다: `pipeline.ChargerState`와 `eonje/storage/postgres/models.py`의 `charger_state`는 서로 import하지 않아 한 테스트에서 비교하지 못한다. 어긋나면 운영의 조회가 실패해서 드러난다 (9장). 읽는 파이프라인 테이블이 둘 이상이 되면 CI에서 두 쪽의 마이그레이션을 한 DB에 적용하고 읽어 보는 검사를 둔다
+- 목록 조회의 운영 확인: 개발 PC에는 마트 데이터가 없어 실제 충전소가 든 응답을 보지 못했다 (9장 "목록 조회로 만든 것"). 머지 뒤 운영에서 잴 것: 필터 없는 첫 페이지, 충전소가 가장 많은 시군구, `speed`, 마지막 페이지, `page_size=100`의 응답 시간과 크기. 실행 계획도 본다: `speed`의 `EXISTS`와 100곳의 `IN`이 인덱스를 타는지. 잰 값으로 5초 제한을 정한다 (위 항목)
+- 목록의 이름 순서: DB의 정렬 규칙을 따른다. 개발 PC의 DB에서는 영문 이름이 한글 뒤에 왔다. 운영 DB의 규칙과 실제 순서(숫자나 기호로 시작하는 이름이 어디에 오는지)는 보지 않았다. 디자인 검토에서 실제 목록을 볼 때 함께 본다
+- 목록의 `page=1.0`을 받는다: DRF 정수 필드가 `1.0`과 앞뒤 공백을 정수로 읽는다 (9장). 부르는 쪽이 이 서비스의 웹뿐이라 그대로 두었다. 엄격하게 막을 이유가 생기면 고친다
 - 목록 API에 넣지 않은 것 (9장 "충전소 목록의 규칙"): 지도 범위(`bbox`), 검색(`q`, FR-02), 출력 필터, 정렬(`sort`). 같은 주소에 파라미터로 더한다. 지도는 응답의 모양(페이지 없음, 가벼운 줄, 개수의 상한)도 따로 정해야 한다
 - 목록에서 `speed`로 걸러도 하루 띠는 충전소 전체의 패턴이다: 충전소의 집계가 급속과 완속을 나누지 않는다. 급속을 고른 사람에게 완속이 섞인 띠를 보여 주는 것이 문제인지는 실제 데이터로 본다 (완속은 밤에, 급속은 낮에 찬다. 6장). 고치려면 FR-13의 종류별 집계가 필요하다
 - 목록의 이름순이 한글에서 어떻게 나오는지: 운영 DB의 정렬 규칙을 보지 않았다. 만든 뒤 운영에서 본다
