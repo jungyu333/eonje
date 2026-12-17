@@ -1,8 +1,8 @@
 """충전소 응답의 모양과 입력의 이름. 컬럼 이름이 API의 이름과 만나는 유일한 자리다.
 
-응답: selector가 만든 결과 객체(selectors.StationDetail)를 받아 값을 옮기기만 한다. DB를 읽지 않고
-계산하지 않는다. 없는 값은 필드를 빼지 않고 null로 준다. 필드를 더하는 것은 같은 버전에서
-하고, 지우거나 뜻을 바꾸지 않는다 (design.md 9장 "조회 API의 규칙").
+응답: selector가 만든 결과 객체(selectors.StationDetail, StationPage)를 받아 값을 옮기기만 한다.
+DB를 읽지 않고 계산하지 않는다. 없는 값은 필드를 빼지 않고 null로 준다. 필드를 더하는 것은 같은
+버전에서 하고, 지우거나 뜻을 바꾸지 않는다 (design.md 9장 "조회 API의 규칙").
 
 입력: 쿼리 파라미터를 읽어 값을 검사하고 selector의 인자 이름으로 옮긴다
 (StationListQuerySerializer. design.md 9장 "충전소 목록의 규칙").
@@ -129,6 +129,48 @@ class StationDetailSerializer(_ReadOnlySerializer):
     chargers = ChargerSerializer(many=True)
     now = SlotSerializer()
     occupancy = OccupancySerializer()
+
+
+class StationRowFacilitySerializer(_ReadOnlySerializer):
+    """목록의 시설. 상세와 달리 detail_code가 없다."""
+
+    code = serializers.CharField(source="station.kind")
+    label = serializers.CharField(source="facility_label")  # type: ignore[assignment]
+
+
+class DayOccupancySerializer(_ReadOnlySerializer):
+    """목록 한 줄의 점유. 집계가 없는 충전소는 객체가 아니라 null이다."""
+
+    today = serializers.ListField(child=serializers.FloatField(allow_null=True))
+
+    def get_attribute(self, instance: Any) -> Any:
+        # DRF는 여기서 None을 받으면 필드를 null로 내보낸다. today만 null인 객체가 되지 않게 한다
+        return None if instance.today is None else instance
+
+
+class StationRowSerializer(_ReadOnlySerializer):
+    """목록의 한 줄. 이름은 상세와 같다: 한 필드가 두 주소에서 다른 이름을 갖지 않는다."""
+
+    id = serializers.CharField(source="station.stat_id")
+    name = serializers.CharField(source="station.stat_nm")
+    address = serializers.CharField(source="station.addr")
+    lat = serializers.FloatField(source="station.lat")
+    lng = serializers.FloatField(source="station.lng")
+    sigungu_code = serializers.CharField(source="station.zscode")
+    facility = StationRowFacilitySerializer(source="*")
+    charger_count = ChargerCountSerializer()
+    occupancy = DayOccupancySerializer(source="*")
+
+
+class StationListSerializer(_ReadOnlySerializer):
+    """GET /v1/stations의 본문. 집계를 돌린 적이 없으면 period는 null이다."""
+
+    count = serializers.IntegerField()
+    page = serializers.IntegerField()
+    page_size = serializers.IntegerField()
+    now = SlotSerializer()
+    period = PeriodSerializer()
+    results = StationRowSerializer(source="stations", many=True)
 
 
 class CommaSeparatedField(serializers.Field[list[str], str, str, Any]):

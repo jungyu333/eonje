@@ -2,8 +2,9 @@
 
 from django.urls import URLPattern, path
 
-from stations.views import StationDetailView
+from stations.views import StationDetailView, StationListView
 
 urlpatterns: list[URLPattern] = [
+    path("stations", StationListView.as_view(), name="station-list"),
     path("stations/<str:stat_id>", StationDetailView.as_view(), name="station-detail"),
 ]
