@@ -13,10 +13,16 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from django.db.models import Count, Exists, F, OuterRef
+from django.db.models.functions import Collate
 
 from mart.models import AggPeriod, AggStationHourly, Charger, Station
 from pipeline.models import ChargerState
 from stations import codes, occupancy
+
+# 이름을 비교하는 정렬 규칙. DB의 기본 규칙(en_US.utf8)은 한글을 가나다순으로 놓지 않고
+# 1만 3천 행의 정렬에 1.7초가 걸린다. 순서는 기호, 숫자, 한글, 영문이다
+# (design.md 9장 "목록 조회의 운영 측정")
+NAME_COLLATION = "ko-x-icu"
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,7 +213,9 @@ def station_list(
     page_size: int = 20,
     now: datetime,
 ) -> StationPage:
-    """거른 충전소의 한 페이지. 이름, 그다음 stat_id 순서다. 이름이 없는 충전소는 맨 뒤다.
+    """거른 충전소의 한 페이지. 이름(한국어 정렬 규칙), 그다음 stat_id 순서다.
+
+    이름이 없는 충전소는 맨 뒤다.
 
     쿼리는 다섯 번이다: 수 세기, 충전소 한 페이지, 그 충전소들의 충전기 수, 집계 기간, 그 충전소들의
     오늘 요일 집계 행. 집계 기간이 없으면 집계 행을 읽지 않는다. 줄이 없는 페이지(끝을 넘었거나
@@ -234,7 +242,7 @@ def station_list(
     # 끝을 넘은 페이지는 읽지 않는다. 아주 큰 page가 DB의 정수 범위를 넘는 OFFSET이 되는 것도 막는다
     stations = (
         list(
-            matched.order_by(F("stat_nm").asc(nulls_last=True), "stat_id")[
+            matched.order_by(Collate(F("stat_nm"), NAME_COLLATION).asc(nulls_last=True), "stat_id")[
                 offset : offset + page_size
             ]
         )
