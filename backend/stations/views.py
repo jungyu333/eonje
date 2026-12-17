@@ -7,7 +7,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from stations import selectors
-from stations.serializers import StationDetailSerializer
+from stations.serializers import (
+    StationDetailSerializer,
+    StationListQuerySerializer,
+    StationListSerializer,
+)
 
 
 class StationDetailView(APIView):
@@ -22,3 +26,16 @@ class StationDetailView(APIView):
             # 서빙하지 않는 지역의 충전소도 마트에 없으므로 같은 답이다
             raise NotFound("Station not found.", code="station_not_found")
         return Response(StationDetailSerializer(detail).data)
+
+
+class StationListView(APIView):
+    """GET /v1/stations. 거른 충전소의 한 페이지와 오늘 요일의 점유 패턴."""
+
+    http_method_names = ["get", "head"]
+
+    def get(self, request: Request) -> Response:
+        query = StationListQuerySerializer(data=request.query_params)
+        # 틀린 값은 여기서 400 invalid로 끝난다. fields의 키는 파라미터의 이름이다
+        query.is_valid(raise_exception=True)
+        page = selectors.station_list(**query.validated_data, now=timezone.now())
+        return Response(StationListSerializer(page).data)

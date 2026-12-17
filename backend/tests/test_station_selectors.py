@@ -9,7 +9,15 @@ from mart.models import AggPeriod, AggStationHourly, Charger, Station
 from pipeline.models import ChargerState
 from stations.codes import StatusGroup
 from stations.occupancy import SessionSummary, Slot
-from stations.selectors import ChargerCount, OutputRange, _assemble, station_detail
+from stations.selectors import (
+    ChargerCount,
+    OutputRange,
+    StationPage,
+    _assemble,
+    _station_row,
+    station_detail,
+    station_list,
+)
 
 STAT_ID = "ME000001"
 OTHER_STAT_ID = "ME000002"
@@ -494,3 +502,616 @@ def test_chargers_states_and_rows_of_another_station_are_not_mixed_in() -> None:
     assert status.status_code == "2"
     assert detail.occupancy is not None
     assert detail.occupancy.sessions == SessionSummary(session_count=1, avg_session_seconds=600)
+
+
+# --- _station_row (no DB, unsaved model objects) ---
+
+
+def test_counts_by_speed_give_total_fast_and_slow() -> None:
+    # GIVEN 2 fast, 3 slow and 1 charger of unknown speed
+    chargers_by_speed: dict[str | None, int] = {
+        Charger.Speed.FAST: 2,
+        Charger.Speed.SLOW: 3,
+        None: 1,
+    }
+
+    # WHEN the row is assembled
+    row = _station_row(_station(), chargers_by_speed, [], None, dow=2)
+
+    # THEN the unknown one counts only in the total
+    assert row.charger_count == ChargerCount(total=6, fast=2, slow=3)
+
+
+def test_empty_counts_give_all_zero() -> None:
+    # GIVEN no charger counts
+    # WHEN the row is assembled
+    row = _station_row(_station(), {}, [], _period(), dow=2)
+
+    # THEN every count is zero
+    assert row.charger_count == ChargerCount(total=0, fast=0, slow=0)
+
+
+def test_row_without_a_period_has_no_today_even_with_rows() -> None:
+    # GIVEN aggregate rows for today but no aggregation period
+    rows = [_row(2, 0), _row(2, 1)]
+
+    # WHEN the row is assembled
+    row = _station_row(_station(), {}, rows, None, dow=2)
+
+    # THEN there is no day strip
+    assert row.today is None
+
+
+def test_row_without_aggregate_rows_has_no_today_even_with_a_period() -> None:
+    # GIVEN an aggregation period but no rows for this station
+    # WHEN the row is assembled
+    row = _station_row(_station(), {}, [], _period(), dow=2)
+
+    # THEN there is no day strip
+    assert row.today is None
+
+
+# --- station_list (DB) ---
+
+ZSCODE = "11110"
+OTHER_ZSCODE = "11140"
+# 2026-12-15 is a Tuesday. 15:30 UTC is Wednesday 00:30 KST
+NOW_WEDNESDAY_KST = datetime(2026, 12, 15, 15, 30, tzinfo=UTC)
+
+
+def _sid(n: int) -> str:
+    return f"ME{n:06d}"
+
+
+def _save_listed(
+    stat_id: str, name: str | None = "S", *, zscode: str = ZSCODE, kind: str | None = "H0"
+) -> None:
+    _station(stat_id=stat_id, stat_nm=name, zscode=zscode, kind=kind).save()
+
+
+def _ids(page: StationPage) -> list[str]:
+    return [row.station.stat_id for row in page.stations]
+
+
+@pytest.mark.django_db
+def test_no_filter_lists_every_station_in_the_mart() -> None:
+    # GIVEN three stations in different districts and facilities
+    _save_listed(_sid(1), "A", zscode=ZSCODE, kind="H0")
+    _save_listed(_sid(2), "B", zscode=OTHER_ZSCODE, kind="A0")
+    _save_listed(_sid(3), "C", zscode="11170", kind=None)
+
+    # WHEN the list is read without filters
+    page = station_list(now=NOW)
+
+    # THEN all of them are there
+    assert page.count == 3
+    assert _ids(page) == [_sid(1), _sid(2), _sid(3)]
+
+
+@pytest.mark.django_db
+def test_two_zscodes_list_stations_in_either_district() -> None:
+    # GIVEN stations in three districts
+    _save_listed(_sid(1), "A", zscode=ZSCODE)
+    _save_listed(_sid(2), "B", zscode=OTHER_ZSCODE)
+    _save_listed(_sid(3), "C", zscode="11170")
+
+    # WHEN the list is filtered by two of the districts
+    page = station_list(zscodes=[ZSCODE, OTHER_ZSCODE], now=NOW)
+
+    # THEN the stations in either one are listed
+    assert page.count == 2
+    assert _ids(page) == [_sid(1), _sid(2)]
+
+
+@pytest.mark.django_db
+def test_two_kinds_list_stations_of_either_facility() -> None:
+    # GIVEN stations of three facility kinds
+    _save_listed(_sid(1), "A", kind="H0")
+    _save_listed(_sid(2), "B", kind="A0")
+    _save_listed(_sid(3), "C", kind="B0")
+
+    # WHEN the list is filtered by two of the kinds
+    page = station_list(kinds=["H0", "A0"], now=NOW)
+
+    # THEN the stations of either kind are listed
+    assert page.count == 2
+    assert _ids(page) == [_sid(1), _sid(2)]
+
+
+@pytest.mark.django_db
+def test_zscodes_and_kinds_together_list_only_stations_matching_both() -> None:
+    # GIVEN stations that match the district, the kind, or both
+    _save_listed(_sid(1), "A", zscode=ZSCODE, kind="H0")
+    _save_listed(_sid(2), "B", zscode=ZSCODE, kind="A0")
+    _save_listed(_sid(3), "C", zscode=OTHER_ZSCODE, kind="H0")
+
+    # WHEN the list is filtered by both
+    page = station_list(zscodes=[ZSCODE], kinds=["H0"], now=NOW)
+
+    # THEN only the station matching both is listed
+    assert page.count == 1
+    assert _ids(page) == [_sid(1)]
+
+
+@pytest.mark.django_db
+def test_unknown_zscode_is_not_an_error_but_an_empty_list() -> None:
+    # GIVEN a station in a known district
+    _save_listed(_sid(1), "A", zscode=ZSCODE)
+
+    # WHEN the list is filtered by a district code no station has
+    page = station_list(zscodes=["99999"], now=NOW)
+
+    # THEN nothing is listed
+    assert page.count == 0
+    assert page.stations == []
+
+
+@pytest.mark.django_db
+def test_speed_fast_lists_only_stations_with_a_fast_charger() -> None:
+    # GIVEN a station with a fast charger, one with only slow ones and one with none
+    _save_listed(_sid(1), "A")
+    _save_listed(_sid(2), "B")
+    _save_listed(_sid(3), "C")
+    _save_charger("01", _sid(1), speed=Charger.Speed.FAST)
+    _save_charger("02", _sid(1), speed=Charger.Speed.SLOW)
+    _save_charger("01", _sid(2), speed=Charger.Speed.SLOW)
+
+    # WHEN the list is filtered by fast
+    page = station_list(speed=Charger.Speed.FAST, now=NOW)
+
+    # THEN only the station with a fast charger is listed
+    assert page.count == 1
+    assert _ids(page) == [_sid(1)]
+
+
+@pytest.mark.django_db
+def test_station_whose_only_fast_charger_is_deleted_is_left_out_of_speed_fast() -> None:
+    # GIVEN a station whose fast charger is marked deleted and whose slow one is not
+    _save_listed(_sid(1), "A")
+    _save_charger("01", _sid(1), speed=Charger.Speed.FAST, del_yn="Y")
+    _save_charger("02", _sid(1), speed=Charger.Speed.SLOW, del_yn="N")
+
+    # WHEN the list is filtered by fast
+    page = station_list(speed=Charger.Speed.FAST, now=NOW)
+
+    # THEN the station is not listed
+    assert page.count == 0
+    assert page.stations == []
+
+
+@pytest.mark.django_db
+def test_fast_charger_with_null_del_yn_counts_for_speed_fast() -> None:
+    # GIVEN a station whose only fast charger has no deletion mark at all
+    _save_listed(_sid(1), "A")
+    _save_charger("01", _sid(1), speed=Charger.Speed.FAST, del_yn=None)
+
+    # WHEN the list is filtered by fast
+    page = station_list(speed=Charger.Speed.FAST, now=NOW)
+
+    # THEN the station is listed
+    assert page.count == 1
+    assert _ids(page) == [_sid(1)]
+
+
+@pytest.mark.django_db
+def test_station_with_many_fast_chargers_appears_once_under_speed() -> None:
+    # GIVEN a station with three fast chargers and another with one
+    _save_listed(_sid(1), "A")
+    _save_listed(_sid(2), "B")
+    for charger_id in ["01", "02", "03"]:
+        _save_charger(charger_id, _sid(1), speed=Charger.Speed.FAST)
+    _save_charger("01", _sid(2), speed=Charger.Speed.FAST)
+
+    # WHEN the list is filtered by fast
+    page = station_list(speed=Charger.Speed.FAST, now=NOW)
+
+    # THEN each station is counted and listed once
+    assert page.count == 2
+    assert _ids(page) == [_sid(1), _sid(2)]
+
+
+@pytest.mark.django_db
+def test_speed_and_zscodes_together_list_only_stations_matching_both() -> None:
+    # GIVEN fast stations in two districts and a slow one in the chosen district
+    _save_listed(_sid(1), "A", zscode=ZSCODE)
+    _save_listed(_sid(2), "B", zscode=OTHER_ZSCODE)
+    _save_listed(_sid(3), "C", zscode=ZSCODE)
+    _save_charger("01", _sid(1), speed=Charger.Speed.FAST)
+    _save_charger("01", _sid(2), speed=Charger.Speed.FAST)
+    _save_charger("01", _sid(3), speed=Charger.Speed.SLOW)
+
+    # WHEN the list is filtered by fast and the district
+    page = station_list(speed=Charger.Speed.FAST, zscodes=[ZSCODE], now=NOW)
+
+    # THEN only the fast station in that district is listed
+    assert page.count == 1
+    assert _ids(page) == [_sid(1)]
+
+
+@pytest.mark.django_db
+def test_order_is_by_name_then_stat_id() -> None:
+    # GIVEN stations inserted out of order, two of them with the same name
+    _save_listed(_sid(4), "B")
+    _save_listed(_sid(3), "A")
+    _save_listed(_sid(1), "C")
+    _save_listed(_sid(2), "A")
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN they are sorted by name, and the tie by stat_id
+    assert _ids(page) == [_sid(2), _sid(3), _sid(4), _sid(1)]
+
+
+@pytest.mark.django_db
+def test_stations_without_a_name_come_last() -> None:
+    # GIVEN a nameless station with the smallest stat_id and two named ones
+    _save_listed(_sid(1), None)
+    _save_listed(_sid(2), "B")
+    _save_listed(_sid(3), "A")
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN the nameless one is last
+    assert _ids(page) == [_sid(3), _sid(2), _sid(1)]
+
+
+def _save_five_named_a_to_e() -> list[str]:
+    for n, name in enumerate("ABCDE", start=1):
+        _save_listed(_sid(n), name)
+    return [_sid(n) for n in range(1, 6)]
+
+
+@pytest.mark.django_db
+def test_page_two_of_size_two_is_the_third_and_fourth_rows() -> None:
+    # GIVEN five stations named A to E
+    ordered = _save_five_named_a_to_e()
+
+    # WHEN page 2 of size 2 is read
+    page = station_list(page=2, page_size=2, now=NOW)
+
+    # THEN it holds the third and fourth stations
+    assert _ids(page) == ordered[2:4]
+
+
+@pytest.mark.django_db
+def test_consecutive_pages_neither_overlap_nor_skip_rows() -> None:
+    # GIVEN five stations named A to E
+    ordered = _save_five_named_a_to_e()
+
+    # WHEN pages 1, 2 and 3 of size 2 are read
+    pages = [station_list(page=n, page_size=2, now=NOW) for n in (1, 2, 3)]
+
+    # THEN together they list every station once, in order
+    assert [sid for page in pages for sid in _ids(page)] == ordered
+
+
+@pytest.mark.django_db
+def test_count_is_the_filtered_total_on_every_page() -> None:
+    # GIVEN five H0 stations and one A0 station
+    _save_five_named_a_to_e()
+    _save_listed(_sid(6), "F", kind="A0")
+
+    # WHEN each page of the H0 filter is read
+    counts = [station_list(kinds=["H0"], page=n, page_size=2, now=NOW).count for n in (1, 2, 3)]
+
+    # THEN every page reports the filtered total
+    assert counts == [5, 5, 5]
+
+
+@pytest.mark.django_db
+def test_page_past_the_end_is_empty_and_keeps_the_count() -> None:
+    # GIVEN five stations
+    _save_five_named_a_to_e()
+
+    # WHEN a page past the last one is read
+    page = station_list(page=4, page_size=2, now=NOW)
+
+    # THEN it is empty and the count is unchanged
+    assert page.stations == []
+    assert page.count == 5
+
+
+@pytest.mark.django_db
+def test_huge_page_number_is_an_empty_page_without_an_error() -> None:
+    # GIVEN five stations
+    _save_five_named_a_to_e()
+
+    # WHEN a page far beyond any database integer is read
+    page = station_list(page=10**30, page_size=100, now=NOW)
+
+    # THEN it is empty, not an error
+    assert page.stations == []
+    assert page.count == 5
+
+
+@pytest.mark.django_db
+def test_page_and_page_size_are_returned_as_given() -> None:
+    # GIVEN five stations
+    _save_five_named_a_to_e()
+
+    # WHEN page 3 of size 2 is read
+    page = station_list(page=3, page_size=2, now=NOW)
+
+    # THEN the result echoes both
+    assert (page.page, page.page_size) == (3, 2)
+
+
+@pytest.mark.django_db
+def test_charger_count_leaves_out_deleted_chargers() -> None:
+    # GIVEN chargers with del_yn Y, N and NULL
+    _save_listed(_sid(1), "A")
+    _save_charger("01", _sid(1), del_yn="Y", speed=Charger.Speed.FAST)
+    _save_charger("02", _sid(1), del_yn="N", speed=Charger.Speed.FAST)
+    _save_charger("03", _sid(1), del_yn=None, speed=Charger.Speed.SLOW)
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN the Y charger is not counted
+    assert page.stations[0].charger_count == ChargerCount(total=2, fast=1, slow=1)
+
+
+@pytest.mark.django_db
+def test_charger_of_unknown_speed_counts_only_in_the_total() -> None:
+    # GIVEN a fast charger and one of unknown speed
+    _save_listed(_sid(1), "A")
+    _save_charger("01", _sid(1), speed=Charger.Speed.FAST)
+    _save_charger("02", _sid(1), speed=None)
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN the unknown one is in the total only
+    assert page.stations[0].charger_count == ChargerCount(total=2, fast=1, slow=0)
+
+
+@pytest.mark.django_db
+def test_station_without_chargers_is_listed_with_zero_counts() -> None:
+    # GIVEN a station with no chargers next to one with a charger
+    _save_listed(_sid(1), "A")
+    _save_listed(_sid(2), "B")
+    _save_charger("01", _sid(2))
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN the chargerless station is listed and every count is zero
+    assert _ids(page) == [_sid(1), _sid(2)]
+    assert page.stations[0].charger_count == ChargerCount(total=0, fast=0, slow=0)
+
+
+@pytest.mark.django_db
+def test_speed_filter_keeps_the_whole_station_charger_count() -> None:
+    # GIVEN a station with one fast and two slow chargers
+    _save_listed(_sid(1), "A")
+    _save_charger("01", _sid(1), speed=Charger.Speed.FAST)
+    _save_charger("02", _sid(1), speed=Charger.Speed.SLOW)
+    _save_charger("03", _sid(1), speed=Charger.Speed.SLOW)
+
+    # WHEN the list is filtered by fast
+    page = station_list(speed=Charger.Speed.FAST, now=NOW)
+
+    # THEN its count still includes the slow chargers
+    assert page.stations[0].charger_count == ChargerCount(total=3, fast=1, slow=2)
+
+
+@pytest.mark.django_db
+def test_today_is_the_24_hours_of_nows_kst_weekday() -> None:
+    # GIVEN a period, a Tuesday 5h row at 50% and a Monday 5h row at 25% (NOW is Tuesday KST)
+    _save_listed(_sid(1), "A")
+    _period().save()
+    _save_row(2, 5, _sid(1), occupied_seconds=1800, observable_seconds=3600)
+    _save_row(1, 5, _sid(1), occupied_seconds=900, observable_seconds=3600)
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN today has 24 hours from Tuesday: 5h is 0.5 and the hours without rows are None
+    today = page.stations[0].today
+    assert today is not None
+    assert len(today) == 24
+    assert today[5] == 0.5
+    assert [rate for hour, rate in enumerate(today) if hour != 5] == [None] * 23
+
+
+@pytest.mark.django_db
+def test_station_with_rows_only_for_other_weekdays_has_no_today() -> None:
+    # GIVEN a period and a station whose rows are all for Wednesday (NOW is Tuesday KST)
+    _save_listed(_sid(1), "A")
+    _period().save()
+    _save_row(3, 0, _sid(1))
+    _save_row(3, 1, _sid(1))
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN it has no day strip
+    assert page.stations[0].today is None
+
+
+@pytest.mark.django_db
+def test_tuesday_1530_utc_uses_the_wednesday_rows() -> None:
+    # GIVEN a Tuesday 0h row at 25% and a Wednesday 0h row at 50%
+    _save_listed(_sid(1), "A")
+    _period().save()
+    _save_row(2, 0, _sid(1), occupied_seconds=900, observable_seconds=3600)
+    _save_row(3, 0, _sid(1), occupied_seconds=1800, observable_seconds=3600)
+
+    # WHEN the list is read at Tuesday 15:30 UTC, which is Wednesday 00:30 KST
+    page = station_list(now=NOW_WEDNESDAY_KST)
+
+    # THEN the strip comes from Wednesday
+    today = page.stations[0].today
+    assert today is not None
+    assert today[0] == 0.5
+
+
+@pytest.mark.django_db
+def test_station_without_aggregate_rows_has_no_today_and_stays_listed() -> None:
+    # GIVEN a period, one station with a row for today and one with no rows
+    _save_listed(_sid(1), "A")
+    _save_listed(_sid(2), "B")
+    _period().save()
+    _save_row(2, 0, _sid(2))
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN the station without rows is listed with no day strip
+    assert _ids(page) == [_sid(1), _sid(2)]
+    assert page.stations[0].today is None
+    assert page.stations[1].today is not None
+
+
+@pytest.mark.django_db
+def test_without_a_period_the_page_has_no_period_and_no_row_has_today() -> None:
+    # GIVEN two stations with rows for today but an empty agg_period
+    _save_listed(_sid(1), "A")
+    _save_listed(_sid(2), "B")
+    _save_row(2, 0, _sid(1))
+    _save_row(2, 0, _sid(2))
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN there is no period and every day strip is None
+    assert page.period is None
+    assert [row.today for row in page.stations] == [None, None]
+
+
+@pytest.mark.parametrize(("min_weeks", "rate"), [(2, None), (1, 0.5)], ids=["min-2", "min-1"])
+@pytest.mark.django_db
+def test_insufficiency_in_today_uses_the_periods_min_observable_weeks(
+    min_weeks: int, rate: float | None
+) -> None:
+    # GIVEN a Tuesday 0h row at 50% observable for one week, and a period with the given threshold
+    _save_listed(_sid(1), "A")
+    _period(min_observable_weeks=min_weeks).save()
+    _save_row(2, 0, _sid(1), occupied_seconds=1800, observable_seconds=3600, observable_weeks=1)
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN the hour is None only when the threshold is above one week
+    today = page.stations[0].today
+    assert today is not None
+    assert today[0] == rate
+
+
+@pytest.mark.django_db
+def test_facility_label_names_known_codes_and_is_none_for_unknown_or_null() -> None:
+    # GIVEN stations with a known, an unknown and a missing facility code
+    _save_listed(_sid(1), "A", kind="H0")
+    _save_listed(_sid(2), "B", kind="Z9")
+    _save_listed(_sid(3), "C", kind=None)
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN only the known code has a name
+    assert [row.facility_label for row in page.stations] == ["공동주택", None, None]
+
+
+@pytest.mark.django_db
+def test_now_is_the_kst_slot_of_the_request_time() -> None:
+    # GIVEN Tuesday 11:30 UTC, which is Tuesday 20:30 KST
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN the current slot is Tuesday (dow 2), hour 20
+    assert page.now == Slot(dow=2, hour=20)
+
+
+@pytest.mark.django_db
+def test_page_with_rows_is_read_in_five_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN a station with a charger, a period and a row for today
+    _save_listed(_sid(1), "A")
+    _save_charger("01", _sid(1))
+    _period().save()
+    _save_row(2, 0, _sid(1))
+
+    # WHEN the list is read
+    with django_assert_num_queries(5):
+        page = station_list(now=NOW)
+
+    # THEN the row is complete
+    assert page.stations[0].today is not None
+
+
+@pytest.mark.django_db
+def test_page_of_100_rows_is_still_read_in_five_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN 100 stations, each with two chargers and a row for today, and a period
+    ids = [_sid(n) for n in range(1, 101)]
+    Station.objects.bulk_create(
+        [_station(stat_id=sid, stat_nm=f"S{n:03d}") for n, sid in enumerate(ids)]
+    )
+    Charger.objects.bulk_create(
+        [_charger(cid, station_id=sid) for sid in ids for cid in ("01", "02")]
+    )
+    AggStationHourly.objects.bulk_create([_row(2, 0, station_id=sid) for sid in ids])
+    _period().save()
+
+    # WHEN a page of 100 is read
+    with django_assert_num_queries(5):
+        page = station_list(page_size=100, now=NOW)
+
+    # THEN all 100 rows are there with their counts
+    assert len(page.stations) == 100
+    assert all(row.charger_count.total == 2 for row in page.stations)
+
+
+@pytest.mark.django_db
+def test_page_without_a_period_is_read_in_four_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN a station with a charger and a row, but an empty agg_period
+    _save_listed(_sid(1), "A")
+    _save_charger("01", _sid(1))
+    _save_row(2, 0, _sid(1))
+
+    # WHEN the list is read
+    with django_assert_num_queries(4):
+        page = station_list(now=NOW)
+
+    # THEN the station is listed without a period
+    assert page.period is None
+    assert _ids(page) == [_sid(1)]
+
+
+@pytest.mark.django_db
+def test_page_past_the_end_is_read_in_two_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN one station and a period
+    _save_listed(_sid(1), "A")
+    _period().save()
+
+    # WHEN page 2 is read
+    with django_assert_num_queries(2):
+        page = station_list(page=2, page_size=20, now=NOW)
+
+    # THEN it is empty
+    assert page.stations == []
+
+
+@pytest.mark.django_db
+def test_filter_without_matches_is_read_in_two_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN one H0 station and a period
+    _save_listed(_sid(1), "A", kind="H0")
+    _period().save()
+
+    # WHEN the list is filtered by a facility no station has
+    with django_assert_num_queries(2):
+        page = station_list(kinds=["Z9"], now=NOW)
+
+    # THEN nothing matches
+    assert page.count == 0
+    assert page.stations == []

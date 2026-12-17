@@ -1,14 +1,18 @@
 """충전소 조회. 이 앱의 ORM 쿼리는 전부 여기에 있다.
 
-읽는 함수(station_detail)와 엮는 함수(_assemble)로 나눈다. 읽는 쪽은 키로 따로 읽고 조인하지
-않는다. 엮는 쪽은 DB를 읽지 않아 저장하지 않은 모델 객체로 테스트한다.
+읽는 함수(station_detail, station_list)와 엮는 함수(_assemble, _station_row)로 나눈다.
+읽는 쪽은 키로 따로 읽고 조인하지 않는다.
+엮는 쪽은 DB를 읽지 않아 저장하지 않은 모델 객체로 테스트한다.
 결과 객체의 이름은 모델의 이름이다. 응답의 이름은 serializers.py에서만 붙인다
 (design.md 9장 "조회 API의 규칙", "backend의 층").
 """
 
-from collections.abc import Iterable, Sequence
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+
+from django.db.models import Count, Exists, F, OuterRef
 
 from mart.models import AggPeriod, AggStationHourly, Charger, Station
 from pipeline.models import ChargerState
@@ -73,6 +77,31 @@ class StationDetail:
     output_kw: OutputRange
     now: occupancy.Slot
     occupancy: Occupancy | None
+
+
+@dataclass(frozen=True, slots=True)
+class StationRow:
+    """목록의 한 줄. today는 오늘 요일의 0시~23시 점유율 24개이고, 집계가 없는 충전소는 None이다."""
+
+    station: Station
+    facility_label: str | None
+    charger_count: ChargerCount
+    today: list[float | None] | None
+
+
+@dataclass(frozen=True, slots=True)
+class StationPage:
+    """충전소 목록의 한 페이지. count는 거른 뒤의 전체 수다.
+
+    집계를 돌린 적이 없으면 period는 None이고 모든 줄의 today가 None이다.
+    """
+
+    count: int
+    page: int
+    page_size: int
+    now: occupancy.Slot
+    period: AggPeriod | None
+    stations: list[StationRow]
 
 
 def station_detail(stat_id: str, *, now: datetime) -> StationDetail | None:
@@ -165,4 +194,115 @@ def _occupancy(period: AggPeriod | None, rows: Sequence[AggStationHourly]) -> Oc
         period=period,
         sessions=occupancy.summarize_sessions(cells),
         cells=cells,
+    )
+
+
+def station_list(
+    *,
+    zscodes: Sequence[str] = (),
+    kinds: Sequence[str] = (),
+    speed: Charger.Speed | None = None,
+    # 기본값은 serializers.py의 것과 같게 둔다. 층의 방향 때문에 그 값을 가져오지 못한다
+    page: int = 1,
+    page_size: int = 20,
+    now: datetime,
+) -> StationPage:
+    """거른 충전소의 한 페이지. 이름, 그다음 stat_id 순서다. 이름이 없는 충전소는 맨 뒤다.
+
+    쿼리는 다섯 번이다: 수 세기, 충전소 한 페이지, 그 충전소들의 충전기 수, 집계 기간, 그 충전소들의
+    오늘 요일 집계 행. 집계 기간이 없으면 집계 행을 읽지 않는다. 줄이 없는 페이지(끝을 넘었거나
+    거른 결과가 없다)는 수 세기와 집계 기간, 두 번이다. 충전소마다 묻지 않는다.
+    값의 검사(page와 page_size의 범위, NUL 문자)는 부르는 쪽이 한다. now는 오늘 요일을 정한다.
+    """
+    slot = occupancy.current_slot(now)
+    matched = Station.objects.all()
+    # 빈 목록은 거르지 않는다는 뜻이다. 한 목록 안의 값들은 "또는"이고 조건끼리는 "그리고"다
+    if zscodes:
+        matched = matched.filter(zscode__in=zscodes)
+    if kinds:
+        matched = matched.filter(kind__in=kinds)
+    if speed is not None:
+        # 그 종류의 충전기(삭제 표시 아님)가 하나라도 있는 충전소.
+        # 조인하지 않는다: 충전소가 충전기 수만큼 불어난다
+        of_speed = Charger.objects.filter(station_id=OuterRef("pk"), speed=speed).exclude(
+            del_yn="Y"
+        )
+        matched = matched.filter(Exists(of_speed))
+
+    count = matched.count()
+    offset = (page - 1) * page_size
+    # 끝을 넘은 페이지는 읽지 않는다. 아주 큰 page가 DB의 정수 범위를 넘는 OFFSET이 되는 것도 막는다
+    stations = (
+        list(
+            matched.order_by(F("stat_nm").asc(nulls_last=True), "stat_id")[
+                offset : offset + page_size
+            ]
+        )
+        if offset < count
+        else []
+    )
+    period = AggPeriod.objects.first()
+
+    stat_ids = [station.stat_id for station in stations]
+    counts: dict[str, dict[str | None, int]] = defaultdict(dict)
+    rows: dict[str, list[AggStationHourly]] = defaultdict(list)
+    if stat_ids:
+        # 삭제 표시인 충전기는 세지 않는다 (상세와 같다). order_by()는 묶는 컬럼만 남긴다
+        grouped = (
+            Charger.objects.filter(station_id__in=stat_ids)
+            .exclude(del_yn="Y")
+            .values_list("station_id", "speed")
+            .annotate(chargers=Count("id"))
+            .order_by()
+        )
+        for stat_id, charger_speed, chargers in grouped:
+            counts[stat_id][charger_speed] = chargers
+        if period is not None:
+            for row in AggStationHourly.objects.filter(station_id__in=stat_ids, dow=slot.dow):
+                rows[row.station_id].append(row)
+
+    return StationPage(
+        count=count,
+        page=page,
+        page_size=page_size,
+        now=slot,
+        period=period,
+        stations=[
+            _station_row(
+                station,
+                counts.get(station.stat_id, {}),
+                rows.get(station.stat_id, []),
+                period,
+                dow=slot.dow,
+            )
+            for station in stations
+        ],
+    )
+
+
+def _station_row(
+    station: Station,
+    chargers_by_speed: Mapping[str | None, int],
+    rows: Sequence[AggStationHourly],
+    period: AggPeriod | None,
+    *,
+    dow: int,
+) -> StationRow:
+    """충전소 하나와 그 충전소의 값들을 목록의 한 줄로 엮는다. DB를 읽지 않는다.
+
+    chargers_by_speed는 speed별 충전기 수다 (speed를 모르는 충전기는 None 아래에 있다).
+    집계 기간이 없거나 이 충전소의 오늘 요일 집계 행이 없으면 today는 None이다.
+    """
+    today = None
+    if period is not None and rows:
+        today = occupancy.day_strip(rows, dow=dow, min_observable_weeks=period.min_observable_weeks)
+    return StationRow(
+        station=station,
+        facility_label=codes.facility_label(station.kind),
+        charger_count=ChargerCount(
+            total=sum(chargers_by_speed.values()),
+            fast=chargers_by_speed.get(Charger.Speed.FAST, 0),
+            slow=chargers_by_speed.get(Charger.Speed.SLOW, 0),
+        ),
+        today=today,
     )

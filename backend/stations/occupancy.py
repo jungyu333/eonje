@@ -124,6 +124,26 @@ def grid(rows: Iterable[Measures], *, min_observable_weeks: int) -> list[Cell]:
     return cells
 
 
+def day_strip(
+    rows: Iterable[Measures], *, dow: int, min_observable_weeks: int
+) -> list[float | None]:
+    """한 요일의 집계 행들을 0시~23시의 점유율 24개로 만든다. 목록의 하루 띠다.
+
+    값과 "부족" 판정은 to_cell과 같다. "부족"인 시간과 행이 없는 시간은 None이다: 띠는 칸을
+    그리거나 비워 둘 뿐이라 둘을 구분하지 않는다. 다른 요일의 행은 쓰지 않는다.
+    """
+    by_hour = {row.hour: row for row in rows if row.dow == dow}
+    strip: list[float | None] = []
+    for hour in HOURS:
+        row = by_hour.get(hour)
+        if row is None:
+            strip.append(None)
+        else:
+            strip.append(to_cell(row, min_observable_weeks=min_observable_weeks).rate)
+
+    return strip
+
+
 def summarize_sessions(cells: Sequence[Cell]) -> SessionSummary:
     """칸의 세션 수를 더하고, 칸의 평균 길이를 세션 수로 가중해 평균한다.
 
