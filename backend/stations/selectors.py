@@ -202,6 +202,7 @@ def station_list(
     zscodes: Sequence[str] = (),
     kinds: Sequence[str] = (),
     speed: Charger.Speed | None = None,
+    # 기본값은 serializers.py의 것과 같게 둔다. 층의 방향 때문에 그 값을 가져오지 못한다
     page: int = 1,
     page_size: int = 20,
     now: datetime,
