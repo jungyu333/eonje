@@ -757,6 +757,132 @@ def test_stations_without_a_name_come_last() -> None:
     assert _ids(page) == [_sid(3), _sid(2), _sid(1)]
 
 
+# Names are compared with the Korean ICU collation: symbols, digits, Korean, then Latin with both
+# cases together (design.md section 9). The names are from the production station list. Each test
+# saves them with stat_ids rising in an order other than the expected one, so neither stat_id nor
+# insertion order can give the expected list.
+
+
+def _save_named(*names: str | None) -> None:
+    for n, name in enumerate(names, start=1):
+        _save_listed(_sid(n), name)
+
+
+def _names(page: StationPage) -> list[str | None]:
+    return [row.station.stat_nm for row in page.stations]
+
+
+@pytest.mark.django_db
+def test_korean_names_are_in_dictionary_order_whatever_their_length() -> None:
+    # GIVEN Korean names of two to six syllables, saved against dictionary order
+    _save_named("협인", "주택", "경찰청", "가든타워빌딩")
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN they are in dictionary order, not shortest first
+    assert _names(page) == ["가든타워빌딩", "경찰청", "주택", "협인"]
+
+
+@pytest.mark.django_db
+def test_korean_names_come_before_latin_names() -> None:
+    # GIVEN a Latin name saved before a Korean name that starts late in the Korean alphabet
+    _save_named("AK타워", "힐탑오피스텔")
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN the Korean name comes first
+    assert _names(page) == ["힐탑오피스텔", "AK타워"]
+
+
+@pytest.mark.django_db
+def test_names_starting_with_a_digit_come_before_korean_names() -> None:
+    # GIVEN a Korean name saved before a name starting with a digit
+    _save_named("가든타워빌딩", "1964빌딩")
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN the digit name comes first
+    assert _names(page) == ["1964빌딩", "가든타워빌딩"]
+
+
+@pytest.mark.django_db
+def test_names_starting_with_a_symbol_come_before_names_starting_with_a_digit() -> None:
+    # GIVEN a digit name saved before two names starting with a symbol
+    _save_named("1964빌딩", "(22년) 개포운수", "_94빌딩")
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN both symbol names come before the digit name, not sorted by the digits after the symbol
+    assert _names(page) == ["_94빌딩", "(22년) 개포운수", "1964빌딩"]
+
+
+@pytest.mark.django_db
+def test_latin_names_of_mixed_case_stay_together() -> None:
+    # GIVEN Latin names in both cases, which byte order would split as DMC, YTN, dmc
+    _save_named("YTN 상암", "DMC타워", "dmc래미안")
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN dmc and DMC are side by side (the Korean part after them decides) and YTN is last
+    assert _names(page) == ["dmc래미안", "DMC타워", "YTN 상암"]
+
+
+@pytest.mark.django_db
+def test_digits_inside_a_name_do_not_change_the_order() -> None:
+    # GIVEN Korean names with a number in the middle or at the end
+    _save_named("서울대학교 (942동)", "가락2동주민센터", "우성캐릭터199")
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN they are in dictionary order of their Korean start
+    assert _names(page) == ["가락2동주민센터", "서울대학교 (942동)", "우성캐릭터199"]
+
+
+@pytest.mark.django_db
+def test_stations_with_the_same_korean_name_are_ordered_by_stat_id() -> None:
+    # GIVEN two stations named 경찰청, the larger stat_id saved first, and a 협인 between them
+    _save_listed(_sid(3), "경찰청")
+    _save_listed(_sid(2), "협인")
+    _save_listed(_sid(1), "경찰청")
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN the two 경찰청 come first, the smaller stat_id first
+    assert _ids(page) == [_sid(1), _sid(3), _sid(2)]
+
+
+@pytest.mark.django_db
+def test_nameless_stations_come_after_symbol_digit_korean_and_latin_names() -> None:
+    # GIVEN a nameless station with the smallest stat_id and names of every kind
+    _save_named(None, "AK타워", "협인", "1964빌딩", "_94빌딩")
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN the order is symbol, digit, Korean, Latin, and the nameless one is last
+    assert _names(page) == ["_94빌딩", "1964빌딩", "협인", "AK타워", None]
+
+
+@pytest.mark.django_db
+def test_zscode_filter_keeps_the_name_order() -> None:
+    # GIVEN names of every kind and a nameless station in one district, and 경찰청 in another
+    _save_named(None, "AK타워", "협인", "1964빌딩", "_94빌딩", "가든타워빌딩")
+    _save_listed(_sid(7), "경찰청", zscode=OTHER_ZSCODE)
+
+    # WHEN the list is filtered by the first district
+    page = station_list(zscodes=[ZSCODE], now=NOW)
+
+    # THEN its stations come in the same order as without a filter
+    assert _names(page) == ["_94빌딩", "1964빌딩", "가든타워빌딩", "협인", "AK타워", None]
+
+
 def _save_five_named_a_to_e() -> list[str]:
     for n, name in enumerate("ABCDE", start=1):
         _save_listed(_sid(n), name)
