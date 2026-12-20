@@ -1,6 +1,7 @@
 """충전소 조회. 이 앱의 ORM 쿼리는 전부 여기에 있다.
 
-읽는 함수(station_detail, station_list)와 엮는 함수(_assemble, _station_row)로 나눈다.
+읽는 함수(station_detail, station_list, districts, facilities)와 엮는 함수(_assemble,
+_station_row, _code_counts)로 나눈다.
 읽는 쪽은 키로 따로 읽고 조인하지 않는다.
 엮는 쪽은 DB를 읽지 않아 저장하지 않은 모델 객체로 테스트한다.
 결과 객체의 이름은 모델의 이름이다. 응답의 이름은 serializers.py에서만 붙인다
@@ -8,11 +9,11 @@
 """
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from django.db.models import Case, Count, Exists, F, OuterRef, Q, When
+from django.db.models import Case, Count, Exists, F, OuterRef, Q, QuerySet, When
 from django.db.models.functions import Collate
 
 from mart.models import AggPeriod, AggStationHourly, Charger, Station
@@ -109,6 +110,18 @@ class StationPage:
     now: occupancy.Slot
     period: AggPeriod | None
     stations: list[StationRow]
+
+
+@dataclass(frozen=True, slots=True)
+class CodeCount:
+    """필터의 선택지 하나: 코드, 그 이름, 그 코드를 가진 충전소의 수.
+
+    표에 없는 코드는 label이 None이다.
+    """
+
+    code: str
+    label: str | None
+    station_count: int
 
 
 def station_detail(stat_id: str, *, now: datetime) -> StationDetail | None:
@@ -246,7 +259,7 @@ def station_list(
         matched = matched.filter(Q(stat_nm__icontains=term) | Q(addr__icontains=term))
     # 충전기(삭제 표시 아님)가 하나라도 있는 충전소. speed를 주면 그 종류의 충전기로 좁힌다.
     # 조인하지 않는다: 충전소가 충전기 수만큼 불어난다
-    alive = Charger.objects.filter(station_id=OuterRef("pk")).exclude(del_yn="Y")
+    alive = _alive_chargers()
     if speed is not None:
         alive = alive.filter(speed=speed)
 
@@ -331,3 +344,58 @@ def _station_row(
         ),
         today=today,
     )
+
+
+def _alive_chargers() -> QuerySet[Charger]:
+    """바깥 쿼리의 충전소에 딸린, 삭제 표시가 아닌 충전기. Exists에 넣어 쓴다.
+
+    이것이 하나라도 있는 충전소가 "목록에 나오는 충전소"다. 목록과 필터의 선택지가 같은 것을 센다.
+    """
+
+    return Charger.objects.filter(station_id=OuterRef("pk")).exclude(del_yn="Y")
+
+
+def districts() -> list[CodeCount]:
+    """목록에 나오는 충전소가 있는 시군구와 그 충전소 수. 쿼리는 한 번이다.
+
+    이름의 가나다순이고 이름이 없는 코드는 맨 뒤다 (design.md 9장 "찾기에 더한 것").
+    """
+    return _code_counts(_count_by("zscode"), codes.district_label)
+
+
+def facilities() -> list[CodeCount]:
+    """목록에 나오는 충전소가 있는 시설 유형과 그 충전소 수. 쿼리는 한 번이다.
+
+    순서는 districts와 같다.
+    """
+    return _code_counts(_count_by("kind"), codes.facility_label)
+
+
+def _count_by(column: str) -> list[tuple[str, int]]:
+    """목록에 나오는 충전소를 column의 값으로 묶어 센다. 값이 없는 충전소는 세지 않는다.
+
+    값이 없는 충전소는 그 필터로 고를 수 없다. 다른 필터를 걸었을 때의 수가 아니라 전체의 수다.
+    """
+    grouped = (
+        Station.objects.filter(Exists(_alive_chargers()), **{f"{column}__isnull": False})
+        .values_list(column)
+        .annotate(stations=Count("stat_id"))
+        .order_by()
+    )
+
+    return list(grouped)
+
+
+def _code_counts(
+    counted: Iterable[tuple[str, int]], label_of: Callable[[str], str | None]
+) -> list[CodeCount]:
+    """코드와 수의 쌍에 이름을 붙이고 줄을 세운다. DB를 읽지 않는다.
+
+    이름은 backend의 코드표에서 온 한글이라 파이썬의 글자 순서가 가나다순이다 (DB의 정렬 규칙이
+    필요한 것은 받은 그대로의 충전소 이름이다). 이름이 없는 코드는 맨 뒤에 code순으로 둔다.
+    """
+    items = [
+        CodeCount(code=code, label=label_of(code), station_count=stations)
+        for code, stations in counted
+    ]
+    return sorted(items, key=lambda item: (item.label is None, item.label or "", item.code))

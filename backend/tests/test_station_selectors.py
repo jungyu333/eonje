@@ -1,3 +1,5 @@
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -7,14 +9,18 @@ from pytest_django import DjangoAssertNumQueries
 
 from mart.models import AggPeriod, AggStationHourly, Charger, Station
 from pipeline.models import ChargerState
-from stations.codes import StatusGroup
+from stations.codes import StatusGroup, district_label, facility_label
 from stations.occupancy import SessionSummary, Slot
 from stations.selectors import (
     ChargerCount,
+    CodeCount,
     OutputRange,
     StationPage,
     _assemble,
+    _code_counts,
     _station_row,
+    districts,
+    facilities,
     station_detail,
     station_list,
 )
@@ -1638,3 +1644,241 @@ def test_search_with_two_terms_is_still_read_in_five_queries(
     # THEN the station is listed with its day strip
     assert _ids(page) == [_sid(1)]
     assert page.stations[0].today is not None
+
+
+# --- _code_counts (no DB) ---
+
+
+def test_each_pair_gets_its_name_from_the_code_table_and_keeps_its_count() -> None:
+    # GIVEN pairs of facility codes and counts
+    counted = [("A0", 7), ("H0", 3)]
+
+    # WHEN the pairs are labelled
+    result = _code_counts(counted, facility_label)
+
+    # THEN each code carries its name from the table and the count as given
+    assert result == [
+        CodeCount(code="A0", label="공공", station_count=7),
+        CodeCount(code="H0", label="공동주택", station_count=3),
+    ]
+
+
+def test_codes_come_out_in_dictionary_order_of_their_names() -> None:
+    # GIVEN 종로구, 강남구 and 강동구, whose code order differs from their name order
+    counted = [("11110", 1), ("11740", 2), ("11680", 3)]
+
+    # WHEN the pairs are labelled
+    result = _code_counts(counted, district_label)
+
+    # THEN they are ordered by name: 강남구, 강동구, 종로구
+    assert [item.label for item in result] == ["강남구", "강동구", "종로구"]
+    assert [item.code for item in result] == ["11680", "11740", "11110"]
+
+
+def test_code_missing_from_the_table_has_no_label_and_comes_after_named_codes() -> None:
+    # GIVEN an unknown code whose code sorts before the named one, passed in first
+    counted = [("00001", 4), ("11680", 2)]
+
+    # WHEN the pairs are labelled
+    result = _code_counts(counted, district_label)
+
+    # THEN the named code comes first and the unknown one follows with no label
+    assert result == [
+        CodeCount(code="11680", label="강남구", station_count=2),
+        CodeCount(code="00001", label=None, station_count=4),
+    ]
+
+
+def test_several_codes_without_a_name_are_in_code_order_among_themselves() -> None:
+    # GIVEN three unknown codes in no particular order and one named code
+    counted = [("99999", 1), ("11680", 1), ("00002", 1), ("50000", 1)]
+
+    # WHEN the pairs are labelled
+    result = _code_counts(counted, district_label)
+
+    # THEN the unknown codes follow the named one, ordered by code
+    assert [item.code for item in result] == ["11680", "00002", "50000", "99999"]
+
+
+def test_no_pairs_give_an_empty_list() -> None:
+    # GIVEN no pairs
+    counted: list[tuple[str, int]] = []
+
+    # WHEN the pairs are labelled
+    result = _code_counts(counted, district_label)
+
+    # THEN the result is empty
+    assert result == []
+
+
+# --- districts and facilities (DB) ---
+
+
+@dataclass(frozen=True)
+class _CodeCase:
+    read: Callable[[], list[CodeCount]]
+    column: str
+    # code_a's name sorts before code_b's name
+    code_a: str
+    label_a: str
+    code_b: str
+    label_b: str
+    unknown: str
+
+
+_CODE_CASES = [
+    pytest.param(
+        _CodeCase(districts, "zscode", "11680", "강남구", "11110", "종로구", "99999"),
+        id="districts",
+    ),
+    pytest.param(
+        _CodeCase(facilities, "kind", "A0", "공공", "H0", "공동주택", "Z9"),
+        id="facilities",
+    ),
+]
+
+
+def _save_coded(stat_id: str, case: _CodeCase, code: str | None) -> None:
+    _station(stat_id=stat_id, **{case.column: code}).save()
+
+
+@pytest.mark.parametrize("case", _CODE_CASES)
+@pytest.mark.django_db
+def test_stations_with_chargers_are_counted_once_per_code(case: _CodeCase) -> None:
+    # GIVEN two stations of code_a, one of them with three chargers, and one station of code_b
+    _save_coded(_sid(1), case, case.code_a)
+    for charger_id in ("01", "02", "03"):
+        _save_charger(charger_id, _sid(1))
+    _save_coded(_sid(2), case, case.code_a)
+    _save_charger("01", _sid(2))
+    _save_coded(_sid(3), case, case.code_b)
+    _save_charger("01", _sid(3))
+
+    # WHEN the codes are read
+    result = case.read()
+
+    # THEN each station counts once for its code
+    assert result == [
+        CodeCount(code=case.code_a, label=case.label_a, station_count=2),
+        CodeCount(code=case.code_b, label=case.label_b, station_count=1),
+    ]
+
+
+@pytest.mark.parametrize("case", _CODE_CASES)
+@pytest.mark.django_db
+def test_stations_without_chargers_or_with_only_deleted_ones_are_not_counted(
+    case: _CodeCase,
+) -> None:
+    # GIVEN code_a with a listed station, a station without chargers and one whose only
+    # charger is marked deleted; and code_b with only the latter two kinds
+    _save_coded(_sid(1), case, case.code_a)
+    _save_charger("01", _sid(1))
+    _save_coded(_sid(2), case, case.code_a)
+    _save_coded(_sid(3), case, case.code_a)
+    _save_charger("01", _sid(3), del_yn="Y")
+    _save_coded(_sid(4), case, case.code_b)
+    _save_coded(_sid(5), case, case.code_b)
+    _save_charger("01", _sid(5), del_yn="Y")
+
+    # WHEN the codes are read
+    result = case.read()
+
+    # THEN code_a counts only the listed station and code_b is not there
+    assert result == [CodeCount(code=case.code_a, label=case.label_a, station_count=1)]
+
+
+@pytest.mark.parametrize("case", _CODE_CASES)
+@pytest.mark.django_db
+def test_station_with_a_null_code_is_not_counted(case: _CodeCase) -> None:
+    # GIVEN a station with a charger and no code, and one with a charger and code_a
+    _save_coded(_sid(1), case, None)
+    _save_charger("01", _sid(1))
+    _save_coded(_sid(2), case, case.code_a)
+    _save_charger("01", _sid(2))
+
+    # WHEN the codes are read
+    result = case.read()
+
+    # THEN only code_a is there, counting its one station
+    assert result == [CodeCount(code=case.code_a, label=case.label_a, station_count=1)]
+
+
+@pytest.mark.parametrize("case", _CODE_CASES)
+@pytest.mark.django_db
+def test_code_missing_from_the_table_is_read_with_no_label(case: _CodeCase) -> None:
+    # GIVEN a station of a code the table does not have and one of code_a, both with a charger
+    _save_coded(_sid(1), case, case.unknown)
+    _save_charger("01", _sid(1))
+    _save_coded(_sid(2), case, case.code_a)
+    _save_charger("01", _sid(2))
+
+    # WHEN the codes are read
+    result = case.read()
+
+    # THEN the unknown code is there with no label, after the named one
+    assert result == [
+        CodeCount(code=case.code_a, label=case.label_a, station_count=1),
+        CodeCount(code=case.unknown, label=None, station_count=1),
+    ]
+
+
+@pytest.mark.parametrize("case", _CODE_CASES)
+@pytest.mark.django_db
+def test_no_stations_give_an_empty_list(case: _CodeCase) -> None:
+    # GIVEN no stations at all
+
+    # WHEN the codes are read
+    result = case.read()
+
+    # THEN the result is empty
+    assert result == []
+
+
+@pytest.mark.parametrize("case", _CODE_CASES)
+@pytest.mark.django_db
+def test_codes_are_read_in_one_query(
+    case: _CodeCase, django_assert_num_queries: DjangoAssertNumQueries
+) -> None:
+    # GIVEN stations of two codes and an unknown one, one with two chargers
+    _save_coded(_sid(1), case, case.code_a)
+    _save_charger("01", _sid(1))
+    _save_charger("02", _sid(1))
+    _save_coded(_sid(2), case, case.code_b)
+    _save_charger("01", _sid(2))
+    _save_coded(_sid(3), case, case.unknown)
+    _save_charger("01", _sid(3))
+
+    # WHEN the codes are read
+    with django_assert_num_queries(1):
+        result = case.read()
+
+    # THEN all three codes are there
+    assert len(result) == 3
+
+
+@pytest.mark.django_db
+def test_district_count_does_not_depend_on_the_facility() -> None:
+    # GIVEN three stations in 강남구 with different facilities, one of them with none
+    for n, kind in [(1, "A0"), (2, "H0"), (3, None)]:
+        _station(stat_id=_sid(n), zscode="11680", kind=kind).save()
+        _save_charger("01", _sid(n))
+
+    # WHEN the districts are read
+    result = districts()
+
+    # THEN 강남구 counts all three
+    assert result == [CodeCount(code="11680", label="강남구", station_count=3)]
+
+
+@pytest.mark.django_db
+def test_facility_count_does_not_depend_on_the_district() -> None:
+    # GIVEN three 공공 stations in different districts, one of them with none
+    for n, zscode in [(1, "11680"), (2, "11110"), (3, None)]:
+        _station(stat_id=_sid(n), zscode=zscode, kind="A0").save()
+        _save_charger("01", _sid(n))
+
+    # WHEN the facilities are read
+    result = facilities()
+
+    # THEN 공공 counts all three
+    assert result == [CodeCount(code="A0", label="공공", station_count=3)]
