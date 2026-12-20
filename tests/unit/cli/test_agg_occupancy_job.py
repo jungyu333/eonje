@@ -39,6 +39,7 @@ STATUS_PERIOD_MIN = 7
 AGG_WEEKS = 5
 AGG_MIN_OBSERVABLE_WEEKS = 3
 AGG_WEEK_MIN_SECONDS = 2400
+FAST_CHARGER_MIN_KW = 50
 
 # The window for RUN_AFTER: AGG_WEEKS * 7 days ending 2026-12-09, the day before in KST
 WINDOW_START_DATE = date(2026, 11, 5)
@@ -100,6 +101,7 @@ def ctx(api_key_env: str, database_url_env: str, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setenv("EONJE_AGG_WEEKS", str(AGG_WEEKS))
     monkeypatch.setenv("EONJE_AGG_MIN_OBSERVABLE_WEEKS", str(AGG_MIN_OBSERVABLE_WEEKS))
     monkeypatch.setenv("EONJE_AGG_WEEK_MIN_SECONDS", str(AGG_WEEK_MIN_SECONDS))
+    monkeypatch.setenv("EONJE_FAST_CHARGER_MIN_KW", str(FAST_CHARGER_MIN_KW))
     return JobContext(
         run_id="manual__agg_occupancy",
         run_after=RUN_AFTER,
@@ -381,6 +383,7 @@ def test_flow_window_is_agg_weeks_ending_the_day_before_run_after_in_kst(
         pytest.param("zcodes", SERVE_ZCODES, id="zcodes"),
         pytest.param("week_min_seconds", AGG_WEEK_MIN_SECONDS, id="week_min_seconds"),
         pytest.param("min_observable_weeks", AGG_MIN_OBSERVABLE_WEEKS, id="min_observable_weeks"),
+        pytest.param("fast_min_kw", FAST_CHARGER_MIN_KW, id="fast_min_kw"),
     ],
 )
 @pytest.mark.usefixtures("caught_up")

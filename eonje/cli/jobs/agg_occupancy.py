@@ -130,6 +130,7 @@ def run(ctx: JobContext) -> int:
                     zcodes=settings.serve_zcodes,
                     week_min_seconds=settings.agg_week_min_seconds,
                     min_observable_weeks=settings.agg_min_observable_weeks,
+                    fast_min_kw=settings.fast_charger_min_kw,
                     now=datetime.now(UTC),
                     stage=stage,
                     prepare=prepare,
