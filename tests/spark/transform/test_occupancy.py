@@ -1,6 +1,6 @@
 """Spark tests for eonje.transform.occupancy: sessions plus observed time -> mart rows
-(occupancy, charger_rows, station_rows), and core.dim_charger -> the chargers to aggregate
-(known_chargers).
+(occupancy, charger_rows, station_rows, station_speed_rows), and core.dim_charger -> the chargers
+to aggregate (known_chargers).
 
 Expected values are computed from docs/design.md section 6 ("집계 규칙" and "집계 규칙의 세부"):
 - observable time is observed time from the first full hour at or after the charger first
@@ -13,6 +13,11 @@ Expected values are computed from docs/design.md section 6 ("집계 규칙" and 
 - station rows sum the chargers that are not marked deleted; observable_weeks is the largest
   charger value
 
+Station speed rows follow design.md section 6 ("속도별 충전소 집계"): the same sums per station
+and speed, fast from fast_min_kw and slow below it (the split of mart.charger.speed); a charger
+with unknown output is in neither speed, and a speed with no charger left (not marked deleted)
+has no rows.
+
 Inputs are built by hand: cells and intervals come from eonje.load.observed (hour_cells,
 Interval), chargers and sessions are rows in the shapes the module docstring gives.
 
@@ -20,12 +25,13 @@ known_chargers is fed core.dim_charger versions (every DIM_CHARGER column) of re
 getChargerInfo page in tests/fixtures/evcharger, and the stations in the shape mart_stations
 gives them (STATION_COLUMNS). Its expected values follow design.md section 6 ("집계 잡의 규칙"):
 the current chargers of the given stations, first seen at the earliest valid_from of all their
-versions, with the del_yn of the current version.
+versions, with the del_yn and output_kw of the current version.
 """
 
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -50,13 +56,16 @@ from eonje.transform.mart_dims import STATION_COLUMNS
 from eonje.transform.occupancy import (
     CHARGER_HOURLY_COLUMNS,
     STATION_HOURLY_COLUMNS,
+    STATION_SPEED_HOURLY_COLUMNS,
     charger_rows,
     known_chargers,
     occupancy,
     station_rows,
+    station_speed_rows,
 )
 
 WEEK_MIN_SECONDS = 1800
+FAST_MIN_KW = 40  # EONJE_FAST_CHARGER_MIN_KW default (design.md section 6, "copy-dims")
 HOUR = timedelta(hours=1)
 MINUTE = timedelta(minutes=1)
 DAY = timedelta(days=1)
@@ -84,6 +93,7 @@ CHARGER_SCHEMA = StructType(
         StructField("charger_id", StringType(), False),
         StructField("first_seen_at", TimestampType(), False),
         StructField("del_yn", StringType(), True),
+        StructField("output_kw", IntegerType(), True),
     ]
 )
 SESSION_SCHEMA = StructType(
@@ -104,6 +114,8 @@ class Charger:
     charger_id: str
     first_seen_at: datetime
     del_yn: str | None = "N"
+    # The output of every real charger in tests/fixtures/evcharger
+    output_kw: int | None = 50
 
 
 @dataclass(frozen=True)
@@ -126,20 +138,31 @@ def _utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _compute(
+@dataclass(frozen=True)
+class SpeedResult:
+    # (stat_id, speed, dow, hour) -> station_speed_rows row
+    rows: dict[tuple[str, str, int, int], Row]
+    # (stat_id, dow, hour) -> station_rows row of the same input
+    stations: dict[tuple[str, int, int], Row]
+    columns: list[str]
+
+
+def _occupancy(
     spark: SparkSession,
     window: AggWindow,
     intervals: Sequence[Interval],
     chargers: Iterable[Charger],
     sessions: Iterable[Session],
-) -> Result:
+) -> tuple[DataFrame, DataFrame]:
+    """occupancy over the inputs, and the chargers table it was given."""
     cells = hour_cells(intervals, window=window)
     cells_df = spark.createDataFrame(
         [(c.start, c.dow, c.hour, c.week, c.observed_seconds) for c in cells], CELL_SCHEMA
     )
     intervals_df = spark.createDataFrame([(i.start, i.end) for i in intervals], INTERVAL_SCHEMA)
     chargers_df = spark.createDataFrame(
-        [(c.stat_id, c.charger_id, c.first_seen_at, c.del_yn) for c in chargers], CHARGER_SCHEMA
+        [(c.stat_id, c.charger_id, c.first_seen_at, c.del_yn, c.output_kw) for c in chargers],
+        CHARGER_SCHEMA,
     )
     sessions_df = spark.createDataFrame(
         [(s.stat_id, s.charger_id, s.started_at, s.ended_at) for s in sessions], SESSION_SCHEMA
@@ -153,16 +176,53 @@ def _compute(
         end=window.end,
         week_min_seconds=WEEK_MIN_SECONDS,
     )
+    return occ, chargers_df
+
+
+def _station_map(per_station: DataFrame) -> dict[tuple[str, int, int], Row]:
+    station_list = [r.asDict() for r in per_station.collect()]
+    station_map = {(r["stat_id"], r["dow"], r["hour"]): r for r in station_list}
+    # Keys must be unique: a duplicate would be hidden by the dict
+    assert len(station_map) == len(station_list)
+    return station_map
+
+
+def _compute(
+    spark: SparkSession,
+    window: AggWindow,
+    intervals: Sequence[Interval],
+    chargers: Iterable[Charger],
+    sessions: Iterable[Session],
+) -> Result:
+    occ, chargers_df = _occupancy(spark, window, intervals, chargers, sessions)
     per_charger: DataFrame = charger_rows(occ)
     per_station: DataFrame = station_rows(occ, chargers_df)
     charger_list = [r.asDict() for r in per_charger.collect()]
-    station_list = [r.asDict() for r in per_station.collect()]
     charger_map = {(r["stat_id"], r["charger_id"], r["dow"], r["hour"]): r for r in charger_list}
-    station_map = {(r["stat_id"], r["dow"], r["hour"]): r for r in station_list}
     # Keys must be unique: a duplicate would be hidden by the dict
     assert len(charger_map) == len(charger_list)
-    assert len(station_map) == len(station_list)
+    station_map = _station_map(per_station)
     return Result(charger_map, station_map, per_charger.columns, per_station.columns)
+
+
+def _compute_speeds(
+    spark: SparkSession,
+    window: AggWindow,
+    intervals: Sequence[Interval],
+    chargers: Iterable[Charger],
+    sessions: Iterable[Session],
+    *,
+    fast_min_kw: int = FAST_MIN_KW,
+) -> SpeedResult:
+    """station_speed_rows over the inputs, with the station_rows of the same occupancy."""
+    occ, chargers_df = _occupancy(spark, window, intervals, chargers, sessions)
+    per_speed = station_speed_rows(occ, chargers_df, fast_min_kw=fast_min_kw)
+    speed_list = [r.asDict() for r in per_speed.collect()]
+    speed_map = {(r["stat_id"], r["speed"], r["dow"], r["hour"]): r for r in speed_list}
+    # Keys must be unique: a duplicate would be hidden by the dict
+    assert len(speed_map) == len(speed_list)
+    station_map = _station_map(station_rows(occ, chargers_df))
+    return SpeedResult(speed_map, station_map, per_speed.columns)
 
 
 def _measures(row: Row) -> tuple[int, int, int, int, int | None]:
@@ -594,7 +654,7 @@ def test_naive_window_boundary_is_rejected(spark: SparkSession, naive: str) -> N
         [(c.start, c.dow, c.hour, c.week, c.observed_seconds) for c in cells], CELL_SCHEMA
     )
     intervals_df = spark.createDataFrame([(W_START, W_END)], INTERVAL_SCHEMA)
-    chargers_df = spark.createDataFrame([("S1", "01", OLD, "N")], CHARGER_SCHEMA)
+    chargers_df = spark.createDataFrame([("S1", "01", OLD, "N", 50)], CHARGER_SCHEMA)
     sessions_df = spark.createDataFrame([], SESSION_SCHEMA)
     bounds = {"start": ONE_WEEK.start, "end": ONE_WEEK.end}
     bounds[naive] = bounds[naive].replace(tzinfo=None)
@@ -772,6 +832,231 @@ def test_charger_first_seen_after_the_window_gets_168_rows_of_zeros(spark: Spark
     assert {_measures(r) for r in rows.values()} == {(0, 0, 0, 0, None)}
 
 
+# --- station_speed_rows ---
+
+# One fully observed week, every charger in the dimension since long before it, fast from 40 kW
+SPEED_CHARGERS = [
+    # M: mixed. Fast F1 and F2, slow S1, and U1 with unknown output
+    Charger("M", "F1", OLD, output_kw=50),
+    Charger("M", "F2", OLD, output_kw=100),
+    Charger("M", "S1", OLD, output_kw=7),
+    Charger("M", "U1", OLD, output_kw=None),
+    # F: fast chargers only
+    Charger("F", "01", OLD, output_kw=50),
+    Charger("F", "02", OLD, output_kw=200),
+    # U: only chargers with unknown output
+    Charger("U", "01", OLD, output_kw=None),
+    Charger("U", "02", OLD, output_kw=None),
+    # D: fast 01 alive; fast 02 and the only slow charger 03 marked deleted
+    Charger("D", "01", OLD, "N", output_kw=50),
+    Charger("D", "02", OLD, "Y", output_kw=50),
+    Charger("D", "03", OLD, "Y", output_kw=7),
+]
+SPEED_SESSIONS = [
+    # M, Monday 10:00 KST: F1 1200 s, F2 600 s, S1 3600 s, U1 3000 s
+    Session("M", "F1", _kst(7, 10), _kst(7, 10, 20)),
+    Session("M", "F2", _kst(7, 10, 30), _kst(7, 10, 40)),
+    Session("M", "S1", _kst(7, 10), _kst(7, 11)),
+    Session("M", "U1", _kst(7, 10), _kst(7, 10, 50)),
+    # M, Monday 12:00 KST: one 1000 s session on F1, three 100 s sessions on F2
+    Session("M", "F1", _kst(7, 12), _kst(7, 12) + timedelta(seconds=1000)),
+    Session("M", "F2", _kst(7, 12), _kst(7, 12) + timedelta(seconds=100)),
+    Session("M", "F2", _kst(7, 12, 10), _kst(7, 12, 10) + timedelta(seconds=100)),
+    Session("M", "F2", _kst(7, 12, 20), _kst(7, 12, 20) + timedelta(seconds=100)),
+    # F: Tuesday 08:00-09:30 and 08:15-08:45 KST, and one still open from Sunday 23:30
+    Session("F", "01", _kst(8, 8), _kst(8, 9, 30)),
+    Session("F", "02", _kst(8, 8, 15), _kst(8, 8, 45)),
+    Session("F", "02", _kst(13, 23, 30), None),
+    # U, Monday 10:00-10:30 KST
+    Session("U", "01", _kst(7, 10), _kst(7, 10, 30)),
+    # D, Thursday 15:00 KST: 01 600 s, 02 1800 s, 03 3600 s
+    Session("D", "01", _kst(10, 15), _kst(10, 15, 10)),
+    Session("D", "02", _kst(10, 15), _kst(10, 15, 30)),
+    Session("D", "03", _kst(10, 15), _kst(10, 16)),
+]
+
+
+@pytest.fixture(scope="module")
+def speeds(spark: SparkSession) -> SpeedResult:
+    return _compute_speeds(spark, ONE_WEEK, WHOLE_WEEK, SPEED_CHARGERS, SPEED_SESSIONS)
+
+
+def _speed_counts(result: SpeedResult, stat_id: str) -> Counter[str]:
+    """Number of rows of each speed of one station."""
+    return Counter(speed for sid, speed, _, _ in result.rows if sid == stat_id)
+
+
+def _speed_rows_of(result: SpeedResult, stat_id: str, speed: str) -> dict[tuple[int, int], Row]:
+    """One station's rows of one speed keyed by (dow, hour)."""
+    return {(k[2], k[3]): r for k, r in result.rows.items() if k[:2] == (stat_id, speed)}
+
+
+def _station_rows_of(result: SpeedResult, stat_id: str) -> dict[tuple[int, int], Row]:
+    """One station's station_rows keyed by (dow, hour)."""
+    return {(k[1], k[2]): r for k, r in result.stations.items() if k[0] == stat_id}
+
+
+def test_station_with_fast_and_slow_chargers_has_168_rows_for_each_speed(
+    speeds: SpeedResult,
+) -> None:
+    # GIVEN station M with fast chargers F1 and F2, slow charger S1, and U1 of unknown output
+    # WHEN station speed rows are computed
+    counts = _speed_counts(speeds, "M")
+
+    # THEN there are 168 fast rows and 168 slow rows, and none without a speed
+    assert counts == {"fast": 168, "slow": 168}
+
+
+def test_station_with_one_speed_has_only_its_168_rows_equal_to_the_station_rows(
+    speeds: SpeedResult,
+) -> None:
+    # GIVEN station F with two fast chargers of known output and three sessions
+    station = _station_rows_of(speeds, "F")
+    assert sum(r["session_count"] for r in station.values()) == 3
+
+    # WHEN station speed rows are computed
+    fast = _speed_rows_of(speeds, "F", "fast")
+
+    # THEN it has only the 168 fast rows, each with the values of its station row
+    assert _speed_counts(speeds, "F") == {"fast": 168}
+    assert {c: _measures(r) for c, r in fast.items()} == {
+        c: _measures(r) for c, r in station.items()
+    }
+
+
+@pytest.mark.parametrize(
+    ("speed", "expected"),
+    [
+        # F1 1200 s + F2 600 s; two sessions averaging 900 s
+        pytest.param("fast", (1800, 7200, 1, 2, 900), id="fast_F1_F2"),
+        # S1 3600 s alone
+        pytest.param("slow", (3600, 3600, 1, 1, 3600), id="slow_S1"),
+    ],
+)
+def test_speed_row_of_a_mixed_station_sums_only_the_chargers_of_that_speed(
+    speeds: SpeedResult, speed: str, expected: tuple[int, int, int, int, int | None]
+) -> None:
+    # GIVEN station M on Monday 10:00 KST: F1 1200 s, F2 600 s (fast), S1 3600 s (slow) and
+    # U1 3000 s (unknown output), every session closed
+    # WHEN station speed rows are computed
+    row = speeds.rows[("M", speed, MON, 10)]
+
+    # THEN the row adds up the seconds and sessions of the chargers of that speed only
+    assert _measures(row) == expected
+
+
+def test_charger_with_unknown_output_is_in_no_speed_row(speeds: SpeedResult) -> None:
+    # GIVEN station M on Monday 10:00 KST, where U1 (unknown output) has 3000 s occupied of
+    # 3600 s observable and one session
+    station = speeds.stations[("M", MON, 10)]
+    fast = speeds.rows[("M", "fast", MON, 10)]
+    slow = speeds.rows[("M", "slow", MON, 10)]
+
+    # WHEN fast and slow are added together
+    both = tuple(
+        fast[m] + slow[m] for m in ("occupied_seconds", "observable_seconds", "session_count")
+    )
+
+    # THEN they fall short of the station total by exactly U1's values
+    assert (
+        station["occupied_seconds"],
+        station["observable_seconds"],
+        station["session_count"],
+    ) == (8400, 14400, 4)
+    assert both == (8400 - 3000, 14400 - 3600, 4 - 1)
+
+
+def test_station_whose_chargers_all_have_unknown_output_has_no_speed_rows(
+    speeds: SpeedResult,
+) -> None:
+    # GIVEN station U, whose two chargers have unknown output; it has its 168 station rows
+    assert len(_station_rows_of(speeds, "U")) == 168
+
+    # WHEN station speed rows are computed
+    # THEN U has none
+    assert _speed_counts(speeds, "U") == {}
+
+
+def test_charger_marked_deleted_is_left_out_of_its_speed_row(speeds: SpeedResult) -> None:
+    # GIVEN station D on Thursday 15:00 KST: alive fast 01 with 600 s, fast 02 marked deleted with
+    # 1800 s
+    # WHEN station speed rows are computed
+    row = speeds.rows[("D", "fast", THU, 15)]
+
+    # THEN the fast row holds 01 alone
+    assert _measures(row) == (600, 3600, 1, 1, 600)
+
+
+def test_speed_whose_chargers_are_all_marked_deleted_has_no_rows(speeds: SpeedResult) -> None:
+    # GIVEN station D, whose only slow charger 03 is marked deleted (and has a session)
+    # WHEN station speed rows are computed
+    # THEN D has its 168 fast rows and no slow row
+    assert _speed_counts(speeds, "D") == {"fast": 168}
+
+
+def test_speed_observable_weeks_is_the_largest_value_among_the_chargers_of_that_speed(
+    spark: SparkSession,
+) -> None:
+    # GIVEN a two-week window; fast A is old (2 weeks), fast B and slow C appear exactly at the
+    # start of week 1 (1 week each)
+    window = AggWindow(start_date=date(2026, 11, 30), end_date=date(2026, 12, 13), weeks=2)
+    start = _utc(window.start)
+    chargers = [
+        Charger("S1", "A", OLD, output_kw=50),
+        Charger("S1", "B", start + 7 * DAY, output_kw=50),
+        Charger("S1", "C", start + 7 * DAY, output_kw=7),
+    ]
+
+    # WHEN station speed rows are computed
+    result = _compute_speeds(spark, window, [Interval(start, _utc(window.end))], chargers, [])
+
+    # THEN fast has 2 (the larger of A and B, not their sum), and slow has C's 1, not the 2 of
+    # the station as a whole
+    weeks = {
+        speed: {r["observable_weeks"] for r in _speed_rows_of(result, "S1", speed).values()}
+        for speed in ("fast", "slow")
+    }
+    assert weeks == {"fast": {2}, "slow": {1}}
+
+
+def test_speed_average_session_length_is_over_all_its_closed_sessions_not_charger_averages(
+    speeds: SpeedResult,
+) -> None:
+    # GIVEN station M on Monday 12:00 KST: fast F1 with one 1000 s session, fast F2 with three
+    # 100 s sessions
+    # WHEN station speed rows are computed
+    row = speeds.rows[("M", "fast", MON, 12)]
+
+    # THEN the fast row averages 1300 s over 4 sessions, not (1000 + 100) / 2
+    assert (row["session_count"], row["avg_session_seconds"]) == (4, 325)
+
+
+def test_changing_the_threshold_moves_a_charger_to_the_other_speed(spark: SparkSession) -> None:
+    # GIVEN one 50 kW charger with a session Monday 10:00-10:30 KST
+    chargers = [Charger("S1", "01", OLD, output_kw=50)]
+    sessions = [Session("S1", "01", _kst(7, 10), _kst(7, 10, 30))]
+
+    # WHEN station speed rows are computed with the fast threshold at 40 kW and at 60 kW
+    at_40 = _compute_speeds(spark, ONE_WEEK, WHOLE_WEEK, chargers, sessions, fast_min_kw=40)
+    at_60 = _compute_speeds(spark, ONE_WEEK, WHOLE_WEEK, chargers, sessions, fast_min_kw=60)
+
+    # THEN its rows are fast at 40 kW and slow at 60 kW, with the same values
+    assert _speed_counts(at_40, "S1") == {"fast": 168}
+    assert _speed_counts(at_60, "S1") == {"slow": 168}
+    assert (
+        _measures(at_40.rows[("S1", "fast", MON, 10)])
+        == _measures(at_60.rows[("S1", "slow", MON, 10)])
+        == (1800, 3600, 1, 1, 1800)
+    )
+
+
+def test_speed_result_columns_match_the_mart_column_list(speeds: SpeedResult) -> None:
+    # GIVEN the speed scenario
+    # WHEN station speed rows are computed
+    # THEN the columns are exactly STATION_SPEED_HOURLY_COLUMNS, in order
+    assert speeds.columns == list(STATION_SPEED_HOURLY_COLUMNS)
+
+
 # --- known_chargers ---
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "evcharger"
@@ -814,14 +1099,16 @@ def _version(
     item: Item, valid_from: datetime, valid_to: datetime | None = None, **overrides: Any
 ) -> Row:
     """One core.dim_charger version of the item's charger: current when valid_to is None, else
-    closed at valid_to. The key and del_yn come from the item; the other attributes, row_hash and
-    source_run_key are not read by known_chargers and get NULL or any value of the stored type."""
+    closed at valid_to. The key, del_yn and output_kw come from the item; the other attributes,
+    row_hash and source_run_key are not read by known_chargers and get NULL or any value of the
+    stored type."""
     current = valid_to is None
     row: Row = {c.name: None for c in DIM_CHARGER.columns}
     row.update(
         stat_id=item["statId"],
         charger_id=item["chgerId"],
         del_yn=item["delYn"],
+        output_kw=int(item["output"]),
         valid_from=valid_from,
         valid_to=OPEN_END if current else valid_to,
         is_current=current,
@@ -862,7 +1149,11 @@ def _known(spark: SparkSession, stations_of: Sequence[Item], versions: Sequence[
     first_seen_at as a UTC datetime (collect() alone gives naive local time), sorted by key."""
     out = known_chargers(_dim_chargers(spark, versions), _stations(spark, stations_of))
     as_micros = out.select(
-        "stat_id", "charger_id", F.unix_micros("first_seen_at").alias("first_seen_us"), "del_yn"
+        "stat_id",
+        "charger_id",
+        F.unix_micros("first_seen_at").alias("first_seen_us"),
+        "del_yn",
+        "output_kw",
     )
     rows = [
         {
@@ -870,6 +1161,7 @@ def _known(spark: SparkSession, stations_of: Sequence[Item], versions: Sequence[
             "charger_id": r["charger_id"],
             "first_seen_at": EPOCH + timedelta(microseconds=r["first_seen_us"]),
             "del_yn": r["del_yn"],
+            "output_kw": r["output_kw"],
         }
         for r in as_micros.collect()
     ]
@@ -956,3 +1248,20 @@ def test_charger_marked_deleted_is_kept_with_the_del_yn_of_its_current_version(
 
     # THEN both come out, each with the del_yn of its current version
     assert {_row_key(r): r["del_yn"] for r in rows} == {_key(PAIR_01): "Y", _key(PAIR_02): "N"}
+
+
+def test_charger_comes_out_with_the_output_kw_of_its_current_version(spark: SparkSession) -> None:
+    # GIVEN station ME178009; charger 01 at 7 kW in its closed version and 100 kW in its current
+    # one, charger 02 at 100 kW in its closed version and 7 kW in its current one
+    versions = [
+        _version(PAIR_01, V1, V2, output_kw=7),
+        _version(PAIR_01, V2, output_kw=100),
+        _version(PAIR_02, V1, V2, output_kw=100),
+        _version(PAIR_02, V2, output_kw=7),
+    ]
+
+    # WHEN the chargers to aggregate are picked
+    rows = _known(spark, [PAIR_01], versions)
+
+    # THEN each comes out with the output of its current version (not the earliest or largest)
+    assert {_row_key(r): r["output_kw"] for r in rows} == {_key(PAIR_01): 100, _key(PAIR_02): 7}

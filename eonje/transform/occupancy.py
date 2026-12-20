@@ -6,8 +6,8 @@
 - 세션 수와 평균 길이: 세션이 시작한 칸에 넣는다
 
 입력 표의 모양:
-- chargers: stat_id, charger_id, first_seen_at(차원에 처음 나타난 시각), del_yn. 충전기마다 한 행
-  (known_chargers가 만든다)
+- chargers: stat_id, charger_id, first_seen_at(차원에 처음 나타난 시각), del_yn, output_kw.
+  충전기마다 한 행 (known_chargers가 만든다)
 - sessions: stat_id, charger_id, started_at, ended_at(진행 중이면 NULL)
 - cells: 기간의 모든 한 시간. cell_start, dow, hour, week, observed_seconds (load/observed.py)
 - intervals: 본 시간의 토막. obs_start, obs_end. 서로 겹치지 않는다
@@ -21,6 +21,7 @@ from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
 from eonje.timeutil import require_aware
+from eonje.transform.mart_dims import charger_speed
 
 CHARGER_KEY = ("stat_id", "charger_id")
 CELL = ("dow", "hour")
@@ -34,25 +35,29 @@ _MEASURES = (
 # backend/mart/models.py의 컬럼과 같아야 한다 (id는 DB가 채우므로 없다)
 CHARGER_HOURLY_COLUMNS = (*CHARGER_KEY, *CELL, *_MEASURES)
 STATION_HOURLY_COLUMNS = ("stat_id", *CELL, *_MEASURES)
+STATION_SPEED_HOURLY_COLUMNS = ("stat_id", "speed", *CELL, *_MEASURES)
 
 _MICROS = 1_000_000
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def known_chargers(chargers: DataFrame, stations: DataFrame) -> DataFrame:
-    """core.dim_charger → 집계할 충전기. 컬럼은 stat_id, charger_id, first_seen_at, del_yn이다.
+    """core.dim_charger → 집계할 충전기.
+
+    컬럼은 stat_id, charger_id, first_seen_at, del_yn, output_kw다.
 
     stations는 transform/mart_dims.py의 mart_stations가 고른 충전소다. 현재 버전이면서 그
     충전소에 속한 충전기만 남긴다. mart.charger와 같은 기준이다. first_seen_at은 그 충전기의
     모든 버전 중 가장 이른 valid_from이다. 속성이 바뀌어 새 버전이 생겨도 처음 나타난 때는
-    그대로다. del_yn은 현재 버전의 값이고 거르지 않는다 (station_rows가 본다).
+    그대로다. del_yn과 output_kw는 현재 버전의 값이고 거르지 않는다 (station_rows와
+    station_speed_rows가 본다).
     """
     first_seen = chargers.groupBy(*CHARGER_KEY).agg(F.min("valid_from").alias("first_seen_at"))
     return (
         chargers.where(F.col("is_current"))
         .join(stations.select("stat_id"), "stat_id", "left_semi")
         .join(first_seen, list(CHARGER_KEY))
-        .select(*CHARGER_KEY, "first_seen_at", "del_yn")
+        .select(*CHARGER_KEY, "first_seen_at", "del_yn", "output_kw")
     )
 
 
@@ -116,10 +121,41 @@ def station_rows(occ: DataFrame, chargers: DataFrame) -> DataFrame:
     observable_weeks는 충전기 중 가장 큰 값이다. 새로 생긴 충전기 하나가 충전소를 '부족'으로
     만들지 않는다. 충전기가 모두 삭제 표시인 충전소는 행이 없다.
     """
-    alive = chargers.where(F.coalesce(F.col("del_yn"), F.lit("N")) != "Y").select(*CHARGER_KEY)
+    alive = _alive(chargers).select(*CHARGER_KEY)
+    return _summed(occ.join(alive, list(CHARGER_KEY), "left_semi"), ["stat_id"]).select(
+        *STATION_HOURLY_COLUMNS
+    )
+
+
+def station_speed_rows(occ: DataFrame, chargers: DataFrame, *, fast_min_kw: int) -> DataFrame:
+    """occupancy의 결과 → mart.agg_station_speed_hourly의 행.
+
+    컬럼은 STATION_SPEED_HOURLY_COLUMNS다. 충전소의 급속과 완속을 따로 더한다. 더하는 방법은
+    station_rows와 같다. 속도는 mart.charger.speed와 같은 함수로 가른다. 출력을 모르는 충전기는
+    어느 쪽에도 넣지 않는다: 그래서 급속과 완속의 합이 충전소 전체와 다를 수 있다. 그 속도의
+    충전기(삭제 표시 아님)가 없는 충전소는 그 속도의 행이 없다 (design.md 6장 "속도별 충전소
+    집계").
+    """
+    speeds = (
+        _alive(chargers)
+        .withColumn("speed", charger_speed(F.col("output_kw"), fast_min_kw=fast_min_kw))
+        .where(F.col("speed").isNotNull())
+        .select(*CHARGER_KEY, "speed")
+    )
+    return _summed(occ.join(speeds, list(CHARGER_KEY)), ["stat_id", "speed"]).select(
+        *STATION_SPEED_HOURLY_COLUMNS
+    )
+
+
+def _alive(chargers: DataFrame) -> DataFrame:
+    """삭제 표시(del_yn = 'Y')가 아닌 충전기. del_yn이 NULL이면 남긴다."""
+    return chargers.where(F.coalesce(F.col("del_yn"), F.lit("N")) != "Y")
+
+
+def _summed(occ: DataFrame, by: list[str]) -> DataFrame:
+    """충전기 × 칸의 값을 by와 칸으로 묶어 더한다. 충전소 집계 둘이 같은 정의를 쓰게 한다."""
     return (
-        occ.join(alive, list(CHARGER_KEY), "left_semi")
-        .groupBy("stat_id", *CELL)
+        occ.groupBy(*by, *CELL)
         .agg(
             F.sum("occupied_seconds").alias("occupied_seconds"),
             F.sum("observable_seconds").alias("observable_seconds"),
@@ -129,7 +165,6 @@ def station_rows(occ: DataFrame, chargers: DataFrame) -> DataFrame:
             F.sum("closed_seconds").alias("closed_seconds"),
         )
         .withColumn("avg_session_seconds", _average())
-        .select(*STATION_HOURLY_COLUMNS)
     )
 
 

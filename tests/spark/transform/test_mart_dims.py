@@ -1,5 +1,6 @@
 """Spark tests for eonje.transform.mart_dims: the current versions of core.dim_station /
-core.dim_charger -> the rows copy-dims writes to mart.station / mart.charger.
+core.dim_charger -> the rows copy-dims writes to mart.station / mart.charger, and the fast/slow
+split (charger_speed) that mart.charger and the per-speed station aggregate share.
 
 Inputs are dimension rows built from the real getChargerInfo page in tests/fixtures/evcharger,
 with the Iceberg columns of DIM_STATION / DIM_CHARGER: attributes as the dimension stores them
@@ -17,11 +18,13 @@ from typing import Any
 
 import pytest
 from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import functions as F
 
 from eonje.storage.lake.iceberg import DIM_CHARGER, DIM_STATION, IcebergTable
 from eonje.transform.mart_dims import (
     CHARGER_COLUMNS,
     STATION_COLUMNS,
+    charger_speed,
     mart_chargers,
     mart_stations,
 )
@@ -426,3 +429,27 @@ def test_charger_columns_are_the_mart_columns_in_order_without_dimension_only_co
     # THEN the columns are CHARGER_COLUMNS in order, and none of the dimension-only columns
     assert out.columns == list(CHARGER_COLUMNS)
     assert not set(CHARGER_DIM_ONLY) & set(out.columns)
+
+
+# --- charger_speed ----------------------------------------------------------
+
+SPEEDS_AROUND_THE_THRESHOLD = [
+    pytest.param(FAST_MIN_KW, "fast", id="at_threshold_fast"),
+    pytest.param(FAST_MIN_KW - 1, "slow", id="just_below_slow"),
+    pytest.param(None, None, id="unknown_output_null"),
+]
+
+
+@pytest.mark.parametrize(("output_kw", "speed"), SPEEDS_AROUND_THE_THRESHOLD)
+def test_charger_speed_is_fast_at_the_threshold_slow_just_below_it_and_null_without_output(
+    spark: SparkSession, output_kw: int | None, speed: str | None
+) -> None:
+    # GIVEN one output in an INT column, as dim_charger stores output_kw
+    outputs = spark.createDataFrame([(output_kw,)], "output_kw INT")
+
+    # WHEN it is split with the fast threshold at FAST_MIN_KW
+    split = charger_speed(F.col("output_kw"), fast_min_kw=FAST_MIN_KW)
+    (row,) = outputs.select(split.alias("speed")).collect()
+
+    # THEN an output equal to the threshold is fast, one below it slow, and no output gives NULL
+    assert row["speed"] == speed
