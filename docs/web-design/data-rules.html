@@ -79,8 +79,8 @@ function say(x, total, who) {                           // [문장, 그때의 �
     case "free": return [`${subj}거의 늘 여유 있어요`, `가장 붐빌 때도 ${freeText(x.peak, total)}.`];
     case "full": return [`${subj}거의 늘 차 있어요`, `가장 한가할 때도 ${freeText(x.low, total)}.`];
     case "flat": return [`${subj}하루 종일 ${word(x.mean)}`, `${freeText(x.mean, total)}.`];
-    case "busy": return [`${pre}${span(x.s, x.l)} 가장 붐벼요`, `그때는 ${freeText(x.r, total)}.`];
-    case "quiet": return [`${pre}${span(x.s, x.l)}가 가장 한가해요`, `그때는 ${freeText(x.r, total)}.`];
+    case "busy": return [`${subj}${span(x.s, x.l)} 붐벼요`, `그때는 ${freeText(x.r, total)}.`];
+    case "quiet": return [`${subj}${span(x.s, x.l)} 한가해요`, `그때는 ${freeText(x.r, total)}.`];
   }
 }
 const same = (a, b) => a.kind === b.kind && (a.kind === "busy" || a.kind === "quiet" ? Math.abs(a.s - b.s) <= 2 && Math.abs(a.s + a.l - b.s - b.l) <= 2 : true);

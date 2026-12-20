@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>언제충전 v1 시안</title>
+<meta name="claude:search" content="언제충전 웹 v1의 눌러 볼 수 있는 시안. 찾기(첫 화면, 결과, 결과 없음), 충전소 상세(결론 문장, 히트맵의 칸 고르기, 급속과 완속 전환, 설명 상자, 요일별 글), 내 충전소, 없는 충전소와 오류 화면을 PC와 휴대폰 크기로 바꿔 가며 본다. 실제 충전소 열한 곳의 데이터를 쓴다.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/sun-typeface/SUIT@2/fonts/variable/woff2/SUIT-Variable.css">
+<style>
+:root{
+  color-scheme:light;
+  /* 1층: 원시 값 */
+  --color-ink:#111315; --color-paper:#FFFFFF; --color-bone:#F2F2EF;
+  --color-cobalt-100:#DDE2FF; --color-cobalt-200:#C5CEFF; --color-cobalt-300:#8C9BFA; --color-cobalt-500:#4259E8; --color-cobalt-600:#2440E0; --color-cobalt-700:#1B31B8; --color-cobalt-800:#27328A; --color-cobalt-900:#16238A;
+  --color-apricot-200:#FFE2D6; --color-apricot-900:#4D2A1C;
+  --color-gray-50:#F4F4F2; --color-gray-75:#F1F1EF; --color-gray-100:#E4E4E1; --color-gray-300:#B4B8BD; --color-gray-400:#8D9198; --color-gray-500:#6B7078; --color-gray-700:#55595F; --color-gray-800:#2C2F33; --color-gray-850:#25282B; --color-gray-900:#1C1F22;
+  /* 2층: 뜻 (밝은 화면) */
+  --color-text-primary:var(--color-ink); --color-text-secondary:var(--color-gray-700); --color-text-tertiary:var(--color-gray-500); --color-text-inverse:var(--color-paper);
+  --color-bg-base:var(--color-paper); --color-bg-subtle:var(--color-gray-50); --color-bg-inverse:var(--color-ink);
+  --color-border:var(--color-gray-100); --color-border-strong:var(--color-ink);
+  --color-main:var(--color-cobalt-600); --color-main-hover:var(--color-cobalt-700); --color-main-active:var(--color-cobalt-900); --color-main-soft:var(--color-cobalt-200); --color-on-main:var(--color-paper);
+  --color-danger-bg:var(--color-apricot-200);
+  --color-action-bg:var(--color-main); --color-action-bg-hover:var(--color-main-hover); --color-action-bg-active:var(--color-main-active); --color-action-text:var(--color-on-main);
+  --color-disabled-bg:var(--color-gray-100); --color-disabled-text:var(--color-gray-500);
+  --color-focus:var(--color-ink);
+  --color-ramp-1:var(--color-gray-75); --color-ramp-2:var(--color-cobalt-200); --color-ramp-3:var(--color-cobalt-300); --color-ramp-4:var(--color-cobalt-500); --color-ramp-5:var(--color-cobalt-900);
+  /* 글자 */
+  --font-main:"SUIT Variable",SUIT,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
+  --text-display:38px; --text-display-sm:22px; --text-title:21px; --text-heading:17px; --text-body:16px; --text-caption:14px; --text-micro:12px;
+  --font-weight-regular:500; --font-weight-bold:700; --font-weight-heavy:800;
+  --leading-tight:1.3; --leading-normal:1.55;
+  --tracking-tight:-0.035em; --tracking-snug:-0.02em; --tracking-normal:0;
+  /* 간격과 모양 */
+  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:24px; --space-6:32px; --space-7:48px;
+  --radius-none:0; --radius-pill:999px;
+  --border-width:1px; --focus-ring-width:3px; --focus-ring-offset:2px;
+  --size-touch:44px; --size-icon:22px;
+  --duration-fast:120ms; --duration-normal:200ms; --ease-out:cubic-bezier(.2,0,0,1);
+  --breakpoint-md:768px; --width-content:720px;
+  --z-header:10; --z-popover:20; --z-toast:30;
+  /* 3층: 부품 */
+  --heatmap-gap:2px; --heatmap-gap-sm:1px; --heatmap-now:var(--color-text-primary);
+  --conclusion-underline:var(--color-main-soft);
+}
+@media (prefers-reduced-motion:reduce){:root{--duration-fast:0ms;--duration-normal:0ms}}
+/* 2층: 뜻 (어두운 화면). 실제 화면에서는 기기 설정(prefers-color-scheme)을 따른다 */
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --color-text-primary:var(--color-bone); --color-text-secondary:var(--color-gray-300); --color-text-tertiary:var(--color-gray-400); --color-text-inverse:var(--color-ink);
+  --color-bg-base:var(--color-ink); --color-bg-subtle:var(--color-gray-900); --color-bg-inverse:var(--color-bone);
+  --color-border:var(--color-gray-800); --color-border-strong:var(--color-bone);
+  --color-main:var(--color-cobalt-300); --color-main-hover:var(--color-cobalt-200); --color-main-active:var(--color-cobalt-100); --color-main-soft:var(--color-cobalt-800); --color-on-main:var(--color-ink);
+  --color-danger-bg:var(--color-apricot-900);
+  --color-disabled-bg:var(--color-gray-800); --color-disabled-text:var(--color-gray-400);
+  --color-focus:var(--color-bone);
+  --color-ramp-1:var(--color-gray-850); --color-ramp-2:var(--color-cobalt-800); --color-ramp-3:var(--color-cobalt-500); --color-ramp-4:var(--color-cobalt-300); --color-ramp-5:var(--color-cobalt-100);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--color-bg-subtle);color:var(--color-text-primary);font:var(--font-weight-regular) var(--text-body)/var(--leading-normal) var(--font-main);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit} a{color:inherit}
+/* 시안의 틀 (서비스의 화면이 아니다) */
+.proto{position:sticky;top:0;z-index:50;background:#2B2E31;color:#fff;font-size:13px;display:flex;gap:8px;align-items:center;padding:8px 14px;flex-wrap:wrap}
+.proto b{margin-right:6px} .proto button{background:none;border:1px solid #777;color:#fff;border-radius:4px;padding:4px 9px;cursor:pointer;font-size:13px} .proto button[aria-pressed=true]{background:#fff;color:#111;border-color:#fff}
+.proto .sep{width:1px;height:18px;background:#666}
+.app{background:var(--color-bg-base);margin:0 auto;min-height:100vh;position:relative}
+.vp-phone .app{width:390px;box-shadow:0 0 0 1px var(--color-border)}
+.vp-pc .app{width:100%}
+.page{padding:var(--space-4);padding-bottom:96px}
+.page:focus,.page:focus-visible{outline:0}
+.vp-pc .page{max-width:var(--width-content);margin:0 auto;padding:var(--space-6) var(--space-5) var(--space-7)}
+/* 헤더와 탭 */
+.hdr{display:none;border-bottom:var(--border-width) solid var(--color-border)}
+.vp-pc .hdr{display:block} .hdr>div{max-width:var(--width-content);margin:0 auto;padding:0 var(--space-5);display:flex;gap:var(--space-5);align-items:center;height:60px}
+.hdr .logo{font-weight:var(--font-weight-heavy);font-size:var(--text-heading);margin-right:auto;text-decoration:none}
+.hdr a.nav{font-weight:var(--font-weight-bold);color:var(--color-text-tertiary);text-decoration:none;height:60px;display:flex;align-items:center}
+.hdr a.nav[aria-current=page]{color:var(--color-main);box-shadow:inset 0 -2px 0 var(--color-main)}
+.tabs{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:390px;display:flex;background:var(--color-bg-base);border-top:var(--border-width) solid var(--color-border);z-index:var(--z-header)}
+.vp-pc .tabs{display:none}
+.tabs a{flex:1;text-align:center;padding:8px 0 10px;font-size:var(--text-micro);color:var(--color-text-tertiary);font-weight:var(--font-weight-bold);text-decoration:none;min-height:56px}
+.tabs a[aria-current=page]{color:var(--color-main)} .tabs svg{display:block;margin:0 auto 2px;width:var(--size-icon);height:var(--size-icon)}
+.top{display:flex;justify-content:space-between;align-items:center;margin:-4px 0 var(--space-3)} .vp-pc .top{margin-bottom:var(--space-5)}
+.textbtn{background:none;border:0;padding:0 4px;min-height:var(--size-touch);font-weight:var(--font-weight-bold);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
+/* 글자 */
+h1.screen{font-size:var(--text-title);font-weight:var(--font-weight-heavy);letter-spacing:var(--tracking-snug);line-height:var(--leading-tight);margin:0 0 var(--space-4)}
+h2.sec{font-size:var(--text-heading);font-weight:var(--font-weight-heavy);margin:0 0 var(--space-3);display:flex;align-items:center;gap:6px}
+section.blk{padding-top:var(--space-4);margin-top:var(--space-4);border-top:var(--border-width) solid var(--color-border)} .vp-pc section.blk{padding-top:var(--space-5);margin-top:var(--space-5)}
+p{margin:0} .sub{color:var(--color-text-secondary);font-size:var(--text-caption)} .dim{color:var(--color-text-tertiary);font-size:var(--text-micro)}
+.concl{font-size:var(--text-display-sm);font-weight:var(--font-weight-heavy);letter-spacing:var(--tracking-snug);line-height:var(--leading-tight);margin:0;word-break:keep-all}
+.vp-pc .concl{font-size:var(--text-display);letter-spacing:var(--tracking-tight)}
+.concl span{background:linear-gradient(transparent 58%,var(--conclusion-underline) 58%)}
+.concl.minor,.vp-pc .concl.minor{font-size:var(--text-heading);letter-spacing:var(--tracking-normal)} .vp-pc .concl.minor{font-size:var(--text-title);letter-spacing:var(--tracking-snug)}
+.concl.minor+.concl-sub{font-size:var(--text-caption)}
+.concl-sub{color:var(--color-text-secondary);margin:var(--space-1) 0 var(--space-4)}
+.stname{font-size:var(--text-heading);font-weight:var(--font-weight-bold);line-height:var(--leading-tight);margin:0 0 2px;word-break:keep-all}
+.facts{color:var(--color-text-secondary);font-size:var(--text-caption);margin:0 0 var(--space-5)}
+.tag{font-size:var(--text-micro);font-weight:var(--font-weight-bold);border:var(--border-width) solid var(--color-border-strong);padding:1px 6px;white-space:nowrap}
+/* 누르는 것 */
+.pills{display:flex;gap:var(--space-2);flex-wrap:wrap;margin:var(--space-3) 0}
+.pill{border:var(--border-width) solid var(--color-border);border-radius:var(--radius-pill);padding:0 16px;font-size:var(--text-caption);font-weight:var(--font-weight-bold);background:var(--color-bg-base);min-height:var(--size-touch);cursor:pointer;transition:background-color var(--duration-fast) var(--ease-out)}
+.pill:hover{background:var(--color-bg-subtle)} .pill[aria-pressed=true]{background:var(--color-action-bg);color:var(--color-action-text);border-color:var(--color-action-bg)}
+.btn{border:var(--border-width) solid var(--color-border-strong);border-radius:var(--radius-pill);padding:0 22px;font-weight:var(--font-weight-bold);background:var(--color-bg-base);min-height:48px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;transition:background-color var(--duration-fast) var(--ease-out)}
+.btn:hover{background:var(--color-bg-subtle)} .btn:active{background:var(--color-border)}
+.btn.primary{background:var(--color-action-bg);color:var(--color-action-text);border-color:var(--color-action-bg)} .btn.primary:hover{background:var(--color-action-bg-hover)} .btn.primary:active{background:var(--color-action-bg-active)}
+.btns{display:flex;gap:var(--space-2);flex-wrap:wrap}
+:focus-visible{outline:var(--focus-ring-width) solid var(--color-focus);outline-offset:var(--focus-ring-offset)}
+.search{display:flex;background:var(--color-bg-subtle);border-radius:var(--radius-pill);padding:4px 4px 4px 20px;align-items:center}
+.search:focus-within{outline:var(--focus-ring-width) solid var(--color-focus);outline-offset:var(--focus-ring-offset)}
+.search input{flex:1;border:0;background:none;font:inherit;font-size:var(--text-body);min-width:0;outline:0;color:var(--color-text-primary);height:var(--size-touch)} .search input::placeholder{color:var(--color-text-tertiary)}
+.search .btn{min-height:var(--size-touch);padding:0 18px}
+.link{color:var(--color-main);font-weight:var(--font-weight-bold);text-decoration:underline;text-underline-offset:3px;min-height:var(--size-touch);display:inline-flex;align-items:center}
+.icon-btn{background:none;border:0;width:var(--size-touch);height:var(--size-touch);margin:-12px -10px -12px -12px;cursor:pointer;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:15px;color:var(--color-text-secondary)}
+/* 히트맵 */
+.hm{display:grid;grid-template-columns:20px repeat(24,minmax(0,1fr));gap:var(--heatmap-gap);touch-action:manipulation}
+.vp-phone .hm{grid-template-columns:14px repeat(24,minmax(0,1fr));gap:var(--heatmap-gap-sm)}
+.hm span{font-size:var(--text-micro);color:var(--color-text-tertiary);align-self:center;white-space:nowrap;line-height:1} .hm .hh{padding-bottom:2px} .hm span.today{color:var(--color-text-primary);font-weight:var(--font-weight-heavy)}
+.hm i{display:block;aspect-ratio:1;cursor:pointer}
+.l0{background-color:var(--color-ramp-1)}.l1{background-color:var(--color-ramp-2)}.l2{background-color:var(--color-ramp-3)}.l3{background-color:var(--color-ramp-4)}.l4{background-color:var(--color-ramp-5)}
+.thin{background:repeating-linear-gradient(45deg,var(--color-bg-base) 0 3px,var(--color-ramp-2) 3px 4px)}
+.hm i.sel{outline:2px solid var(--heatmap-now);outline-offset:1px;position:relative;z-index:1}
+.vp-phone .hm i.sel{outline-offset:0}
+.legend{display:flex;align-items:center;gap:var(--space-2);font-size:var(--text-micro);color:var(--color-text-tertiary);margin-top:var(--space-3);flex-wrap:wrap} .legend i{display:inline-block;width:14px;height:14px}
+.pick{display:flex;align-items:center;gap:var(--space-2);background:var(--color-bg-subtle);padding:var(--space-3)}
+.pick .step{width:var(--size-touch);height:var(--size-touch);border:var(--border-width) solid var(--color-border-strong);border-radius:50%;background:var(--color-bg-base);cursor:pointer;flex:none;font-size:14px}
+.pick .txt{flex:1;min-width:0;padding:0 var(--space-2)} .pick b{font-weight:var(--font-weight-bold)}
+.seg{display:inline-flex;border:var(--border-width) solid var(--color-border-strong);border-radius:var(--radius-pill);padding:3px;margin-bottom:var(--space-4)}
+.seg button{border:0;background:none;border-radius:var(--radius-pill);min-height:var(--size-touch);padding:0 16px;font-size:var(--text-caption);color:var(--color-text-primary);font-weight:var(--font-weight-bold);cursor:pointer} .seg button[aria-pressed=true]{background:var(--color-action-bg);color:var(--color-action-text)}
+.pop{position:absolute;z-index:var(--z-popover);left:0;top:calc(100% + 6px);border:var(--border-width) solid var(--color-border-strong);padding:var(--space-3) var(--space-4);font-size:var(--text-caption);font-weight:var(--font-weight-regular);width:min(340px,calc(100vw - 48px));background:var(--color-bg-base)}
+details.days{margin-top:var(--space-3)} details.days summary{cursor:pointer;font-weight:var(--font-weight-bold);min-height:var(--size-touch);display:flex;align-items:center;list-style:none} details.days summary::-webkit-details-marker{display:none} details.days summary::after{content:"▾";margin-left:6px} details.days[open] summary::after{content:"▴"}
+details.days dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px var(--space-4);font-size:var(--text-caption)} details.days dt{font-weight:var(--font-weight-bold)} details.days dd{margin:0;color:var(--color-text-secondary)}
+/* 목록 */
+.row{display:block;padding:var(--space-4) 0;border-bottom:var(--border-width) solid var(--color-border);text-decoration:none}
+.row:hover .stname{text-decoration:underline;text-underline-offset:3px}
+.row .hd{display:flex;gap:var(--space-3);align-items:baseline;justify-content:space-between} .vp-phone .row .hd{display:block}
+.row .word{font-size:var(--text-caption);font-weight:var(--font-weight-bold);white-space:nowrap} .row .word.none{color:var(--color-text-tertiary);font-weight:var(--font-weight-regular)}
+.row .addr{font-size:var(--text-caption);color:var(--color-text-tertiary);margin:2px 0 var(--space-2)}
+.strip{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:var(--heatmap-gap)} .vp-phone .strip{gap:var(--heatmap-gap-sm)} .strip i{display:block;height:16px} .strip i.sel{outline:2px solid var(--heatmap-now);outline-offset:-2px}
+.ticks{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));font-size:var(--text-micro);color:var(--color-text-tertiary);margin-top:2px} .ticks span{white-space:nowrap}
+.pager{display:flex;justify-content:space-between;align-items:center;margin-top:var(--space-5)}
+/* 내용 */
+.nowbox{background:var(--color-bg-subtle);padding:var(--space-4)} .nowbox b{font-weight:var(--font-weight-bold)}
+.cline{display:flex;justify-content:space-between;padding:var(--space-3) 0;border-bottom:var(--border-width) solid var(--color-border)}
+.fault{background:var(--color-danger-bg);padding:var(--space-3) var(--space-4);margin-top:var(--space-3);font-weight:var(--font-weight-bold)}
+.warn{border:var(--border-width) solid var(--color-border-strong);padding:var(--space-3) var(--space-4);margin:0 0 var(--space-5);font-size:var(--text-caption)} .warn b{font-weight:var(--font-weight-bold)}
+dl.info{margin:0;display:grid;grid-template-columns:72px 1fr;gap:var(--space-2) var(--space-4);font-size:var(--text-caption)} dl.info dt{color:var(--color-text-tertiary)} dl.info dd{margin:0}
+.toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%) translateY(8px);background:var(--color-bg-inverse);color:var(--color-text-inverse);padding:var(--space-3) var(--space-5);border-radius:var(--radius-pill);font-size:var(--text-caption);font-weight:var(--font-weight-bold);opacity:0;pointer-events:none;transition:opacity var(--duration-normal) var(--ease-out),transform var(--duration-normal) var(--ease-out);z-index:var(--z-toast);white-space:nowrap}
+.toast.on{opacity:1;transform:translateX(-50%)}
+.foot{margin-top:var(--space-7);padding-top:var(--space-5);border-top:var(--border-width) solid var(--color-border);font-size:var(--text-caption);display:flex;flex-direction:column;gap:2px;align-items:flex-start}
+.note{font-size:var(--text-micro);color:#8a5a00;background:#FFF4D6;padding:2px 6px;display:inline-block;margin-top:6px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+</style></head><body>
+<div class="proto" role="toolbar" aria-label="시안 도구"><b>시안</b>
+ <button data-vp="phone">휴대폰</button><button data-vp="pc">PC</button><span class="sep"></span><button data-th="light">밝게</button><button data-th="dark">어둡게</button><span class="sep"></span>
+ <button data-go="#/">첫 화면</button><button data-go="#/list">찾기 결과</button><button data-go="#/list?q=없는곳">결과 없음</button><button data-go="#/s/typical_p90">상세</button><button data-go="#/s/mixed">급속과 완속</button><button data-go="#/s/emptiest">모두 고장</button><button data-go="#/s/no_aggregate">기록 없음</button><button data-go="#/my">내 충전소</button><button data-go="#/s/zzz">없는 충전소</button><button data-go="#/error">오류</button>
+</div>
+<div class="app">
+ <header class="hdr"><div><a class="logo" href="#/">언제충전</a><a class="nav" href="#/" data-tab="find">찾기</a><a class="nav" href="#/my" data-tab="my">내 충전소</a></div></header>
+ <main class="page" id="page" tabindex="-1"></main>
+ <nav class="tabs" aria-label="메뉴"><a href="#/" data-tab="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>찾기</a><a href="#/my" data-tab="my"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8L3.5 9.7l5.9-.9z"/></svg>내 충전소</a></nav>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+const D = {"now":{"dow":7,"hour":12},"fetched_at":"2026-12-20T03:14:00Z","count":1062,"details":{"typical_p50":{"key":"typical_p50","id":"CV001062","name":"사당노외공영주차장","address":"서울특별시 서초구 과천대로 950-18","location":"지상1층 사당노외공영주차장 입구에서 직선거리 110M","facility":"주차","operator":"채비","phone":"1522-2573","hours":"24시간 이용가능","free_parking":false,"restricted":false,"restriction":null,"note":null,"count":{"total":8,"fast":0,"slow":8},"kw":{"min":7,"max":7},"chargers":[["01",7,"slow","available","충전대기","2026-12-19T18:11:00Z","F","1"],["02",7,"slow","available","충전대기","2026-12-19T18:11:00Z","F","1"],["03",7,"slow","available","충전대기","2026-12-19T18:11:00Z","F","1"],["04",7,"slow","abnormal","통신이상","2026-12-19T18:11:00Z","F","1"],["05",7,"slow","available","충전대기","2026-12-19T21:20:00Z","F","1"],["06",7,"slow","available","충전대기","2026-12-19T18:11:00Z","F","1"],["07",7,"slow","available","충전대기","2026-12-19T18:11:00Z","F","1"],["08",7,"slow","available","충전대기","2026-12-19T18:11:00Z","F","1"]],"sessions":270,"avg":12919,"period":["2026-11-22","2026-12-19"],"cells":[0.136,0.156,0.185,0.141,0.11,0.076,0.05,0.065,0.109,0.145,0.249,0.281,0.23,0.219,0.159,0.148,0.138,0.192,0.267,0.343,0.375,0.267,0.166,0.118,0.068,0.073,0.078,0.063,0.062,0.06,0.031,0.034,0.093,0.169,0.21,0.289,0.263,0.253,0.286,0.269,0.24,0.265,0.371,0.422,0.406,0.307,0.139,0.105,0.062,0.062,0.062,0.062,0.024,0.0,0.0,0.034,0.161,0.213,0.26,0.307,0.307,0.326,0.268,0.225,0.267,0.356,0.372,0.399,0.484,0.372,0.287,0.197,0.131,0.091,0.039,0.018,0.0,0.015,0.013,0.0,0.048,0.109,0.125,0.125,0.135,0.162,0.167,0.175,0.13,0.156,0.195,0.306,0.381,0.331,0.308,0.18,0.06,0.031,0.052,0.062,0.04,0.0,0.0,0.013,0.057,0.093,0.156,0.221,0.307,0.264,0.193,0.141,0.098,0.238,0.308,0.286,0.309,0.393,0.305,0.28,0.139,0.094,0.094,0.063,0.072,0.109,0.099,0.125,0.159,0.136,0.065,0.145,0.222,0.267,0.264,0.302,0.243,0.338,0.323,0.453,0.44,0.337,0.214,0.185,0.139,0.133,0.099,0.099,0.138,0.151,0.128,0.099,0.07,0.062,0.094,0.088,0.169,0.283,0.333,0.386,0.28,0.203,0.213,0.225,0.234,0.183,0.153,0.18]},"most_chargers":{"key":"most_chargers","id":"PL000809","name":"서초그랑자이","address":"서울특별시 서초구 효령로 391","location":null,"facility":"공동주택","operator":"플러그링크","phone":"1533-0702","hours":"24시간 이용가능","free_parking":false,"restricted":true,"restriction":"시설 상황에 따라 이용이 제한될 수 있음","note":null,"count":{"total":100,"fast":0,"slow":100},"kw":{"min":7,"max":7},"chargers":[["00",7,"slow","occupied","충전중","2026-12-20T00:50:00Z","B","4"],["01",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["02",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["03",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["04",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["05",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["06",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["07",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["08",7,"slow","available","충전대기","2026-12-20T00:10:00Z","B","4"],["09",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["10",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["11",7,"slow","available","충전대기","2026-12-20T02:20:00Z","B","4"],["12",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["13",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["14",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["15",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["16",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["17",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["18",7,"slow","available","충전대기","2026-12-19T23:50:00Z","B","4"],["19",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["20",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["21",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["22",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["23",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["24",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["25",7,"slow","available","충전대기","2026-12-19T19:10:00Z","B","4"],["26",7,"slow","occupied","충전중","2026-12-20T01:40:00Z","B","4"],["27",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["28",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["29",7,"slow","available","충전대기","2026-12-20T01:50:00Z","B","4"],["30",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["31",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["32",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["33",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["34",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["35",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["36",7,"slow","occupied","충전중","2026-12-20T00:50:00Z","B","4"],["37",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["38",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["39",7,"slow","occupied","충전중","2026-12-20T00:20:00Z","B","4"],["40",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["41",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["42",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["43",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["44",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["45",7,"slow","available","충전대기","2026-12-19T23:40:00Z","B","4"],["46",7,"slow","available","충전대기","2026-12-20T01:10:00Z","B","4"],["47",7,"slow","available","충전대기","2026-12-20T02:50:00Z","B","4"],["48",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["49",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["50",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["51",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["52",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["53",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["54",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["55",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["56",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["57",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["58",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["59",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["60",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["61",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["62",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["63",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["64",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["65",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["66",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["67",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["68",7,"slow","occupied","충전중","2026-12-20T01:20:00Z","B","4"],["69",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["70",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["71",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["72",7,"slow","available","충전대기","2026-12-20T02:20:00Z","B","4"],["73",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["74",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["75",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["76",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["77",7,"slow","available","충전대기","2026-12-19T20:30:00Z","B","4"],["78",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["79",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["80",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["81",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["82",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["83",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["84",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["85",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["86",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["87",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["88",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["89",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["90",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["91",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["92",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["93",7,"slow","available","충전대기","2026-12-20T01:40:00Z","B","4"],["94",7,"slow","occupied","충전중","2026-12-20T00:10:00Z","B","4"],["95",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["96",7,"slow","available","충전대기","2026-12-19T23:40:00Z","B","4"],["97",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["98",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["99",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"]],"sessions":929,"avg":56419,"period":["2026-11-22","2026-12-19"],"cells":[0.324,0.328,0.328,0.328,0.328,0.326,0.308,0.263,0.221,0.155,0.119,0.11,0.101,0.101,0.109,0.118,0.131,0.139,0.167,0.212,0.245,0.276,0.298,0.305,0.314,0.318,0.319,0.32,0.319,0.305,0.288,0.243,0.188,0.146,0.107,0.105,0.103,0.098,0.101,0.095,0.092,0.11,0.144,0.176,0.202,0.221,0.249,0.262,0.272,0.275,0.278,0.28,0.276,0.267,0.244,0.212,0.177,0.131,0.105,0.103,0.089,0.088,0.083,0.085,0.103,0.128,0.165,0.211,0.242,0.253,0.285,0.312,0.322,0.324,0.329,0.329,0.329,0.319,0.302,0.266,0.214,0.153,0.108,0.095,0.087,0.091,0.095,0.103,0.116,0.12,0.152,0.183,0.222,0.238,0.258,0.273,0.281,0.288,0.29,0.286,0.285,0.28,0.265,0.231,0.185,0.14,0.116,0.099,0.093,0.097,0.112,0.114,0.135,0.16,0.183,0.211,0.249,0.283,0.306,0.328,0.346,0.35,0.355,0.357,0.357,0.357,0.352,0.322,0.287,0.254,0.233,0.218,0.198,0.185,0.206,0.216,0.22,0.225,0.249,0.273,0.283,0.307,0.329,0.341,0.371,0.376,0.378,0.378,0.379,0.377,0.362,0.331,0.306,0.279,0.246,0.226,0.225,0.224,0.213,0.22,0.232,0.238,0.246,0.257,0.27,0.283,0.299,0.317]},"single_charger":{"key":"single_charger","id":"PI760142","name":"평화빌딩","address":"서울특별시 강남구 역삼로 456-2","location":"(대치동, 평화빌딩) 지상1층주차장 출입구 정면방향 20M","facility":"기타","operator":"GS차지비","phone":"1600-4047","hours":"08:00 ~ 22:00","free_parking":true,"restricted":true,"restriction":"시설 상황에 따라 이용이 제한될 수 있음, 거주자외 출입제한","note":null,"count":{"total":1,"fast":0,"slow":1},"kw":{"min":7,"max":7},"chargers":[["01",7,"slow","available","충전대기","2026-12-19T18:11:00Z","F","1"]],"sessions":47,"avg":15366,"period":["2026-11-22","2026-12-19"],"cells":[0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.315,0.331,0.685,0.75,0.75,0.666,0.585,0.56,0.419,0.003,0.0,0.06,0.25,0.25,0.25,0.215,0.0,0.102,0.25,0.25,0.25,0.25,0.25,0.25,0.084,0.021,0.25,0.311,0.665,0.75,0.731,0.5,0.149,0.0,0.019,0.662,0.792,0.75,0.651,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.106,0.0,0.0,0.04,0.25,0.25,0.148,0.206,0.044,0.0,0.0,0.141,0.315,0.25,0.25,0.435,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.581,0.71,0.108,0.123,0.29,0.5,0.5,0.5,0.602,0.565,0.5,0.5,0.35,0.5,0.252,0.25,0.25,0.25,0.25,0.455,0.5,0.5,0.5,0.5,0.356,0.25,0.044,0.102,0.25,0.25,0.31,0.5,0.273,0.168,0.123,0.266,0.189,0.25,0.414,0.365,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.414,0.5,0.481,0.25,0.25,0.085,0.0,0.165,0.231,0.04,0.25,0.25,0.044,0.0,0.0,0.0,0.231,0.0,0.0,0.0,0.0,0.0,0.0,0.019,0.25,0.25,0.127,0.0,0.082,0.582,0.5,0.273,0.25,0.394,0.294,0.173,0.206,0.25,0.435,0.5]},"typical_p10":{"key":"typical_p10","id":"LU003292","name":"오류동동부아파트","address":"서울특별시 구로구 경인로 248-14","location":"101동지하2층주차장 101동뒤지상주차장","facility":"공동주택","operator":"LG유플러스볼트업","phone":"1660-0365","hours":"24시간 이용가능","free_parking":true,"restricted":true,"restriction":"시설 상황에 따라 이용이 제한될 수 있음.","note":null,"count":{"total":9,"fast":0,"slow":9},"kw":{"min":7,"max":7},"chargers":[["01",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","1"],["02",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","1"],["03",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","1"],["04",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","1"],["05",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","1"],["06",7,"slow","available","충전대기","2026-12-19T18:11:00Z","F","1"],["07",7,"slow","available","충전대기","2026-12-19T18:11:00Z","F","1"],["08",7,"slow","available","충전대기","2026-12-19T18:11:00Z","F","1"],["09",7,"slow","available","충전대기","2026-12-19T18:11:00Z","F","1"]],"sessions":14,"avg":23416,"period":["2026-11-22","2026-12-19"],"cells":[0.028,0.028,0.028,0.028,0.028,0.028,0.016,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.02,0.028,0.028,0.028,0.028,0.028,0.028,0.015,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.025,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.009,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.009,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.003,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.008,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.023,0.0,0.022,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.002,0.028,0.028,0.028,0.028,0.053,0.039,0.028,0.028,0.028,0.028,0.028,0.004,0.0,0.0,0.021,0.052,0.03,0.0,0.006,0.028,0.028,0.028,0.025,0.0,0.0,0.0,0.009,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.028,0.011,0.0,0.0,0.0,0.0,0.018,0.04,0.04,0.028,0.028,0.028,0.028,0.028]},"emptiest":{"key":"emptiest","id":"BNAG3302","name":"이앤씨6차","address":"서울특별시 구로구 디지털로31길 41","location":"주차장","facility":"기타","operator":"블루네트웍스","phone":"1833-9131","hours":"24시간 이용가능","free_parking":true,"restricted":false,"restriction":"상황에 따라 변동","note":"상황에 따라 변동","count":{"total":5,"fast":2,"slow":3},"kw":{"min":7,"max":100},"chargers":[["01",100,"fast","abnormal","상태미확인","2026-12-19T18:11:00Z","B","2"],["02",100,"fast","abnormal","상태미확인","2026-12-19T18:11:00Z","B","2"],["03",7,"slow","abnormal","상태미확인","2026-12-19T18:11:00Z","B","2"],["05",7,"slow","abnormal","상태미확인","2026-12-19T18:11:00Z","B","2"],["07",7,"slow","abnormal","상태미확인","2026-12-19T18:11:00Z","B","2"]],"sessions":0,"avg":null,"period":["2026-11-22","2026-12-19"],"cells":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]},"no_aggregate":{"key":"no_aggregate","id":"IN120002","name":"두산타워","address":"서울특별시 중구 장충단로 275","location":"지하 5층 (D12/D14/D15)","facility":"공동주택","operator":"신세계아이앤씨","phone":"1899-7495","hours":"24시간 이용가능","free_parking":false,"restricted":true,"restriction":"시설 상황에 따라 이용이 제한될 수 있음","note":null,"count":{"total":0,"fast":0,"slow":0},"kw":{"min":null,"max":null},"chargers":[],"sessions":null,"avg":null,"period":null,"cells":null},"busiest":{"key":"busiest","id":"PK000292","name":"동아우이동2차차고지","address":"서울특별시 강북구 삼양로 648","location":null,"facility":null,"operator":"펌프킨","phone":"1522-7433","hours":"해당차고지는 상용차 전용으로 승용차 이용에 제한이","free_parking":false,"restricted":true,"restriction":"해당차고지는 상용차 전용으로 승용차 이용에 제한이 있을수 있음","note":null,"count":{"total":8,"fast":8,"slow":0},"kw":{"min":120,"max":120},"chargers":[["01",120,"fast","occupied","충전중","2026-12-19T18:11:00Z","F","1"],["02",120,"fast","occupied","충전중","2026-12-19T18:11:00Z","F","1"],["03",120,"fast","available","충전대기","2026-12-19T18:11:00Z","F","1"],["04",120,"fast","available","충전대기","2026-12-19T18:11:00Z","F","1"],["05",120,"fast","occupied","충전중","2026-12-19T18:11:00Z","F","1"],["06",120,"fast","occupied","충전중","2026-12-19T18:11:00Z","F","1"],["07",120,"fast","occupied","충전중","2026-12-19T18:11:00Z","F","1"],["08",120,"fast","occupied","충전중","2026-12-19T18:11:00Z","F","1"]],"sessions":326,"avg":52082,"period":["2026-11-22","2026-12-19"],"cells":[0.482,0.892,0.938,0.938,0.938,0.938,0.938,0.938,0.969,0.965,0.932,0.938,0.901,0.906,0.867,0.867,0.835,0.701,0.719,0.76,0.781,0.781,0.781,0.781,0.432,0.741,0.781,0.781,0.781,0.781,0.756,0.747,0.834,0.855,0.905,0.897,0.869,0.794,0.79,0.812,0.853,0.86,0.844,0.844,0.844,0.844,0.844,0.844,0.466,0.893,0.938,0.938,0.938,0.938,0.938,0.948,0.922,0.911,0.932,0.896,0.948,0.903,0.875,0.931,0.958,0.892,0.881,0.875,0.875,0.875,0.875,0.875,0.484,0.836,0.875,0.875,0.875,0.875,0.875,0.841,0.857,0.787,0.822,0.853,0.933,0.969,0.95,0.927,0.863,0.896,0.932,0.938,0.938,0.938,0.938,0.938,0.518,0.893,0.93,0.875,0.875,0.875,0.875,0.874,0.939,0.995,0.985,0.985,0.998,0.995,0.907,0.953,0.969,0.939,0.912,0.906,0.906,0.906,0.906,0.906,0.501,0.842,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.906,0.482,0.913,0.938,0.938,0.938,0.938,0.938,0.938,0.938,0.938,0.938,0.938,0.938,0.938,0.938,0.938,0.938,0.938,0.938,0.938,0.938,0.938,0.938,0.938]},"mixed":{"key":"mixed","id":"CV002274","name":"TP TOWER","address":"서울특별시 영등포구 의사당대로 96","location":"지하1~3층 주차장","facility":"공동주택","operator":"채비","phone":"1522-2573","hours":"24시간 이용가능","free_parking":false,"restricted":false,"restriction":null,"note":null,"count":{"total":32,"fast":15,"slow":17},"kw":{"min":7,"max":50},"chargers":[["01",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","1"],["02",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","1"],["03",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","1"],["04",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","1"],["05",50,"fast","available","충전대기","2026-12-19T18:11:00Z","B","2"],["06",50,"fast","available","충전대기","2026-12-19T18:11:00Z","B","2"],["07",50,"fast","available","충전대기","2026-12-19T18:11:00Z","B","2"],["08",50,"fast","available","충전대기","2026-12-19T18:11:00Z","B","2"],["09",7,"slow","abnormal","통신이상","2026-12-20T02:50:00Z","B","2"],["10",7,"slow","occupied","충전중","2026-12-20T02:10:00Z","B","2"],["11",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","2"],["12",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","2"],["13",50,"fast","available","충전대기","2026-12-19T18:11:00Z","B","3"],["14",50,"fast","available","충전대기","2026-12-19T18:11:00Z","B","3"],["15",50,"fast","available","충전대기","2026-12-19T18:11:00Z","B","3"],["16",50,"fast","available","충전대기","2026-12-19T18:11:00Z","B","3"],["17",50,"fast","available","충전대기","2026-12-19T18:11:00Z","B","3"],["18",50,"fast","available","충전대기","2026-12-19T18:11:00Z","B","3"],["19",50,"fast","available","충전대기","2026-12-19T18:11:00Z","B","3"],["20",50,"fast","available","충전대기","2026-12-19T18:11:00Z","B","3"],["21",50,"fast","available","충전대기","2026-12-19T18:11:00Z","B","3"],["22",50,"fast","available","충전대기","2026-12-19T18:11:00Z","B","3"],["23",50,"fast","available","충전대기","2026-12-19T18:11:00Z","B","3"],["24",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","3"],["25",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","3"],["26",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","3"],["27",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","3"],["28",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","3"],["29",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","3"],["30",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","3"],["31",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","3"],["32",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","3"]],"sessions":458,"avg":10546,"period":["2026-11-22","2026-12-19"],"cells":[0.008,0.008,0.008,0.008,0.012,0.016,0.028,0.13,0.206,0.182,0.139,0.136,0.163,0.144,0.117,0.085,0.063,0.041,0.047,0.05,0.032,0.027,0.02,0.016,0.016,0.016,0.016,0.016,0.028,0.033,0.036,0.152,0.249,0.236,0.174,0.142,0.13,0.115,0.11,0.096,0.116,0.087,0.101,0.077,0.075,0.044,0.028,0.023,0.023,0.023,0.02,0.016,0.011,0.008,0.013,0.114,0.198,0.18,0.117,0.084,0.098,0.1,0.088,0.092,0.081,0.053,0.061,0.07,0.058,0.033,0.023,0.016,0.016,0.016,0.016,0.011,0.008,0.014,0.014,0.091,0.181,0.179,0.131,0.125,0.125,0.123,0.125,0.113,0.082,0.059,0.048,0.073,0.067,0.042,0.023,0.015,0.001,0.0,0.0,0.0,0.004,0.008,0.017,0.196,0.359,0.337,0.234,0.214,0.226,0.188,0.155,0.111,0.095,0.074,0.043,0.043,0.041,0.033,0.004,0.008,0.008,0.008,0.008,0.008,0.008,0.008,0.008,0.008,0.008,0.008,0.015,0.018,0.059,0.077,0.037,0.027,0.009,0.018,0.038,0.038,0.022,0.008,0.013,0.008,0.008,0.008,0.008,0.008,0.008,0.008,0.028,0.024,0.031,0.031,0.031,0.046,0.04,0.03,0.036,0.022,0.031,0.034,0.038,0.039,0.016,0.008,0.008,0.008]},"typical_p90":{"key":"typical_p90","id":"PI768775","name":"빌리브파비오더까사오피스텔","address":"서울특별시 강남구 자곡로 186","location":"지하4층 01번기둥, 지하4층 03번기둥","facility":"기타","operator":"GS차지비","phone":"1600-4047","hours":"24시간 이용가능","free_parking":false,"restricted":false,"restriction":null,"note":null,"count":{"total":9,"fast":0,"slow":9},"kw":{"min":7,"max":7},"chargers":[["01",7,"slow","available","충전대기","2026-12-19T18:11:00Z","B","4"],["02",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["03",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["04",7,"slow","available","충전대기","2026-12-19T23:30:00Z","B","4"],["05",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["06",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["07",7,"slow","available","충전대기","2026-12-20T01:10:00Z","B","4"],["08",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"],["09",7,"slow","occupied","충전중","2026-12-19T18:11:00Z","B","4"]],"sessions":179,"avg":52996,"period":["2026-11-22","2026-12-19"],"cells":[0.642,0.678,0.694,0.694,0.694,0.694,0.694,0.658,0.466,0.311,0.23,0.148,0.09,0.111,0.111,0.093,0.097,0.084,0.112,0.189,0.295,0.439,0.573,0.672,0.737,0.778,0.778,0.778,0.778,0.778,0.778,0.706,0.488,0.368,0.293,0.165,0.08,0.056,0.056,0.056,0.057,0.083,0.105,0.176,0.222,0.242,0.275,0.36,0.413,0.444,0.444,0.444,0.444,0.444,0.426,0.379,0.32,0.262,0.298,0.263,0.203,0.167,0.149,0.155,0.167,0.167,0.179,0.255,0.401,0.462,0.53,0.59,0.583,0.583,0.592,0.611,0.611,0.611,0.582,0.504,0.364,0.261,0.229,0.224,0.245,0.225,0.202,0.194,0.22,0.194,0.242,0.327,0.341,0.345,0.448,0.47,0.481,0.5,0.5,0.5,0.5,0.482,0.459,0.392,0.325,0.281,0.191,0.102,0.083,0.083,0.085,0.111,0.052,0.071,0.129,0.21,0.287,0.402,0.571,0.737,0.8,0.833,0.816,0.806,0.806,0.806,0.806,0.767,0.713,0.581,0.505,0.432,0.366,0.377,0.375,0.379,0.405,0.462,0.51,0.541,0.62,0.639,0.693,0.825,0.888,0.889,0.914,0.917,0.917,0.917,0.915,0.857,0.813,0.799,0.741,0.698,0.584,0.49,0.494,0.393,0.359,0.374,0.381,0.441,0.463,0.556,0.6,0.608]},"longest_name":{"key":"longest_name","id":"CV000888","name":"포르쉐 HPC 데스티네이션 서울 웨스틴 조선 호텔 지상1층","address":"서울특별시 중구 소공로 106","location":"지상1층 호텔정문에서 올라오면 바로 정면","facility":"상업","operator":"채비","phone":"1522-2573","hours":"09:00~18:00","free_parking":true,"restricted":false,"restriction":null,"note":"주차료는 운영사 기준이며 실제와 다를 수 있습니다. 방문 전 확인바랍니다.","count":{"total":2,"fast":2,"slow":0},"kw":{"min":320,"max":320},"chargers":[["01",320,"fast","available","충전대기","2026-12-20T02:20:00Z","F","1"],["02",320,"fast","available","충전대기","2026-12-20T02:50:00Z","F","1"]],"sessions":363,"avg":1439,"period":["2026-11-22","2026-12-19"],"cells":[0.135,0.001,0.083,0.042,0.052,0.062,0.021,0.0,0.062,0.051,0.001,0.0,0.04,0.251,0.032,0.229,0.177,0.083,0.074,0.073,0.207,0.042,0.001,0.083,0.01,0.021,0.093,0.082,0.147,0.052,0.114,0.0,0.081,0.096,0.0,0.177,0.041,0.053,0.144,0.135,0.095,0.063,0.135,0.115,0.396,0.094,0.001,0.041,0.074,0.0,0.073,0.104,0.144,0.073,0.074,0.051,0.177,0.156,0.072,0.064,0.247,0.232,0.094,0.093,0.176,0.126,0.072,0.125,0.167,0.114,0.042,0.042,0.0,0.0,0.124,0.113,0.178,0.198,0.249,0.033,0.115,0.0,0.114,0.032,0.124,0.166,0.096,0.104,0.062,0.124,0.135,0.261,0.324,0.011,0.011,0.0,0.0,0.0,0.01,0.196,0.044,0.061,0.168,0.156,0.115,0.291,0.126,0.272,0.196,0.249,0.168,0.229,0.292,0.105,0.072,0.021,0.249,0.053,0.042,0.0,0.052,0.073,0.083,0.156,0.063,0.042,0.083,0.115,0.094,0.021,0.103,0.219,0.147,0.167,0.074,0.041,0.083,0.042,0.021,0.103,0.115,0.197,0.084,0.063,0.01,0.0,0.103,0.3,0.218,0.282,0.324,0.343,0.053,0.229,0.125,0.27,0.126,0.146,0.011,0.062,0.042,0.229,0.062,0.207,0.312,0.138,0.01,0.021]},"thin_cells":{"key":"thin_cells","id":"EV021845","name":"서울성북 이편한세상보문 1","address":"서울 성북구 낙산길 255","location":"지하2층 주차장","facility":"공동주택","operator":"에버온","phone":"1661-7766","hours":"24시간 운영","free_parking":true,"restricted":false,"restriction":null,"note":null,"count":{"total":1,"fast":0,"slow":1},"kw":{"min":7,"max":7},"chargers":[["01",7,"slow","available","충전대기","2026-12-20T00:20:00Z","B","2"]],"sessions":14,"avg":32887,"period":["2026-11-22","2026-12-19"],"cells":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,0.5,0.5,0.969,1.0,0.932,1.0,1.0,1.0,1.0,1.0,1.0,0.607,0.5,0.743,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,0.571,0.085,0.0,0.0,0.0,0.0,0.0,0.158,0.129,0.0,0.0,0.326,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.039,0.0,0.138,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.364,0.164,0.691,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,0.907,0.5,0.256,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]}},"rows":[{"id":"HM000223","name":"_더피나클강남","address":"서울특별시 강남구 학동로 343","facility":"공동주택","count":{"total":6,"fast":0,"slow":6},"today":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.073,0.197,0.182,0.167,0.165,0.147,0.111,0.047,0.003,0.0,0.0,0.007,0.042]},{"id":"HM110167","name":"_메리츠화재 강남사옥","address":"서울특별시 강남구 강남대로 382","facility":"공동주택","count":{"total":5,"fast":0,"slow":5},"today":[0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.218,0.25,0.25,0.225,0.25,0.25,0.268,0.3,0.269,0.232,0.2,0.231,0.25,0.25]},{"id":"HM110195","name":"_삼성동빌딩","address":"서울특별시 강남구 삼성로 512","facility":"공동주택","count":{"total":2,"fast":0,"slow":2},"today":[0.217,0.125,0.125,0.125,0.125,0.125,0.125,0.125,0.101,0.0,0.0,0.152,0.383,0.5,0.52,0.737,0.602,0.43,0.334,0.25,0.3,0.274,0.259,0.25]},{"id":"HM110090","name":"_선샤인호텔(강남)","address":"서울특별시 강남구 도산대로 205","facility":"상업","count":{"total":2,"fast":0,"slow":2},"today":[0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.089,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]},{"id":"HM110082","name":"_성담빌딩","address":"서울특별시 강남구 테헤란로 411","facility":"공동주택","count":{"total":3,"fast":0,"slow":3},"today":[0.083,0.003,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]},{"id":"HM110289","name":"_역삼세무서","address":"서울특별시 강남구 테헤란로 114","facility":"기타","count":{"total":4,"fast":0,"slow":4},"today":[0.062,0.028,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.002,0.132,0.337,0.251,0.222,0.334,0.414,0.353,0.274,0.248,0.203,0.19,0.22,0.136]},{"id":"HM110091","name":"_유알지(강남)","address":"서울특별시 강남구 헌릉로569길 21-36","facility":"상업","count":{"total":3,"fast":0,"slow":3},"today":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.08,0.056,0.005,0.116,0.12,0.0,0.047,0.124,0.197,0.085,0.143,0.197,0.09,0.083]},{"id":"IN120017","name":"1964빌딩","address":"서울특별시 강남구 도산대로 240","facility":"공동주택","count":{"total":0,"fast":0,"slow":0},"today":null},{"id":"NT102182","name":"강남 삼성아이파크아파트","address":"서울특별시 강남구 영동대로 640","facility":"공동주택","count":{"total":15,"fast":0,"slow":15},"today":[0.433,0.45,0.45,0.45,0.45,0.45,0.439,0.38,0.348,0.306,0.269,0.224,0.206,0.209,0.213,0.2,0.214,0.235,0.273,0.302,0.358,0.396,0.402,0.432]},{"id":"HY001897","name":"강남 삼성청담공원아파트","address":"서울특별시 강남구 도산대로96길 39","facility":"공동주택","count":{"total":6,"fast":0,"slow":6},"today":[0.125,0.125,0.125,0.125,0.125,0.125,0.125,0.125,0.125,0.084,0.059,0.051,0.106,0.125,0.125,0.039,0.005,0.119,0.083,0.101,0.19,0.235,0.283,0.292]},{"id":"NT101629","name":"강남 삼원타워","address":"서울특별시 강남구 테헤란로 124","facility":"기타","count":{"total":4,"fast":0,"slow":4},"today":[0.428,0.288,0.248,0.25,0.25,0.25,0.209,0.267,0.322,0.375,0.375,0.375,0.316,0.312,0.298,0.3,0.22,0.25,0.207,0.17,0.148,0.25,0.263,0.294]},{"id":"NT101939","name":"강남 상록수아파트","address":"서울특별시 강남구 광평로10길 15","facility":"공동주택","count":{"total":6,"fast":0,"slow":6},"today":[0.458,0.458,0.458,0.458,0.438,0.383,0.375,0.396,0.431,0.417,0.453,0.433,0.373,0.292,0.363,0.417,0.489,0.542,0.542,0.542,0.507,0.5,0.5,0.5]},{"id":"HE192188","name":"강남구_도곡1동주민센터","address":"서울특별시 강남구 도곡로18길 57","facility":"공공","count":{"total":1,"fast":0,"slow":1},"today":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.042,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]},{"id":"HE192189","name":"강남구_삼성1동주민센터","address":"서울특별시 강남구 봉은사로 616","facility":"공공","count":{"total":1,"fast":0,"slow":1},"today":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]},{"id":"HE192190","name":"강남구_신사동주민센터","address":"서울특별시 강남구 압구정로 128","facility":"공공","count":{"total":1,"fast":0,"slow":1},"today":[0.0,0.0,0.0,0.0,0.0,0.25,0.5,0.417,0.25,0.442,0.5,0.5,0.5,0.5,0.5,0.5,0.471,0.5,0.5,0.5,0.304,0.108,0.0,0.0]},{"id":"HE192176","name":"강남구_압구정동주민센터","address":"서울특별시 강남구 압구정로33길 48","facility":"공공","count":{"total":1,"fast":0,"slow":1},"today":[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,0.838,0.979,0.75,0.596,0.575,0.5,0.671,0.917,1.0,0.808,0.704,1.0,1.0,0.775,0.946,1.0]}],"three":{"count":51,"rows":[{"id":"SZBA0044","name":"(23년) 개포운수","address":"서울특별시 강남구 광평로47길 28","facility":"주차","count":{"total":4,"fast":4,"slow":0},"today":[0.369,0.352,0.096,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.009,0.024,0.037,0.059,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.187]},{"id":"SE000034","name":"강남구 압구정 나들목 앞 가로등형 충전기","address":"서울특별시 강남구 압구정로 321","facility":"주차","count":{"total":2,"fast":2,"slow":0},"today":[0.281,0.196,0.042,0.143,0.0,0.021,0.25,0.436,0.558,0.242,0.408,0.297,0.207,0.261,0.539,0.216,0.1,0.228,0.171,0.246,0.25,0.293,0.222,0.318]},{"id":"KP002507","name":"강남구청 공영주차장","address":"서울특별시 강남구 학동로 426","facility":"주차","count":{"total":1,"fast":1,"slow":0},"today":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.165,0.126,0.0,0.165,0.333,0.415,0.335,0.25,0.25,0.25,0.043,0.494,0.502,0.5]},{"id":"SE000220","name":"강남치매지원센터 공영주차장","address":"서울특별시 강남구 선릉로108길 27","facility":"주차","count":{"total":2,"fast":2,"slow":0},"today":[0.0,0.125,0.002,0.0,0.035,0.0,0.052,0.094,0.1,0.294,0.078,0.011,0.064,0.071,0.181,0.26,0.196,0.344,0.36,0.375,0.258,0.075,0.073,0.201]},{"id":"BT000143","name":"개포동공원 공영주차장","address":"서울특별시 강남구 개포로 509","facility":"주차","count":{"total":2,"fast":2,"slow":0},"today":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.093,0.045,0.007,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]},{"id":"ME21D045","name":"개포동공원 공영주차장","address":"서울특별시 강남구 개포로 509","facility":"주차","count":{"total":1,"fast":1,"slow":0},"today":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.137,0.185,0.0,0.15,0.0,0.213,0.139,0.289,0.032,0.217,0.0,0.098,0.008,0.0,0.0]}]}};
+// 데이터 그림의 규칙 (안 2). 페이지와 node가 함께 쓴다.
+const CUT = [0.1, 0.3, 0.6, 0.8];                    // 색의 다섯 단계. 30과 60은 말의 경계와 같다
+const level = r => { let i = 0; while (i < CUT.length && r >= CUT[i]) i++; return i; };
+const word = r => r < 0.3 ? "여유 있어요" : r < 0.6 ? "보통이에요" : "붐벼요";
+const part = h => h < 6 ? "새벽" : h < 11 ? "아침" : h < 17 ? "낮" : h < 21 ? "저녁" : "밤";
+const hn = h => { h = ((h % 24) + 24) % 24; return h === 0 ? "자정" : h === 12 ? "낮 12시" : `${part(h)} ${h % 12}시`; };
+const span = (s, l) => `${hn(s)}부터 ${hn(s + l)}까지`;
+
+function profile(cells, days) {            // 요일 묶음의 시간별 평균. 부족한 칸은 뺀다
+  return Array.from({length: 24}, (_, h) => { let s = 0, n = 0; for (const d of days) { const v = cells[d * 24 + h]; if (v != null) { s += v; n++; } } return n ? s / n : null; });
+}
+function run(mask) {
+  if (mask.every(Boolean)) return [0, 24];
+  let best = [0, 0];
+  for (let s = 0; s < 24; s++) { if (!mask[s] || mask[(s + 23) % 24]) continue; let l = 0; while (mask[(s + l) % 24]) l++; if (l > best[1]) best = [s, l]; }
+  return best;
+}
+const meanOf = (a, s, l) => { let t = 0, n = 0; for (let k = 0; k < l; k++) { const v = a[(s + k) % 24]; if (v != null) { t += v; n++; } } return n ? t / n : 0; };
+function freeText(r, total) {
+  if (total === 1) { const w = 4 - Math.round(r * 4); return w === 4 ? "4주 내내 비어 있었어요" : w === 0 ? "4주 내내 차 있었어요" : `4주 가운데 ${w}주는 비어 있었어요`; }
+  const free = total - r * total;
+  if (total <= 3) {                                    // 두세 대: 반올림이 절반을 바꾼다. 사이면 사이로 말한다
+    const lo = Math.floor(free), fr = free - lo;
+    if (fr >= 0.25 && fr <= 0.75) return lo === 0 ? `보통 ${total}대 중 1대가 비거나 다 차 있어요` : `보통 ${total}대 중 ${lo}~${lo + 1}대가 비어 있어요`;
+  }
+  const f = Math.round(free);
+  return f === 0 ? "보통 빈 자리가 없어요" : f === total ? `보통 ${total}대가 모두 비어 있어요` : `보통 ${total}대 중 ${f}대가 비어 있어요`;
+}
+// 요일 묶음 하나를 말한다
+function describe(p) {
+  const ok = p.filter(v => v != null).sort((a, b) => a - b);
+  if (ok.length < 12) return {kind: "unknown"};
+  const low = ok[2], peak = ok[ok.length - 3];         // 양 끝의 두 시간은 버린다: 한 시간짜리 틈을 말하지 않는다
+  const mean = ok.reduce((a, b) => a + b, 0) / ok.length;
+  if (peak < 0.3) return {kind: "free", peak};
+  if (low >= 0.6) return {kind: "full", low};
+  if (peak - low < 0.15) return {kind: "flat", mean};
+  const [bs, bl] = run(p.map(v => v != null && v >= low + 0.6 * (peak - low)));
+  const [qs, ql] = run(p.map(v => v != null && v <= low + 0.4 * (peak - low)));
+  if (bl >= 2 && bl <= 10) {
+    const r = meanOf(p, bs, bl);
+    if (r < 0.3) return {kind: "free", peak: r};       // 가장 붐비는 때도 "여유"면 붐빈다고 말하지 않는다
+    return {kind: "busy", s: bs, l: bl, r};
+  }
+  if (ql >= 2) return {kind: "quiet", s: qs, l: ql, r: meanOf(p, qs, ql)};
+  return {kind: "flat", mean};
+}
+function say(x, total, who) {                           // [문장, 그때의 빈 자리]
+  const subj = who ? who + "은 " : "", pre = who ? who + " " : "";
+  switch (x.kind) {
+    case "unknown": return [`${subj}아직 기록이 충분하지 않아요`, ""];
+    case "free": return [`${subj}거의 늘 여유 있어요`, `가장 붐빌 때도 ${freeText(x.peak, total)}.`];
+    case "full": return [`${subj}거의 늘 차 있어요`, `가장 한가할 때도 ${freeText(x.low, total)}.`];
+    case "flat": return [`${subj}하루 종일 ${word(x.mean)}`, `${freeText(x.mean, total)}.`];
+    case "busy": return [`${subj}${span(x.s, x.l)} 붐벼요`, `그때는 ${freeText(x.r, total)}.`];
+    case "quiet": return [`${subj}${span(x.s, x.l)} 한가해요`, `그때는 ${freeText(x.r, total)}.`];
+  }
+}
+const same = (a, b) => a.kind === b.kind && (a.kind === "busy" || a.kind === "quiet" ? Math.abs(a.s - b.s) <= 2 && Math.abs(a.s + a.l - b.s - b.l) <= 2 : true);
+// 결론: 줄의 목록. 줄마다 [큰 문장, 작은 문장]. 평일과 주말이 다르면 두 줄이다
+function conclusion(d) {
+  const total = d.count.total;
+  if (total && d.chargers.every(c => c[3] === "abnormal")) return [["지금은 충전기가 모두 고장 상태예요", ""]];
+  if (!d.cells) return [["아직 기록이 충분하지 않아요", ""]];
+  const wd = describe(profile(d.cells, [0, 1, 2, 3, 4])), we = describe(profile(d.cells, [5, 6]));
+  if (wd.kind === "unknown" && we.kind === "unknown") return [["아직 기록이 충분하지 않아요", ""]];
+  if (same(wd, we)) return [say(describe(profile(d.cells, [0, 1, 2, 3, 4, 5, 6])), total, "")];
+  return [say(wd, total, "평일"), say(we, total, "주말")];
+}
+
+const DOW=["월","화","수","목","금","토","일"], DOWL=DOW.map(d=>d+"요일");
+const NOW=D.now, TODAY=NOW.dow-1;
+const $=s=>document.querySelector(s), page=$("#page");
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ST=Object.values(D.details).sort((a,b)=>a.name.localeCompare(b.name,"ko"));
+const state={recent:["typical_p50","mixed"],scroll:{},filters:{fast:false,slow:false,open:false}};
+const allBad=d=>d.count.total>0&&d.chargers.every(c=>c[3]==="abnormal");
+const kinds=d=>[d.count.fast?`급속 ${d.count.fast}대`:"",d.count.slow?`완속 ${d.count.slow}대`:""].filter(Boolean).join(", ")||"충전기 없음";
+const tagOf=d=>!d.restricted?"":/거주자|입주/.test(d.restriction||"")?"거주자 전용":"이용 제한";
+function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("on");clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove("on"),1800)}
+
+/* ---------- 목록의 줄 ---------- */
+const cell=(v,cls)=>`<i class="${v==null?"thin":"l"+level(v)}${cls?" "+cls:""}"></i>`;
+function rowWord(d){ if(allBad(d)) return ['모두 고장이에요',1]; if(!d.cells) return ['아직 기록이 없어요',1];
+  const v=d.cells[TODAY*24+NOW.hour]; if(v==null) return ['아직 기록이 충분하지 않아요',1];
+  return [freeText(v,d.count.total).replace(/^보통 /,"지금 시간에는 보통 "),0]}
+function row(d){const [w,none]=rowWord(d);const t=tagOf(d);const today=d.cells&&!allBad(d)?d.cells.slice(TODAY*24,TODAY*24+24):null;
+  return `<a class="row" href="#/s/${d.key}"><div class="hd"><p class="stname">${esc(d.name)}${t?` <span class="tag">${t}</span>`:""}</p><p class="word${none?" none":""}">${w}</p></div>
+  <p class="addr">${kinds(d)}, ${esc(d.address)}</p>
+  <div class="strip" aria-hidden="true">${today?today.map((v,h)=>cell(v,h===NOW.hour?"sel":"")).join(""):Array(24).fill('<i class="thin"></i>').join("")}</div>
+  <div class="ticks" aria-hidden="true">${Array.from({length:24},(_,h)=>`<span>${h%6===0?h+"시":""}</span>`).join("")}</div></a>`}
+const searchBox=q=>`<form class="search" role="search" data-act="search"><label class="vh" for="q">충전소 이름이나 주소</label><input id="q" name="q" placeholder="충전소 이름이나 주소" value="${esc(q||"")}" autocomplete="off"><button class="btn primary">찾기</button></form>`;
+
+/* ---------- 화면: 찾기 ---------- */
+function home(){const rec=state.recent.map(k=>D.details[k]);
+  return `<h1 class="concl" style="margin:var(--space-5) 0 var(--space-4)"><span>충전소가 언제 붐비는지</span><br>알려 드려요</h1>${searchBox("")}
+  <p style="margin:var(--space-3) 0 0"><a class="link" href="#/list">동네로 찾기</a></p>
+  ${rec.length?`<section class="blk"><h2 class="sec">최근 본 충전소</h2>${rec.map(row).join("")}</section>`:""}`}
+function list(q){const f=state.filters;let rows=ST.filter(d=>d.count.total>0);
+  if(q) rows=rows.filter(d=>(d.name+d.address).includes(q));
+  if(f.fast) rows=rows.filter(d=>d.count.fast); if(f.slow) rows=rows.filter(d=>d.count.slow); if(f.open) rows=rows.filter(d=>!d.restricted);
+  const pills=`<div class="pills"><button class="pill" aria-pressed="true" data-act="noop">서울 전체</button><button class="pill" aria-pressed="${f.fast}" data-f="fast">급속</button><button class="pill" aria-pressed="${f.slow}" data-f="slow">완속</button><button class="pill" aria-pressed="${f.open}" data-f="open">누구나 쓸 수 있는 곳만</button></div>`;
+  if(!rows.length) return `<h1 class="screen">찾기</h1>${searchBox(q)}${pills}<div style="margin-top:var(--space-6)"><p class="concl">${q?`"${esc(q)}"로 찾은 충전소가 없어요`:"조건에 맞는 충전소가 없어요"}</p><p class="concl-sub">이름의 일부나 도로 이름으로 다시 찾아 보세요.</p><div class="btns"><button class="btn primary" data-act="clear">조건 지우기</button></div></div>`;
+  return `<h1 class="screen">찾기</h1>${searchBox(q)}${pills}<p class="sub">${q?`"${esc(q)}" `:""}${rows.length}곳. 띠는 오늘 하루예요.</p><span class="note">시안: 상세 데이터가 있는 열 곳만 나온다. 지역 고르기는 눌리지 않는다</span>
+  ${rows.map(row).join("")}<div class="pager"><button class="btn" disabled style="opacity:.4">이전</button><span class="sub">1 / 1</span><button class="btn" disabled style="opacity:.4">다음</button></div>`}
+
+/* ---------- 화면: 상세 ---------- */
+let det=null; // {d, speed, total, sel:[dow,hour], pop}
+function heat(){const d=det.d;let h=`<div class="hm" id="hm" tabindex="0" role="group" aria-label="요일과 시간. 화살표 키로 칸을 옮긴다"><span></span>`+Array.from({length:24},(_,i)=>`<span class="hh">${i%6===0?i+"시":""}</span>`).join("");
+  for(let w=0;w<7;w++){h+=`<span class="${w===TODAY?"today":""}">${DOW[w]}</span>`;for(let k=0;k<24;k++){const v=d.cells[w*24+k];h+=`<i data-c="${w},${k}" class="${v==null?"thin":"l"+level(v)}${det.sel[0]===w&&det.sel[1]===k?" sel":""}"></i>`}}
+  const md=s=>{const [,mo,da]=s.split("-");return `${+mo}월 ${+da}일`};
+  return h+`</div><div class="legend"><span>한가함</span>${[0,1,2,3,4].map(i=>`<i class="l${i}"></i>`).join("")}<span>붐빔</span><i class="thin" style="margin-left:8px"></i><span>자료 부족</span><span style="margin-left:auto">${md(d.period[0])} ~ ${md(d.period[1])}</span></div>`}
+function pickLine(){const [w,k]=det.sel;const v=det.d.cells[w*24+k];const isNow=w===TODAY&&k===NOW.hour;
+  return `<div class="pick"><button class="step" data-step="-1" aria-label="한 시간 앞">◀</button><div class="txt" aria-live="polite"><b>${DOWL[w]} ${hn(k)}</b>${isNow?' <span class="tag">지금</span>':""}<br><span class="sub">${v==null?"기록이 충분하지 않아요":freeText(v,det.total)}</span></div><button class="step" data-step="1" aria-label="한 시간 뒤">▶</button></div>${isNow?"":`<p style="margin-top:4px"><button class="textbtn link" data-act="now">지금으로 돌아가기</button></p>`}`}
+function daysText(){const d=det.d;return `<details class="days"><summary>요일별로 글로 보기</summary><dl>${DOW.map((n,i)=>{const s=say(describe(profile(d.cells,[i])),det.total,"");return `<dt>${n}</dt><dd>${s[0]}</dd>`}).join("")}</dl></details>`}
+function stayLine(d){if(!d.avg) return "";const t=d.avg>=5400?Math.round(d.avg/3600)+"시간":Math.round(d.avg/600)*10+"분";return `<p style="margin-top:var(--space-4)">한번 자리가 차면 보통 ${t}쯤 뒤에 비어요.</p>`}
+function chargers(d){const g={};for(const c of d.chargers){const k=`${c[2]==="fast"?"급속":"완속"} ${c[1]}kW`;g[k]=(g[k]||0)+1}
+  const bad=d.chargers.filter(c=>c[3]==="abnormal").length;
+  return Object.entries(g).map(([k,n])=>`<div class="cline"><span>${k}</span><span>${n}대</span></div>`).join("")+(bad?`<div class="fault">${bad===d.count.total?"모두 고장이에요":bad+"대는 고장이에요"}</div>`:"")}
+function info(d){const r=[["주소",d.address],["위치",d.location],["이용시간",d.hours],["주차",d.free_parking?"무료":"유료"],["시설",d.facility],["운영",d.operator&&d.phone?`${d.operator} ${d.phone}`:d.operator]].filter(x=>x[1]);
+  return `<dl class="info">${r.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`}
+function kwOf(d,speed){const k=d.chargers.filter(c=>speed==="all"||c[2]===speed).map(c=>c[1]).filter(Boolean);if(!k.length)return "";const lo=Math.min(...k),hi=Math.max(...k);return lo===hi?hi+"kW":`${lo}~${hi}kW`}
+function detail(key){const d=D.details[key];
+  if(!d) return `<div class="top"><button class="textbtn" data-act="back">← 뒤로</button></div><p class="concl">이 충전소를 찾을 수 없어요</p><p class="concl-sub">없어졌거나 주소가 바뀌었을 수 있어요.</p><div class="btns"><a class="btn primary" href="#/">충전소 찾기</a></div>`;
+  if(!det||det.d!==d) det={d,speed:"all",total:d.count.total,sel:[TODAY,NOW.hour],pop:false};
+  const mixed=d.count.fast>0&&d.count.slow>0, bad=allBad(d), has=d.cells&&!bad;
+  const c=conclusion({...d,count:{...d.count,total:det.total}});
+  const tag=tagOf(d);
+  const facts=[det.speed==="all"?kinds(d):det.speed==="fast"?`급속 ${d.count.fast}대`:`완속 ${d.count.slow}대`,kwOf(d,det.speed),d.hours&&d.hours.length<16?d.hours:"",d.free_parking?"주차 무료":"주차 유료"].filter(Boolean).join(", ");
+  const v=has?d.cells[TODAY*24+NOW.hour]:null;
+  return `<div class="top"><button class="textbtn" data-act="back">← 뒤로</button></div>
+  <p class="stname">${esc(d.name)}</p><p class="sub">${esc(d.address)}</p><p class="facts">${facts}</p>
+  ${d.restricted?`<p class="warn"><b>${tag}.</b> ${esc(d.restriction||"")}</p>`:""}
+  ${mixed&&has?`<div class="seg" role="group" aria-label="충전기 종류">${[["all","전체"],["fast","급속"],["slow","완속"]].map(([k,n])=>`<button aria-pressed="${det.speed===k}" data-speed="${k}">${n}</button>`).join("")}</div>${det.speed!=="all"?'<br><span class="note" style="margin:-8px 0 12px">시안: 속도별 값이 아직 없어 그림은 전체와 같다. 대수만 바뀐다</span>':""}`:""}
+  <p class="concl" style="margin-bottom:var(--space-4)"><span>${(c.length===2&&TODAY>=5?c[1]:c[0])[0]}</span></p>
+  <div class="btns"><button class="btn primary" data-act="route">길찾기</button><button class="btn" data-act="share">공유</button></div>
+  ${has?`<section class="blk"><div id="pickline">${pickLine()}</div>
+  <h2 class="sec" style="position:relative;margin-top:var(--space-5)">요일과 시간 <button class="icon-btn" data-act="pop" aria-expanded="${det.pop}" aria-label="이 그림에 대해">ⓘ</button>${det.pop?`<div class="pop" id="pop" role="note">지난 4주 동안 이 충전소가 요일과 시간마다 얼마나 붐볐는지 보여 드려요.<br><span class="dim">자료: 한국환경공단 전기자동차 충전소 정보</span></div>`:""}</h2>
+  ${heat()}${stayLine(d)}${daysText()}</section>`:""}
+  ${d.count.total?`<section class="blk"><h2 class="sec">충전기 ${d.count.total}대</h2>${chargers(d)}</section>`:""}
+  <section class="blk"><h2 class="sec">기본 정보</h2>${info(d)}${d.note?`<p class="sub" style="margin-top:var(--space-3)">${esc(d.note)}</p>`:""}</section>
+  <section class="blk"><a class="link" href="#/list">이 동네의 다른 충전소</a></section>`}
+
+/* ---------- 화면: 내 충전소, 오류 ---------- */
+function my(){const rec=state.recent.map(k=>D.details[k]);
+  return `<h1 class="screen">내 충전소</h1>${rec.length?`<h2 class="sec">최근 본 충전소</h2>${rec.map(row).join("")}<p style="margin-top:var(--space-3)"><button class="textbtn link" data-act="forget">기록 지우기</button></p>`:`<p class="sub" style="margin-bottom:var(--space-4)">최근 본 충전소가 여기에 모여요.</p><a class="btn primary" href="#/">충전소 찾기</a>`}
+  <div class="foot"><a class="link" href="#/my" data-act="mail">틀린 정보 알리기</a><a class="link" href="#/my" data-act="mail">문의</a><p class="dim" style="margin-top:var(--space-3)">자료: 한국환경공단 전기자동차 충전소 정보</p></div>`}
+const error=()=>`<p class="concl">불러오지 못했어요</p><p class="concl-sub">잠시 뒤에 다시 해 보세요.</p><div class="btns"><button class="btn primary" data-act="retry">다시 불러오기</button></div>`;
+
+/* ---------- 길 ---------- */
+let prev=null;
+function render(keep){const h=location.hash||"#/";const [path,qs]=h.slice(1).split("?");const q=new URLSearchParams(qs||"").get("q")||"";
+  let html,tab="find";
+  if(path==="/"||path==="") html=home();
+  else if(path==="/list") html=list(q);
+  else if(path.startsWith("/s/")){const key=path.slice(3);html=detail(key);if(D.details[key]){state.recent=[key,...state.recent.filter(k=>k!==key)].slice(0,5)}}
+  else if(path==="/my"){html=my();tab="my"}
+  else html=error();
+  page.innerHTML=html;
+  document.querySelectorAll("[data-tab]").forEach(a=>{if(a.dataset.tab===tab)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});
+  if(!keep&&prev!==h){window.scrollTo(0,state.scroll[h]||0);page.focus({preventScroll:true})}
+  prev=h}
+addEventListener("hashchange",()=>render());
+addEventListener("scroll",()=>{state.scroll[location.hash||"#/"]=scrollY},{passive:true});
+function redraw(){const y=scrollY;render(true);scrollTo(0,y)}
+function moveSel(dw,dh){let [w,k]=det.sel;k+=dh;if(k<0){k=23;w--}if(k>23){k=0;w++}w=(w+dw+7)%7;det.sel=[w,k];
+  document.querySelectorAll("#hm i.sel").forEach(e=>e.classList.remove("sel"));const c=document.querySelector(`#hm i[data-c="${w},${k}"]`);if(c)c.classList.add("sel");$("#pickline").innerHTML=pickLine()}
+document.addEventListener("submit",e=>{const f=e.target.closest("[data-act=search]");if(f){e.preventDefault();const q=f.q.value.trim();location.hash=q?"#/list?q="+encodeURIComponent(q):"#/list"}});
+document.addEventListener("click",e=>{
+  const t=e.target;
+  const vp=t.closest("[data-vp]");if(vp){setVp(vp.dataset.vp);return}
+  const th=t.closest("[data-th]");if(th){setTh(th.dataset.th);return}
+  const go=t.closest("[data-go]");if(go){location.hash=go.dataset.go;return}
+  const f=t.closest("[data-f]");if(f){state.filters[f.dataset.f]=!state.filters[f.dataset.f];redraw();return}
+  const sp=t.closest("[data-speed]");if(sp){det.speed=sp.dataset.speed;const c=det.d.count;det.total=det.speed==="fast"?c.fast:det.speed==="slow"?c.slow:c.total;redraw();return}
+  const st=t.closest("[data-step]");if(st){moveSel(0,+st.dataset.step);return}
+  const c=t.closest("#hm i");if(c){const [w,k]=c.dataset.c.split(",").map(Number);det.sel=[w,k];moveSel(0,0);return}
+  const a=t.closest("[data-act]");
+  if(det&&det.pop&&!(a&&a.dataset.act==="pop")&&!t.closest("#pop")){det.pop=false;redraw()}
+  if(!a)return;const act=a.dataset.act;
+  if(act==="back"){history.length>1?history.back():location.hash="#/"}
+  else if(act==="share"){toast("주소를 복사했어요")}
+  else if(act==="route"){toast("시안: 지도 앱의 길찾기가 열린다")}
+  else if(act==="pop"){det.pop=!det.pop;redraw()}
+  else if(act==="now"){det.sel=[TODAY,NOW.hour];moveSel(0,0)}
+  else if(act==="clear"){state.filters={fast:false,slow:false,open:false};if(location.hash==="#/list")redraw();else location.hash="#/list"}
+  else if(act==="forget"){state.recent=[];render(true)}
+  else if(act==="retry"){location.hash="#/"}
+  else if(act==="mail"){e.preventDefault();toast("시안: 수단은 공개할 때 정한다")}
+});
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&det&&det.pop){det.pop=false;redraw();const b=document.querySelector("[data-act=pop]");if(b)b.focus();return}
+  if(document.activeElement&&document.activeElement.id==="hm"){const m={ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]}[e.key];if(m){e.preventDefault();moveSel(m[0],m[1])}}
+});
+function setTh(v){document.documentElement.dataset.theme=v;document.querySelectorAll("[data-th]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.th===v))}
+setTh(new URLSearchParams(location.search).get("th")||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"));
+function setVp(v){document.body.className="vp-"+v;document.querySelectorAll("[data-vp]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.vp===v))}
+setVp(new URLSearchParams(location.search).get("vp")||(innerWidth<768?"phone":"pc"));
+render();
+</script></body></html>

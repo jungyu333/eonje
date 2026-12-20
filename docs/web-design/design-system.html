@@ -5,20 +5,22 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/sun-typeface/SUIT@2/fonts/variable/woff2/SUIT-Variable.css">
 <style>
 :root{
+  color-scheme:light;
   /* 1층: 원시 값 */
-  --color-ink:#111315; --color-paper:#FFFFFF;
-  --color-lime-300:#CDE28A; --color-apricot-200:#FFE2D6;
-  --color-gray-50:#F4F4F2; --color-gray-100:#E4E4E1; --color-gray-500:#6B7078; --color-gray-700:#55595F; --color-gray-900:#2B2E31;
-  --color-ramp-1:#F1F1EF; --color-ramp-2:#C6C8C4; --color-ramp-3:#8E908D; --color-ramp-4:#525553; --color-ramp-5:#17191A;
-  /* 2층: 뜻 */
+  --color-ink:#111315; --color-paper:#FFFFFF; --color-bone:#F2F2EF;
+  --color-cobalt-100:#DDE2FF; --color-cobalt-200:#C5CEFF; --color-cobalt-300:#8C9BFA; --color-cobalt-500:#4259E8; --color-cobalt-600:#2440E0; --color-cobalt-700:#1B31B8; --color-cobalt-800:#27328A; --color-cobalt-900:#16238A;
+  --color-apricot-200:#FFE2D6; --color-apricot-900:#4D2A1C;
+  --color-gray-50:#F4F4F2; --color-gray-75:#F1F1EF; --color-gray-100:#E4E4E1; --color-gray-300:#B4B8BD; --color-gray-400:#8D9198; --color-gray-500:#6B7078; --color-gray-700:#55595F; --color-gray-800:#2C2F33; --color-gray-850:#25282B; --color-gray-900:#1C1F22;
+  /* 2층: 뜻 (밝은 화면) */
   --color-text-primary:var(--color-ink); --color-text-secondary:var(--color-gray-700); --color-text-tertiary:var(--color-gray-500); --color-text-inverse:var(--color-paper);
-  --color-bg-base:var(--color-paper); --color-bg-subtle:var(--color-gray-50);
+  --color-bg-base:var(--color-paper); --color-bg-subtle:var(--color-gray-50); --color-bg-inverse:var(--color-ink);
   --color-border:var(--color-gray-100); --color-border-strong:var(--color-ink);
-  --color-accent:var(--color-lime-300);
+  --color-main:var(--color-cobalt-600); --color-main-hover:var(--color-cobalt-700); --color-main-active:var(--color-cobalt-900); --color-main-soft:var(--color-cobalt-200); --color-on-main:var(--color-paper);
   --color-danger-bg:var(--color-apricot-200);
-  --color-action-bg:var(--color-ink); --color-action-bg-hover:var(--color-gray-900); --color-action-text:var(--color-accent);
+  --color-action-bg:var(--color-main); --color-action-bg-hover:var(--color-main-hover); --color-action-bg-active:var(--color-main-active); --color-action-text:var(--color-on-main);
   --color-disabled-bg:var(--color-gray-100); --color-disabled-text:var(--color-gray-500);
   --color-focus:var(--color-ink);
+  --color-ramp-1:var(--color-gray-75); --color-ramp-2:var(--color-cobalt-200); --color-ramp-3:var(--color-cobalt-300); --color-ramp-4:var(--color-cobalt-500); --color-ramp-5:var(--color-cobalt-900);
   /* 글자 */
   --font-main:"SUIT Variable",SUIT,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
   --text-display:38px; --text-display-sm:22px; --text-title:21px; --text-heading:17px; --text-body:16px; --text-caption:14px; --text-micro:12px;
@@ -34,10 +36,22 @@
   --breakpoint-md:768px; --width-content:720px;
   --z-header:10; --z-popover:20; --z-toast:30;
   /* 3층: 부품 */
-  --heatmap-gap:2px; --heatmap-gap-sm:1px; --heatmap-now:var(--color-ink); --heatmap-mark:var(--color-accent); --heatmap-mark-width:2px;
-  --conclusion-underline:var(--color-accent);
+  --heatmap-gap:2px; --heatmap-gap-sm:1px; --heatmap-now:var(--color-text-primary);
+  --conclusion-underline:var(--color-main-soft);
 }
 @media (prefers-reduced-motion:reduce){:root{--duration-fast:0ms;--duration-normal:0ms}}
+/* 2층: 뜻 (어두운 화면). 실제 화면에서는 기기 설정(prefers-color-scheme)을 따른다 */
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --color-text-primary:var(--color-bone); --color-text-secondary:var(--color-gray-300); --color-text-tertiary:var(--color-gray-400); --color-text-inverse:var(--color-ink);
+  --color-bg-base:var(--color-ink); --color-bg-subtle:var(--color-gray-900); --color-bg-inverse:var(--color-bone);
+  --color-border:var(--color-gray-800); --color-border-strong:var(--color-bone);
+  --color-main:var(--color-cobalt-300); --color-main-hover:var(--color-cobalt-200); --color-main-active:var(--color-cobalt-100); --color-main-soft:var(--color-cobalt-800); --color-on-main:var(--color-ink);
+  --color-danger-bg:var(--color-apricot-900);
+  --color-disabled-bg:var(--color-gray-800); --color-disabled-text:var(--color-gray-400);
+  --color-focus:var(--color-bone);
+  --color-ramp-1:var(--color-gray-850); --color-ramp-2:var(--color-cobalt-800); --color-ramp-3:var(--color-cobalt-500); --color-ramp-4:var(--color-cobalt-300); --color-ramp-5:var(--color-cobalt-100);
+}
 *{box-sizing:border-box}
 body{margin:0;background:var(--color-bg-base);color:var(--color-text-primary);font:var(--font-weight-regular) var(--text-body)/var(--leading-normal) var(--font-main);-webkit-font-smoothing:antialiased}
 main{max-width:1120px;margin:0 auto;padding:var(--space-7) var(--space-5)}
@@ -69,9 +83,7 @@ nav.toc{display:flex;gap:var(--space-4);flex-wrap:wrap;font-size:var(--text-capt
 .hm i{display:block;aspect-ratio:1}
 .l0{background-color:var(--color-ramp-1)}.l1{background-color:var(--color-ramp-2)}.l2{background-color:var(--color-ramp-3)}.l3{background-color:var(--color-ramp-4)}.l4{background-color:var(--color-ramp-5)}
 .thin{background:repeating-linear-gradient(45deg,var(--color-bg-base) 0 3px,var(--color-ramp-2) 3px 4px)}
-.mk{border:var(--heatmap-mark-width) solid var(--heatmap-mark);background-clip:padding-box;box-shadow:0 0 0 var(--heatmap-gap) var(--heatmap-mark)}
-.phone .mk{border-width:1.5px;box-shadow:0 0 0 var(--heatmap-gap-sm) var(--heatmap-mark)}
-.now{outline:2px solid var(--heatmap-now);outline-offset:-2px} .l3.now,.l4.now{outline-color:var(--color-paper)}
+.now{outline:2px solid var(--heatmap-now);outline-offset:-2px} .l3.now,.l4.now{outline-color:var(--color-bg-base)}
 .legend{display:flex;align-items:center;gap:var(--space-2);font-size:var(--text-micro);color:var(--color-text-tertiary);margin-top:var(--space-3);flex-wrap:wrap} .legend i{display:inline-block;width:14px;height:14px}
 .strip{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:var(--heatmap-gap)} .strip i{display:block;height:16px} .phone .strip{gap:var(--heatmap-gap-sm)}
 .ticks{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));font-size:var(--text-micro);color:var(--color-text-tertiary);margin-top:2px} .ticks span{white-space:nowrap}
@@ -85,27 +97,27 @@ nav.toc{display:flex;gap:var(--space-4);flex-wrap:wrap;font-size:var(--text-capt
 .pills{display:flex;gap:var(--space-2);flex-wrap:wrap;margin:var(--space-3) 0}
 .pill{border:var(--border-width) solid var(--color-border);border-radius:var(--radius-pill);padding:0 16px;font:inherit;font-size:var(--text-caption);font-weight:var(--font-weight-bold);background:var(--color-bg-base);color:var(--color-text-primary);min-height:var(--size-touch);cursor:pointer;transition:background-color var(--duration-fast) var(--ease-out)}
 .pill:hover,.pill.is-hover{background:var(--color-bg-subtle)}
-.pill[aria-pressed=true]{background:var(--color-action-bg);color:var(--color-text-inverse);border-color:var(--color-action-bg)}
+.pill[aria-pressed=true]{background:var(--color-action-bg);color:var(--color-action-text);border-color:var(--color-action-bg)}
 .btn{border:var(--border-width) solid var(--color-border-strong);border-radius:var(--radius-pill);padding:0 22px;font:inherit;font-weight:var(--font-weight-bold);background:var(--color-bg-base);color:var(--color-text-primary);min-height:48px;cursor:pointer;transition:background-color var(--duration-fast) var(--ease-out)}
 .btn:hover,.btn.is-hover{background:var(--color-bg-subtle)} .btn:active,.btn.is-active{background:var(--color-border)}
 .btn.primary{background:var(--color-action-bg);color:var(--color-action-text);border-color:var(--color-action-bg)}
-.btn.primary:hover,.btn.primary.is-hover{background:var(--color-action-bg-hover);border-color:var(--color-action-bg-hover)} .btn.primary:active,.btn.primary.is-active{background:#000;border-color:#000}
+.btn.primary:hover,.btn.primary.is-hover{background:var(--color-action-bg-hover);border-color:var(--color-action-bg-hover)} .btn.primary:active,.btn.primary.is-active{background:var(--color-action-bg-active);border-color:var(--color-action-bg-active)}
 .btn:disabled{background:var(--color-disabled-bg);color:var(--color-disabled-text);border-color:var(--color-disabled-bg);cursor:not-allowed}
 .pill:focus-visible,.btn:focus-visible,.is-focus,.search:focus-within{outline:var(--focus-ring-width) solid var(--color-focus);outline-offset:var(--focus-ring-offset)}
 .search{display:flex;background:var(--color-bg-subtle);border-radius:var(--radius-pill);padding:4px 4px 4px 20px;align-items:center}
 .search input{flex:1;border:0;background:none;font:inherit;font-size:var(--text-body);min-width:0;outline:0;color:var(--color-text-primary)} .search input::placeholder{color:var(--color-text-tertiary)}
 .search .btn{min-height:var(--size-touch);padding:0 18px}
-.link{color:var(--color-text-primary);font-weight:var(--font-weight-bold);text-decoration:underline;text-underline-offset:3px}
+.link{color:var(--color-main);font-weight:var(--font-weight-bold);text-decoration:underline;text-underline-offset:3px}
 .tabs{display:flex;border-top:var(--border-width) solid var(--color-border);margin:var(--space-4) calc(-1*var(--space-4)) calc(-1*var(--space-4))}
-.tabs div{flex:1;text-align:center;padding:8px 0 10px;font-size:var(--text-micro);color:var(--color-text-tertiary);font-weight:var(--font-weight-bold)} .tabs .on{color:var(--color-text-primary)}
+.tabs div{flex:1;text-align:center;padding:8px 0 10px;font-size:var(--text-micro);color:var(--color-text-tertiary);font-weight:var(--font-weight-bold)} .tabs .on{color:var(--color-main)}
 .tabs svg{display:block;margin:0 auto 2px;width:var(--size-icon);height:var(--size-icon)}
-.hdr{display:flex;gap:var(--space-5);align-items:center;border-bottom:var(--border-width) solid var(--color-border);padding:var(--space-3) 0;margin-bottom:var(--space-4)} .hdr b{font-weight:var(--font-weight-heavy);margin-right:auto} .hdr span{font-weight:var(--font-weight-bold);color:var(--color-text-tertiary)} .hdr .on{color:var(--color-text-primary);box-shadow:0 2px 0 var(--color-ink)}
+.hdr{display:flex;gap:var(--space-5);align-items:center;border-bottom:var(--border-width) solid var(--color-border);padding:var(--space-3) 0;margin-bottom:var(--space-4)} .hdr b{font-weight:var(--font-weight-heavy);margin-right:auto} .hdr span{font-weight:var(--font-weight-bold);color:var(--color-text-tertiary)} .hdr .on{color:var(--color-main);box-shadow:0 2px 0 var(--color-main)}
 
 /* 내용 */
 .cline{display:flex;justify-content:space-between;padding:var(--space-3) 0;border-bottom:var(--border-width) solid var(--color-border)}
 .fault{background:var(--color-danger-bg);padding:var(--space-3) var(--space-4);margin-top:var(--space-3);font-weight:var(--font-weight-bold)}
 .pop{border:var(--border-width) solid var(--color-border-strong);padding:var(--space-3) var(--space-4);font-size:var(--text-caption);max-width:360px;background:var(--color-bg-base)}
-.toast{display:inline-block;background:var(--color-ink);color:var(--color-text-inverse);padding:var(--space-3) var(--space-5);border-radius:var(--radius-pill);font-size:var(--text-caption);font-weight:var(--font-weight-bold)}
+.toast{display:inline-block;background:var(--color-bg-inverse);color:var(--color-text-inverse);padding:var(--space-3) var(--space-5);border-radius:var(--radius-pill);font-size:var(--text-caption);font-weight:var(--font-weight-bold)}
 .skel{background:var(--color-bg-subtle);height:16px;margin:8px 0}
 </style></head><body><main>
 <h1>언제충전 디자인 시스템</h1>
@@ -114,8 +126,8 @@ nav.toc{display:flex;gap:var(--space-4);flex-wrap:wrap;font-size:var(--text-capt
 
 <h2 id="tokens">1. 기초</h2>
 <p>이름은 세 층이다: 원시 값, 뜻, 부품. 화면의 코드는 뜻과 부품의 이름만 쓴다.</p>
-<div class="pills" id="accent" aria-label="강조색 바꿔 보기"></div>
-<p class="sub">강조색을 바꾸면 아래의 모든 부품이 따라 바뀐다. 이름이 뜻으로 묶여 있어서다.</p>
+<div class="pills" id="accent" aria-label="밝은 화면과 어두운 화면"></div>
+<p class="sub">화면의 밝기를 바꾸면 뜻의 이름이 가리키는 값만 바뀐다. 부품의 코드는 그대로다. 실제 화면은 기기 설정을 따른다.</p>
 <h3>색: 뜻</h3><div id="sem"></div>
 <h3>색: 원시 값</h3><div id="prim"></div>
 <h3>색: 붐비는 정도</h3><div id="ramp"></div>
@@ -151,13 +163,13 @@ nav.toc{display:flex;gap:var(--space-4);flex-wrap:wrap;font-size:var(--text-capt
 <h3>검색창, 링크, 설명 상자, 짧은 알림</h3>
 <div class="states" style="align-items:flex-start">
  <figure style="width:320px"><div class="search"><input placeholder="충전소 이름이나 주소" aria-label="충전소 이름이나 주소"><button class="btn primary">찾기</button></div><figcaption>검색창. 글자 16px</figcaption></figure>
- <figure><a class="link" href="#parts">이 동네의 다른 충전소</a><figcaption>링크. 먹 글자에 밑줄</figcaption></figure>
+ <figure><a class="link" href="#parts">이 동네의 다른 충전소</a><figcaption>링크. 메인 색에 밑줄</figcaption></figure>
  <figure><div class="pop">지난 4주 동안 이 충전소가 요일과 시간마다 얼마나 붐볐는지 보여 드려요.<br><span class="dim">자료: 한국환경공단 전기자동차 충전소 정보</span></div><figcaption>ⓘ 설명 상자</figcaption></figure>
  <figure><span class="toast">주소를 복사했어요</span><figcaption>짧은 알림</figcaption></figure>
 </div>
 
 <h3>결론 문장, 히트맵, 범례</h3>
-<p class="sub">왼쪽이 PC, 오른쪽이 휴대폰(360px)이다. 강조색은 문장이 말한 때를 가리킨다: 문장의 밑줄과 히트맵의 그 시간.</p>
+<p class="sub">왼쪽이 PC, 오른쪽이 휴대폰(360px)이다. 결론은 한 문장이다. 히트맵은 메인 색 한 가지다. 빈 자리는 바탕에 가깝고, 찰수록 바탕에서 멀어진다.</p>
 <div class="pills" id="pick"></div>
 <div class="cols"><div id="pc"></div><div class="phone" id="ph"></div></div>
 
@@ -256,8 +268,8 @@ function say(x, total, who) {                           // [문장, 그때의 �
     case "free": return [`${subj}거의 늘 여유 있어요`, `가장 붐빌 때도 ${freeText(x.peak, total)}.`];
     case "full": return [`${subj}거의 늘 차 있어요`, `가장 한가할 때도 ${freeText(x.low, total)}.`];
     case "flat": return [`${subj}하루 종일 ${word(x.mean)}`, `${freeText(x.mean, total)}.`];
-    case "busy": return [`${pre}${span(x.s, x.l)} 가장 붐벼요`, `그때는 ${freeText(x.r, total)}.`];
-    case "quiet": return [`${pre}${span(x.s, x.l)}가 가장 한가해요`, `그때는 ${freeText(x.r, total)}.`];
+    case "busy": return [`${subj}${span(x.s, x.l)} 붐벼요`, `그때는 ${freeText(x.r, total)}.`];
+    case "quiet": return [`${subj}${span(x.s, x.l)} 한가해요`, `그때는 ${freeText(x.r, total)}.`];
   }
 }
 const same = (a, b) => a.kind === b.kind && (a.kind === "busy" || a.kind === "quiet" ? Math.abs(a.s - b.s) <= 2 && Math.abs(a.s + a.l - b.s - b.l) <= 2 : true);
@@ -279,25 +291,25 @@ const css=n=>getComputedStyle(root).getPropertyValue(n).trim();
 const hex=n=>{let v=css(n);for(let i=0;i<4&&v.startsWith("var(");i++)v=css(v.slice(4,-1));return v};
 const Lum=h=>{const c=[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255).map(v=>v<=.03928?v/12.92:((v+.055)/1.055)**2.4);return .2126*c[0]+.7152*c[1]+.0722*c[2]};
 const CR=(a,b)=>{const x=Lum(a),y=Lum(b);return ((Math.max(x,y)+.05)/(Math.min(x,y)+.05)).toFixed(1)};
-const ref=n=>{const m=root.style.getPropertyValue(n)||"";const raw=[...document.styleSheets].flatMap(s=>{try{return [...s.cssRules]}catch(e){return []}}).filter(r=>r.selectorText===":root").map(r=>r.style.getPropertyValue(n).trim()).filter(Boolean)[0]||"";return raw.startsWith("var(")?raw.slice(6,-1):""};
-const SEM=[["color-text-primary","글자","bg"],["color-text-secondary","덧붙이는 말","bg"],["color-text-tertiary","눈금, 기간","bg"],["color-bg-base","바탕",null],["color-bg-subtle","검색창, 불러오는 자리",null],["color-border","구역을 나누는 선",null],["color-accent","강조: 문장이 말한 때. 글자색으로 쓰지 않는다","ink"],["color-danger-bg","고장에만","ink"],["color-action-bg","으뜸 단추, 고른 필터",null],["color-action-text","으뜸 단추의 글자","action"],["color-focus","초점 테두리",null]];
-const PRIM=["color-ink","color-paper","color-lime-300","color-apricot-200","color-gray-50","color-gray-100","color-gray-500","color-gray-700","color-gray-900"];
+const ref=n=>{const m=root.style.getPropertyValue(n)||"";const raw=[...document.styleSheets].flatMap(s=>{try{return [...s.cssRules]}catch(e){return []}}).filter(r=>r.selectorText===":root"||(root.dataset.theme==="dark"&&r.selectorText===':root[data-theme="dark"]')).map(r=>r.style.getPropertyValue(n).trim()).filter(Boolean).pop()||"";return raw.startsWith("var(")?raw.slice(6,-1):""};
+const SEM=[["color-text-primary","글자","bg"],["color-text-secondary","덧붙이는 말","bg"],["color-text-tertiary","눈금, 기간","bg"],["color-bg-base","바탕",null],["color-bg-subtle","검색창, 불러오는 자리",null],["color-border","구역을 나누는 선",null],["color-main","메인 색: 으뜸 단추, 고른 필터, 켜진 탭, 링크, 히트맵","bg"],["color-main-soft","결론 문장의 밑줄","ink"],["color-on-main","메인 색 위의 글자","action"],["color-danger-bg","고장에만","ink"],["color-action-bg","으뜸 단추, 고른 필터",null],["color-action-text","으뜸 단추의 글자","action"],["color-focus","초점 테두리",null]];
+const PRIM=["color-ink","color-paper","color-bone","color-cobalt-100","color-cobalt-200","color-cobalt-300","color-cobalt-500","color-cobalt-600","color-cobalt-700","color-cobalt-800","color-cobalt-900","color-apricot-200","color-apricot-900","color-gray-50","color-gray-75","color-gray-100","color-gray-300","color-gray-400","color-gray-500","color-gray-700","color-gray-800","color-gray-850","color-gray-900"];
 function tables(){
-  document.getElementById("sem").innerHTML='<table><tr><th></th><th>이름</th><th>가리키는 값</th><th>쓰는 곳</th><th>명암</th></tr>'+SEM.map(([n,u,o])=>{const h=hex("--"+n);const vs=o==="bg"?["#FFFFFF","흰 바탕과"]:o==="ink"?[hex("--color-ink"),"먹 글자와"]:o==="action"?[hex("--color-action-bg"),"단추 바탕과"]:null;return `<tr><td><i class="sw" style="background:var(--${n})"></i></td><td><code>${n}</code></td><td><code>${ref("--"+n)||h}</code></td><td>${u}</td><td>${vs?CR(h,vs[0])+" : 1 <span class='dim'>"+vs[1]+"</span>":""}</td></tr>`}).join("")+'</table>';
+  document.getElementById("sem").innerHTML='<table><tr><th></th><th>이름</th><th>가리키는 값</th><th>쓰는 곳</th><th>명암</th></tr>'+SEM.map(([n,u,o])=>{const h=hex("--"+n);const vs=o==="bg"?[hex("--color-bg-base"),"바탕과"]:o==="ink"?[hex("--color-text-primary"),"글자와"]:o==="action"?[hex("--color-action-bg"),"단추 바탕과"]:null;return `<tr><td><i class="sw" style="background:var(--${n})"></i></td><td><code>${n}</code></td><td><code>${ref("--"+n)||h}</code></td><td>${u}</td><td>${vs?CR(h,vs[0])+" : 1 <span class='dim'>"+vs[1]+"</span>":""}</td></tr>`}).join("")+'</table>';
   document.getElementById("prim").innerHTML='<table><tr><th></th><th>이름</th><th>값</th></tr>'+PRIM.map(n=>`<tr><td><i class="sw" style="background:var(--${n})"></i></td><td><code>${n}</code></td><td><code>${hex("--"+n)}</code></td></tr>`).join("")+'</table>';
 }
 const RW=[["10% 미만","여유 있어요","46%"],["10 ~ 30%","여유 있어요","28%"],["30 ~ 60%","보통이에요","19%"],["60 ~ 80%","붐벼요","5%"],["80% 이상","붐벼요","2%"]];
-document.getElementById("ramp").innerHTML='<table><tr><th></th><th>이름</th><th>값</th><th>차 있는 비율</th><th>말</th><th>칸의 분포</th><th>앞 단계와의 명암</th></tr>'+RW.map((r,i)=>{const h=hex("--color-ramp-"+(i+1));const prev=i?hex("--color-ramp-"+i):"#FFFFFF";return `<tr><td><i class="sw l${i}"></i></td><td><code>color-ramp-${i+1}</code></td><td><code>${h}</code></td><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${CR(h,prev)} : 1</td></tr>`}).join("")+'<tr><td><i class="sw thin"></i></td><td colspan="6">자료 부족. 빗금이다</td></tr></table>';
-const TY=[["text-display","결론 문장 (PC)",38,"heavy","tight","tight","밤 10시부터 아침 8시까지"],["text-display-sm","결론 문장 (휴대폰)",22,"heavy","tight","snug","밤 10시부터 아침 8시까지 가장 붐벼요"],["text-title","화면 이름",21,"heavy","tight","snug","내 충전소"],["text-heading","구역 이름",17,"heavy","normal","normal","요일과 시간"],["text-body","본문, 충전소 이름(bold)",16,"regular","normal","normal","그때는 보통 9대 중 4대가 비어 있어요."],["text-caption","덧붙이는 말",14,"regular","normal","normal","완속 9대, 서울특별시 강남구 자곡로 186"],["text-micro","눈금, 탭",12,"regular","normal","normal","0시 6시 12시 18시"]];
+const rampTable=()=>document.getElementById("ramp").innerHTML='<table><tr><th></th><th>이름</th><th>값</th><th>차 있는 비율</th><th>말</th><th>칸의 분포</th><th>앞 단계와의 명암</th></tr>'+RW.map((r,i)=>{const h=hex("--color-ramp-"+(i+1));const prev=i?hex("--color-ramp-"+i):hex("--color-bg-base");return `<tr><td><i class="sw l${i}"></i></td><td><code>color-ramp-${i+1}</code></td><td><code>${h}</code></td><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${CR(h,prev)} : 1</td></tr>`}).join("")+'<tr><td><i class="sw thin"></i></td><td colspan="6">자료 부족. 빗금이다</td></tr></table>';
+const TY=[["text-display","결론 문장 (PC)",38,"heavy","tight","tight","밤 10시부터 아침 8시까지"],["text-display-sm","결론 문장 (휴대폰)",22,"heavy","tight","snug","밤 10시부터 아침 8시까지 붐벼요"],["text-title","화면 이름",21,"heavy","tight","snug","내 충전소"],["text-heading","구역 이름",17,"heavy","normal","normal","요일과 시간"],["text-body","본문, 충전소 이름(bold)",16,"regular","normal","normal","보통 9대 중 4대가 비어 있어요"],["text-caption","덧붙이는 말",14,"regular","normal","normal","완속 9대, 서울특별시 강남구 자곡로 186"],["text-micro","눈금, 탭",12,"regular","normal","normal","0시 6시 12시 18시"]];
 document.getElementById("type").innerHTML='<table><tr><th>이름</th><th>쓰임</th><th>크기</th><th>굵기</th><th>줄 간격</th><th>자간</th><th>견본</th></tr>'+TY.map(t=>`<tr><td><code>${t[0]}</code></td><td>${t[1]}</td><td>${t[2]}px</td><td>${t[3]}</td><td>${t[4]}</td><td>${t[5]}</td><td style="font-size:var(--${t[0]});font-weight:var(--font-weight-${t[3]});letter-spacing:var(--tracking-${t[5]});line-height:var(--leading-${t[4]})">${t[6]}</td></tr>`).join("")+'</table><table><tr><th>이름</th><th>값</th></tr><tr><td><code>font-main</code></td><td>SUIT (OFL). 없으면 Apple SD Gothic Neo, 맑은 고딕</td></tr><tr><td><code>font-weight-regular / bold / heavy</code></td><td>500 / 700 / 800</td></tr><tr><td><code>leading-tight / normal</code></td><td>1.3 / 1.55</td></tr><tr><td><code>tracking-tight / snug / normal</code></td><td>-0.035em / -0.02em / 0</td></tr></table>';
-const MISC=[["space-1 ~ space-7","4, 8, 12, 16, 24, 32, 48px","간격"],["radius-pill","999px","누르는 것 (단추, 필터, 검색창, 짧은 알림)"],["radius-none","0","정보 (칸, 고장 표시, 줄, 설명 상자)"],["border-width","1px","선"],["focus-ring-width / offset","3px / 2px","초점 테두리"],["size-touch","44px","누르는 것의 가장 작은 크기"],["size-icon","22px, 선 굵기 2","아이콘. 아래 탭에만 쓴다"],["duration-fast / normal","120ms / 200ms","색이 바뀔 때 / 열리고 닫힐 때"],["ease-out","cubic-bezier(.2,0,0,1)",""],["breakpoint-md","768px","휴대폰과 PC의 경계"],["width-content","720px","PC에서 내용의 최대 너비"],["z-header / popover / toast","10 / 20 / 30","겹침 순서"],["그림자","없다","쓰지 않는다"],["heatmap-gap / gap-sm","2px / 1px","히트맵과 띠의 칸 사이 (PC / 휴대폰)"],["heatmap-mark","color-accent","문장이 말한 때의 테두리"],["heatmap-now","color-ink","지금 칸의 테두리"]];
+const MISC=[["space-1 ~ space-7","4, 8, 12, 16, 24, 32, 48px","간격"],["radius-pill","999px","누르는 것 (단추, 필터, 검색창, 짧은 알림)"],["radius-none","0","정보 (칸, 고장 표시, 줄, 설명 상자)"],["border-width","1px","선"],["focus-ring-width / offset","3px / 2px","초점 테두리"],["size-touch","44px","누르는 것의 가장 작은 크기"],["size-icon","22px, 선 굵기 2","아이콘. Lucide. 글자와 함께 쓴다"],["duration-fast / normal","120ms / 200ms","색이 바뀔 때 / 열리고 닫힐 때"],["ease-out","cubic-bezier(.2,0,0,1)",""],["breakpoint-md","768px","휴대폰과 PC의 경계"],["width-content","720px","PC에서 내용의 최대 너비"],["z-header / popover / toast","10 / 20 / 30","겹침 순서"],["그림자","없다","쓰지 않는다"],["heatmap-gap / gap-sm","2px / 1px","히트맵과 띠의 칸 사이 (PC / 휴대폰)"],["heatmap-now","color-text-primary","지금 칸의 테두리"]];
 document.getElementById("misc").innerHTML='<table><tr><th>이름</th><th>값</th><th>쓰는 곳</th></tr>'+MISC.map(m=>`<tr><td><code>${m[0]}</code></td><td>${m[1]}</td><td>${m[2]}</td></tr>`).join("")+'</table>';
-// 강조색 바꿔 보기
-const ACC={"연두 (지금)":"#CDE28A","형광 노랑":"#FFE45C","하늘":"#A9D4FF","분홍":"#FFC2D4"};
-let acc="연두 (지금)";
-function drawAcc(){document.getElementById("accent").innerHTML=Object.keys(ACC).map(k=>`<button class="pill" aria-pressed="${k===acc}" data-k="${k}"><i class="sw" style="background:${ACC[k]};width:16px;height:16px;border-radius:50%;margin-right:6px;vertical-align:-3px"></i>${k}</button>`).join("");root.style.setProperty("--color-accent",ACC[acc]);tables()}
-document.getElementById("accent").addEventListener("click",e=>{const b=e.target.closest("button");if(b){acc=b.dataset.k;drawAcc()}});
-drawAcc();
+// 밝은 화면과 어두운 화면
+const MODES={light:"밝은 화면",dark:"어두운 화면"};
+let mode=new URLSearchParams(location.search).get("th")||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light");
+function drawMode(){root.dataset.theme=mode;document.getElementById("accent").innerHTML=Object.keys(MODES).map(k=>`<button class="pill" aria-pressed="${k===mode}" data-k="${k}">${MODES[k]}</button>`).join("");tables();rampTable()}
+document.getElementById("accent").addEventListener("click",e=>{const b=e.target.closest("button");if(b){mode=b.dataset.k;drawMode()}});
+drawMode();
 
 function marks(d){const out=Array(7).fill(null); if(!d.cells) return out;
   const wd=describe(profile(d.cells,[0,1,2,3,4])), we=describe(profile(d.cells,[5,6]));
@@ -305,13 +317,13 @@ function marks(d){const out=Array(7).fill(null); if(!d.cells) return out;
   if(same(wd,we)) return out.fill(sp(describe(profile(d.cells,[0,1,2,3,4,5,6]))));
   for(let i=0;i<5;i++)out[i]=sp(wd); out[5]=out[6]=sp(we); return out}
 const inSpan=(m,h)=>m&&((h-m[0]+24)%24)<m[1];
-const cell=(v,mk,now)=>`<i class="${v==null?"thin":"l"+level(v)}${mk?" mk":""}${now?" now":""}"></i>`;
+const cell=(v,mk,now)=>`<i class="${v==null?"thin":"l"+level(v)}${now?" now":""}"></i>`;
 function heat(d){const m=marks(d);let h='<div class="hm"><span></span>'+Array.from({length:24},(_,i)=>`<span class="hh">${i%6===0?i+"시":""}</span>`).join("");
   for(let w=0;w<7;w++){h+=`<span class="${w===today?"today":""}">${DOW[w]}</span>`;for(let k=0;k<24;k++)h+=cell(d.cells[w*24+k],inSpan(m[w],k),w===today&&k===NOW.hour)}
   return h+`</div><div class="legend"><span>한가함</span>${[0,1,2,3,4].map(i=>`<i class="l${i}"></i>`).join("")}<span>붐빔</span><i class="thin" style="margin-left:8px"></i><span>자료 부족</span><span style="margin-left:auto">11월 22일 ~ 12월 19일</span></div>`}
 function head(d){const c=conclusion(d);const bad=c[0][0].indexOf("고장")>=0;
   const kinds=[d.count.fast?`급속 ${d.count.fast}대`:"",d.count.slow?`완속 ${d.count.slow}대`:""].filter(Boolean).join(", ");
-  return `<p class="name">${d.name}</p><p class="facts">${kinds}${d.hours?", "+d.hours:""}${d.free_parking?", 주차 무료":""}</p>`+c.map(x=>`<p class="concl"><span>${x[0]}</span></p><p class="concl-sub">${x[1]||"&nbsp;"}</p>`).join("")+(d.cells&&!bad?`<p class="name" style="margin:16px 0 8px;font-size:var(--text-heading);font-weight:var(--font-weight-heavy)">요일과 시간</p>${heat(d)}`:"")}
+  return `<p class="name">${d.name}</p><p class="facts">${kinds}${d.hours?", "+d.hours:""}${d.free_parking?", 주차 무료":""}</p>`+[c.length===2&&today>=5?c[1]:c[0]].map(x=>`<p class="concl" style="margin-bottom:var(--space-4)"><span>${x[0]}</span></p>`).join("")+(d.cells&&!bad?`<p class="name" style="margin:16px 0 8px;font-size:var(--text-heading);font-weight:var(--font-weight-heavy)">요일과 시간</p>${heat(d)}`:"")}
 const PICK={typical_p90:"밤에 붐비는 오피스텔",most_chargers:"100대 아파트",typical_p50:"공영주차장",mixed:"업무 건물",busiest:"버스 차고지",typical_p10:"늘 비어 있는 곳",single_charger:"한 대뿐",thin_cells:"자료가 모자란 칸",emptiest:"모두 고장"};
 let cur=location.hash==="#quiet"?"most_chargers":"typical_p90";
 function draw(){const d=D.details[cur];document.getElementById("pc").innerHTML=head(d);document.getElementById("ph").innerHTML=head(d);
