@@ -71,7 +71,8 @@ def occupancy(
     end: datetime,
     week_min_seconds: int,
 ) -> DataFrame:
-    """충전기 × 요일 × 시간의 중간 결과. charger_rows와 station_rows가 이것을 받는다.
+    """충전기 × 요일 × 시간의 중간 결과. charger_rows, station_rows,
+    station_speed_rows가 이것을 받는다.
 
     start와 end는 기간의 경계다 (end는 들어가지 않는다). 충전기마다 168행이 나오고, 한 번도
     보지 못한 칸도 0으로 들어 있다. 컬럼은 CHARGER_HOURLY_COLUMNS에서 avg_session_seconds를
