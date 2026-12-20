@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from django.test import Client
@@ -28,11 +29,12 @@ ROW_KEYS = {
     "lng",
     "sigungu_code",
     "facility",
+    "restricted",
     "charger_count",
     "occupancy",
 }
 PERIOD_KEYS = {"start", "end", "weeks", "min_observable_weeks", "computed_at"}
-COLUMN_NAMES = {"stat_id", "stat_nm", "addr", "zscode", "kind", "stations", "zscodes"}
+COLUMN_NAMES = {"stat_id", "stat_nm", "addr", "zscode", "kind", "limit_yn", "stations", "zscodes"}
 
 pytestmark = pytest.mark.django_db
 
@@ -47,7 +49,13 @@ def _save_station(stat_id: str, **values: Any) -> None:
     Station(stat_id=stat_id, **values).save()
 
 
-def _save_full_station(stat_id: str = "ME000001", **overrides: Any) -> None:
+def _save_charger(stat_id: str, charger_id: str, **values: Any) -> None:
+    Charger(station_id=stat_id, charger_id=charger_id, **values).save()
+
+
+def _save_full_station(
+    stat_id: str = "ME000001", *, charger: bool = True, **overrides: Any
+) -> None:
     values: dict[str, Any] = {
         "stat_nm": "name-v",
         "addr": "addr-v",
@@ -60,10 +68,10 @@ def _save_full_station(stat_id: str = "ME000001", **overrides: Any) -> None:
     }
     values.update(overrides)
     _save_station(stat_id, **values)
-
-
-def _save_charger(stat_id: str, charger_id: str, **values: Any) -> None:
-    Charger(station_id=stat_id, charger_id=charger_id, **values).save()
+    # Only stations with a charger not marked deleted are listed, so a fast charger 01 is saved
+    # with the station unless the test saves its own (charger=False)
+    if charger:
+        _save_charger(stat_id, "01", speed=Charger.Speed.FAST, del_yn="N")
 
 
 def _save_period(**overrides: Any) -> None:
@@ -94,8 +102,8 @@ def _save_row(stat_id: str, dow: int, hour: int, **overrides: Any) -> None:
 
 
 def _save_everything(stat_id: str = "ME000001") -> None:
+    # The station comes with its fast charger 01
     _save_full_station(stat_id)
-    _save_charger(stat_id, "01", speed=Charger.Speed.FAST, del_yn="N")
     _save_period()
     _save_row(stat_id, NOW_DOW, NOW_HOUR)
 
@@ -151,14 +159,14 @@ def test_top_level_keys_are_exactly_the_six_response_fields(client: Client) -> N
     assert set(body) == TOP_KEYS
 
 
-def test_row_keys_are_exactly_the_nine_response_fields(client: Client) -> None:
+def test_row_keys_are_exactly_the_ten_response_fields(client: Client) -> None:
     # GIVEN a station with everything
     _save_everything()
 
     # WHEN the list is requested
     body = _get(client)
 
-    # THEN its row has exactly the nine fields
+    # THEN its row has exactly the ten fields
     assert len(body["results"]) == 1
     assert set(body["results"][0]) == ROW_KEYS
 
@@ -241,8 +249,9 @@ def test_station_columns_are_moved_to_their_response_fields(client: Client) -> N
 
 
 def test_empty_columns_are_null_and_keep_their_keys(client: Client) -> None:
-    # GIVEN a station with only stat_id
+    # GIVEN a station with only stat_id, and a bare charger so that it is listed
     _save_station("ME000001")
+    _save_charger("ME000001", "01")
 
     # WHEN the list is requested
     body = _get(client)
@@ -250,7 +259,7 @@ def test_empty_columns_are_null_and_keep_their_keys(client: Client) -> None:
     # THEN no key is dropped and every missing value is null
     row = body["results"][0]
     assert set(row) == ROW_KEYS
-    for field in ("name", "address", "lat", "lng", "sigungu_code", "occupancy"):
+    for field in ("name", "address", "lat", "lng", "sigungu_code", "restricted", "occupancy"):
         assert row[field] is None, field
     assert row["facility"] == {"code": None, "label": None}
 
@@ -264,6 +273,26 @@ def test_unknown_facility_code_is_given_as_received_with_a_null_label(client: Cl
 
     # THEN the code is as received and the label is null
     assert body["results"][0]["facility"] == {"code": "Z9", "label": None}
+
+
+@pytest.mark.parametrize(
+    ("limit_yn", "expected"),
+    [("Y", True), ("N", False), (None, None)],
+    ids=["Y", "N", "null"],
+)
+def test_row_restricted_is_the_same_value_as_in_the_detail(
+    client: Client, limit_yn: str | None, expected: bool | None
+) -> None:
+    # GIVEN a station whose limit_yn holds the value
+    _save_full_station("ME000001", limit_yn=limit_yn)
+
+    # WHEN the list and the station's detail are requested
+    row = _get(client)["results"][0]
+    detail = _get(client, f"{URL}/ME000001")
+
+    # THEN both give the same translated value: Y true, N false, NULL null
+    assert row["restricted"] is expected
+    assert detail["restricted"] is expected
 
 
 def test_today_has_24_values_rounded_to_four_digits(client: Client) -> None:
@@ -417,11 +446,11 @@ def test_speed_fast_gives_stations_with_a_fast_charger_counting_all_their_charge
     client: Client,
 ) -> None:
     # GIVEN a station with one fast and two slow chargers, and a station with slow ones only
-    _save_full_station("ME000001", stat_nm="a")
+    _save_full_station("ME000001", stat_nm="a", charger=False)
     _save_charger("ME000001", "01", speed=Charger.Speed.FAST, del_yn="N")
     _save_charger("ME000001", "02", speed=Charger.Speed.SLOW, del_yn="N")
     _save_charger("ME000001", "03", speed=Charger.Speed.SLOW, del_yn="N")
-    _save_full_station("ME000002", stat_nm="b")
+    _save_full_station("ME000002", stat_nm="b", charger=False)
     _save_charger("ME000002", "01", speed=Charger.Speed.SLOW, del_yn="N")
 
     # WHEN speed=fast is asked for
@@ -430,6 +459,75 @@ def test_speed_fast_gives_stations_with_a_fast_charger_counting_all_their_charge
     # THEN only the first station is given, and its count includes the slow chargers
     assert _ids(body) == ["ME000001"]
     assert body["results"][0]["charger_count"] == {"total": 3, "fast": 1, "slow": 2}
+
+
+def _save_limit_n_null_and_y() -> None:
+    # Stations a, b and c whose limit_yn is N, NULL and Y, each with a charger
+    _save_full_station("ME000001", stat_nm="a", limit_yn="N")
+    _save_full_station("ME000002", stat_nm="b", limit_yn=None)
+    _save_full_station("ME000003", stat_nm="c", limit_yn="Y")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected_ids"),
+    [("false", ["ME000001", "ME000002"]), ("true", ["ME000003"])],
+)
+def test_restricted_parameter_filters_the_stations(
+    client: Client, value: str, expected_ids: list[str]
+) -> None:
+    # GIVEN stations whose limit_yn is N, NULL and Y
+    _save_limit_n_null_and_y()
+
+    # WHEN restricted=false or restricted=true is asked for
+    body = _get(client, f"{URL}?restricted={value}")
+
+    # THEN false gives the N and NULL stations, true gives the Y one, and count follows
+    assert _ids(body) == expected_ids
+    assert body["count"] == len(expected_ids)
+
+
+def test_empty_restricted_answers_the_same_as_no_restricted(client: Client) -> None:
+    # GIVEN stations whose limit_yn is N, NULL and Y
+    _save_limit_n_null_and_y()
+
+    # WHEN the list is requested with an empty restricted, and without it
+    with_empty = _get(client, f"{URL}?restricted=")
+    without = _get(client)
+
+    # THEN both answers are the same and give all three stations
+    assert with_empty == without
+    assert _ids(with_empty) == ["ME000001", "ME000002", "ME000003"]
+
+
+def test_q_percent_encoded_in_korean_gives_the_stations_holding_every_word(
+    client: Client,
+) -> None:
+    # GIVEN 이마트 역삼점 in 강남구, 이마트 성수점 in 성동구 and 강남역 in 서초구
+    _save_full_station("ME000001", stat_nm="이마트 역삼점", addr="서울특별시 강남구 테헤란로 152")
+    _save_full_station("ME000002", stat_nm="이마트 성수점", addr="서울특별시 성동구 왕십리로 50")
+    _save_full_station("ME000003", stat_nm="강남역", addr="서울특별시 서초구 서초대로 398")
+
+    # WHEN q=강남 이마트 is asked for, percent-encoded in the address
+    body = _get(client, f"{URL}?q={quote('강남 이마트')}")
+
+    # THEN only the station holding both words is given, and count follows
+    assert _ids(body) == ["ME000001"]
+    assert body["count"] == 1
+
+
+def test_empty_q_answers_the_same_as_no_q(client: Client) -> None:
+    # GIVEN three stations
+    _save_full_station("ME000001", stat_nm="a")
+    _save_full_station("ME000002", stat_nm="b")
+    _save_full_station("ME000003", stat_nm="c")
+
+    # WHEN the list is requested with an empty q, and without it
+    with_empty = _get(client, f"{URL}?q=")
+    without = _get(client)
+
+    # THEN both answers are the same and give all three stations
+    assert with_empty == without
+    assert _ids(with_empty) == ["ME000001", "ME000002", "ME000003"]
 
 
 def test_second_page_of_size_one_gives_the_second_row_and_the_full_count(
@@ -514,7 +612,7 @@ def test_request_with_rows_sends_five_queries(
 ) -> None:
     # GIVEN two stations with chargers, a period and aggregate rows today
     for stat_id, name in (("ME000001", "a"), ("ME000002", "b")):
-        _save_full_station(stat_id, stat_nm=name)
+        _save_full_station(stat_id, stat_nm=name, charger=False)
         _save_charger(stat_id, "01", speed=Charger.Speed.FAST, del_yn="N")
         _save_charger(stat_id, "02", speed=Charger.Speed.SLOW, del_yn="N")
         _save_row(stat_id, NOW_DOW, 0)
@@ -613,6 +711,45 @@ def test_invalid_speed_message_does_not_echo_the_value(client: Client) -> None:
     assert "zz" not in response.content.decode()
 
 
+@pytest.mark.parametrize("value", ["1", "yes", "TRUE"])
+def test_restricted_other_than_true_or_false_answers_400_invalid_with_a_message(
+    client: Client, value: str
+) -> None:
+    # GIVEN a restricted value DRF's BooleanField would take but the API does not
+    # WHEN the list is requested with it
+    response = client.get(f"{URL}?restricted={value}")
+
+    # THEN the answer is 400 invalid, and fields.restricted holds a message
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "invalid"
+    assert set(error["fields"]) == {"restricted"}
+    messages = error["fields"]["restricted"]
+    assert isinstance(messages, list)
+    assert messages
+    assert all(isinstance(message, str) and message for message in messages)
+
+
+def test_q_of_51_characters_answers_400_invalid_with_a_message_in_fields_q(
+    client: Client,
+) -> None:
+    # GIVEN a station
+    _save_full_station()
+
+    # WHEN the list is requested with a q of 51 characters
+    response = client.get(f"{URL}?q={'a' * 51}")
+
+    # THEN the answer is 400 invalid, and fields.q holds a message
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "invalid"
+    assert set(error["fields"]) == {"q"}
+    messages = error["fields"]["q"]
+    assert isinstance(messages, list)
+    assert messages
+    assert all(isinstance(message, str) and message for message in messages)
+
+
 @pytest.mark.parametrize("method", ["post", "put", "delete", "options"])
 def test_methods_other_than_get_and_head_answer_405(client: Client, method: str) -> None:
     # GIVEN a station
@@ -661,3 +798,19 @@ def test_detail_address_still_answers_with_the_station_detail(client: Client) ->
     assert body["id"] == "ME000001"
     assert "chargers" in body
     assert "results" not in body
+
+
+def test_station_without_chargers_is_not_listed_but_its_detail_answers_200(
+    client: Client,
+) -> None:
+    # GIVEN a station with no chargers
+    _save_full_station("ME000001", charger=False)
+
+    # WHEN the list and the station's detail are requested
+    listed = _get(client)
+    response = client.get(f"{URL}/ME000001")
+
+    # THEN the list leaves it out, and its detail still answers 200
+    assert listed["results"] == []
+    assert response.status_code == 200
+    assert response.json()["id"] == "ME000001"

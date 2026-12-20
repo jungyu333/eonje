@@ -1,3 +1,5 @@
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -7,14 +9,18 @@ from pytest_django import DjangoAssertNumQueries
 
 from mart.models import AggPeriod, AggStationHourly, Charger, Station
 from pipeline.models import ChargerState
-from stations.codes import StatusGroup
+from stations.codes import StatusGroup, district_label, facility_label
 from stations.occupancy import SessionSummary, Slot
 from stations.selectors import (
     ChargerCount,
+    CodeCount,
     OutputRange,
     StationPage,
     _assemble,
+    _code_counts,
     _station_row,
+    districts,
+    facilities,
     station_detail,
     station_list,
 )
@@ -551,6 +557,24 @@ def test_row_without_aggregate_rows_has_no_today_even_with_a_period() -> None:
     assert row.today is None
 
 
+@pytest.mark.parametrize(
+    ("limit_yn", "expected"),
+    [("Y", True), ("N", False), (None, None)],
+    ids=["Y", "N", "null"],
+)
+def test_row_restricted_is_true_for_y_false_for_n_and_none_for_null(
+    limit_yn: str | None, expected: bool | None
+) -> None:
+    # GIVEN a station whose limit_yn holds the value
+    station = _station(limit_yn=limit_yn)
+
+    # WHEN the row is assembled
+    row = _station_row(station, {}, [], None, dow=2)
+
+    # THEN restricted is the translated value
+    assert row.restricted is expected
+
+
 # --- station_list (DB) ---
 
 ZSCODE = "11110"
@@ -564,9 +588,22 @@ def _sid(n: int) -> str:
 
 
 def _save_listed(
-    stat_id: str, name: str | None = "S", *, zscode: str = ZSCODE, kind: str | None = "H0"
+    stat_id: str,
+    name: str | None = "S",
+    *,
+    addr: str | None = None,
+    zscode: str = ZSCODE,
+    kind: str | None = "H0",
+    limit_yn: str | None = "N",
+    charger: bool = True,
 ) -> None:
-    _station(stat_id=stat_id, stat_nm=name, zscode=zscode, kind=kind).save()
+    # Only stations with a charger not marked deleted are listed, so a fast charger 01 is saved
+    # with the station unless the test saves its own (charger=False)
+    _station(
+        stat_id=stat_id, stat_nm=name, addr=addr, zscode=zscode, kind=kind, limit_yn=limit_yn
+    ).save()
+    if charger:
+        _save_charger("01", stat_id)
 
 
 def _ids(page: StationPage) -> list[str]:
@@ -574,8 +611,8 @@ def _ids(page: StationPage) -> list[str]:
 
 
 @pytest.mark.django_db
-def test_no_filter_lists_every_station_in_the_mart() -> None:
-    # GIVEN three stations in different districts and facilities
+def test_no_filter_lists_every_station_with_a_charger() -> None:
+    # GIVEN three stations with a charger each, in different districts and facilities
     _save_listed(_sid(1), "A", zscode=ZSCODE, kind="H0")
     _save_listed(_sid(2), "B", zscode=OTHER_ZSCODE, kind="A0")
     _save_listed(_sid(3), "C", zscode="11170", kind=None)
@@ -649,9 +686,9 @@ def test_unknown_zscode_is_not_an_error_but_an_empty_list() -> None:
 @pytest.mark.django_db
 def test_speed_fast_lists_only_stations_with_a_fast_charger() -> None:
     # GIVEN a station with a fast charger, one with only slow ones and one with none
-    _save_listed(_sid(1), "A")
-    _save_listed(_sid(2), "B")
-    _save_listed(_sid(3), "C")
+    _save_listed(_sid(1), "A", charger=False)
+    _save_listed(_sid(2), "B", charger=False)
+    _save_listed(_sid(3), "C", charger=False)
     _save_charger("01", _sid(1), speed=Charger.Speed.FAST)
     _save_charger("02", _sid(1), speed=Charger.Speed.SLOW)
     _save_charger("01", _sid(2), speed=Charger.Speed.SLOW)
@@ -667,7 +704,7 @@ def test_speed_fast_lists_only_stations_with_a_fast_charger() -> None:
 @pytest.mark.django_db
 def test_station_whose_only_fast_charger_is_deleted_is_left_out_of_speed_fast() -> None:
     # GIVEN a station whose fast charger is marked deleted and whose slow one is not
-    _save_listed(_sid(1), "A")
+    _save_listed(_sid(1), "A", charger=False)
     _save_charger("01", _sid(1), speed=Charger.Speed.FAST, del_yn="Y")
     _save_charger("02", _sid(1), speed=Charger.Speed.SLOW, del_yn="N")
 
@@ -682,7 +719,7 @@ def test_station_whose_only_fast_charger_is_deleted_is_left_out_of_speed_fast() 
 @pytest.mark.django_db
 def test_fast_charger_with_null_del_yn_counts_for_speed_fast() -> None:
     # GIVEN a station whose only fast charger has no deletion mark at all
-    _save_listed(_sid(1), "A")
+    _save_listed(_sid(1), "A", charger=False)
     _save_charger("01", _sid(1), speed=Charger.Speed.FAST, del_yn=None)
 
     # WHEN the list is filtered by fast
@@ -696,8 +733,8 @@ def test_fast_charger_with_null_del_yn_counts_for_speed_fast() -> None:
 @pytest.mark.django_db
 def test_station_with_many_fast_chargers_appears_once_under_speed() -> None:
     # GIVEN a station with three fast chargers and another with one
-    _save_listed(_sid(1), "A")
-    _save_listed(_sid(2), "B")
+    _save_listed(_sid(1), "A", charger=False)
+    _save_listed(_sid(2), "B", charger=False)
     for charger_id in ["01", "02", "03"]:
         _save_charger(charger_id, _sid(1), speed=Charger.Speed.FAST)
     _save_charger("01", _sid(2), speed=Charger.Speed.FAST)
@@ -713,9 +750,9 @@ def test_station_with_many_fast_chargers_appears_once_under_speed() -> None:
 @pytest.mark.django_db
 def test_speed_and_zscodes_together_list_only_stations_matching_both() -> None:
     # GIVEN fast stations in two districts and a slow one in the chosen district
-    _save_listed(_sid(1), "A", zscode=ZSCODE)
-    _save_listed(_sid(2), "B", zscode=OTHER_ZSCODE)
-    _save_listed(_sid(3), "C", zscode=ZSCODE)
+    _save_listed(_sid(1), "A", zscode=ZSCODE, charger=False)
+    _save_listed(_sid(2), "B", zscode=OTHER_ZSCODE, charger=False)
+    _save_listed(_sid(3), "C", zscode=ZSCODE, charger=False)
     _save_charger("01", _sid(1), speed=Charger.Speed.FAST)
     _save_charger("01", _sid(2), speed=Charger.Speed.FAST)
     _save_charger("01", _sid(3), speed=Charger.Speed.SLOW)
@@ -726,6 +763,125 @@ def test_speed_and_zscodes_together_list_only_stations_matching_both() -> None:
     # THEN only the fast station in that district is listed
     assert page.count == 1
     assert _ids(page) == [_sid(1)]
+
+
+@pytest.mark.django_db
+def test_speed_slow_lists_only_stations_with_a_slow_charger_not_marked_deleted() -> None:
+    # GIVEN a station with a fast charger only, one with a slow charger, one whose slow charger is
+    # deleted next to a live fast one, and one with no chargers
+    _save_listed(_sid(1), "A", charger=False)
+    _save_charger("01", _sid(1), speed=Charger.Speed.FAST)
+    _save_listed(_sid(2), "B", charger=False)
+    _save_charger("01", _sid(2), speed=Charger.Speed.SLOW)
+    _save_listed(_sid(3), "C", charger=False)
+    _save_charger("01", _sid(3), speed=Charger.Speed.SLOW, del_yn="Y")
+    _save_charger("02", _sid(3), speed=Charger.Speed.FAST)
+    _save_listed(_sid(4), "D", charger=False)
+
+    # WHEN the list is filtered by slow
+    page = station_list(speed=Charger.Speed.SLOW, now=NOW)
+
+    # THEN only the station with a live slow charger is listed and counted
+    assert _ids(page) == [_sid(2)]
+    assert page.count == 1
+
+
+# --- station_list: stations without chargers (design.md section 9, "찾기에 더한 것") ---
+
+
+@pytest.mark.django_db
+def test_station_without_chargers_is_left_out_of_the_list_and_the_count() -> None:
+    # GIVEN a station with no chargers next to one with a charger
+    _save_listed(_sid(1), "A", charger=False)
+    _save_listed(_sid(2), "B")
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN only the station with a charger is listed and counted
+    assert _ids(page) == [_sid(2)]
+    assert page.count == 1
+
+
+@pytest.mark.django_db
+def test_station_whose_chargers_are_all_deleted_is_left_out_of_the_list_and_the_count() -> None:
+    # GIVEN a station whose two chargers are both marked deleted, next to one with a charger
+    _save_listed(_sid(1), "A", charger=False)
+    _save_charger("01", _sid(1), del_yn="Y")
+    _save_charger("02", _sid(1), del_yn="Y")
+    _save_listed(_sid(2), "B")
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN only the station with a live charger is listed and counted
+    assert _ids(page) == [_sid(2)]
+    assert page.count == 1
+
+
+@pytest.mark.parametrize("del_yn", ["N", None], ids=["N", "null"])
+@pytest.mark.django_db
+def test_station_with_one_charger_not_marked_deleted_is_listed(del_yn: str | None) -> None:
+    # GIVEN a station with a deleted charger and one whose deletion mark is N or missing
+    _save_listed(_sid(1), "A", charger=False)
+    _save_charger("01", _sid(1), del_yn="Y")
+    _save_charger("02", _sid(1), del_yn=del_yn)
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN the station is listed and counted
+    assert _ids(page) == [_sid(1)]
+    assert page.count == 1
+
+
+# --- station_list: restricted ---
+
+
+def _save_limit_n_null_and_y() -> None:
+    # Stations A, B and C whose limit_yn is N, NULL and Y, each with a charger
+    _save_listed(_sid(1), "A", limit_yn="N")
+    _save_listed(_sid(2), "B", limit_yn=None)
+    _save_listed(_sid(3), "C", limit_yn="Y")
+
+
+@pytest.mark.django_db
+def test_restricted_false_lists_stations_with_limit_n_or_null_and_leaves_out_y() -> None:
+    # GIVEN stations whose limit_yn is N, NULL and Y
+    _save_limit_n_null_and_y()
+
+    # WHEN the list is filtered by restricted=False
+    page = station_list(restricted=False, now=NOW)
+
+    # THEN the N and NULL stations are listed and counted, the Y one is not
+    assert _ids(page) == [_sid(1), _sid(2)]
+    assert page.count == 2
+
+
+@pytest.mark.django_db
+def test_restricted_true_lists_only_stations_with_limit_y() -> None:
+    # GIVEN stations whose limit_yn is N, NULL and Y
+    _save_limit_n_null_and_y()
+
+    # WHEN the list is filtered by restricted=True
+    page = station_list(restricted=True, now=NOW)
+
+    # THEN only the Y station is listed and counted
+    assert _ids(page) == [_sid(3)]
+    assert page.count == 1
+
+
+@pytest.mark.django_db
+def test_restricted_not_given_lists_stations_with_limit_n_null_and_y() -> None:
+    # GIVEN stations whose limit_yn is N, NULL and Y
+    _save_limit_n_null_and_y()
+
+    # WHEN the list is read without restricted
+    page = station_list(now=NOW)
+
+    # THEN all three are listed and counted
+    assert _ids(page) == [_sid(1), _sid(2), _sid(3)]
+    assert page.count == 3
 
 
 @pytest.mark.django_db
@@ -967,7 +1123,7 @@ def test_page_and_page_size_are_returned_as_given() -> None:
 @pytest.mark.django_db
 def test_charger_count_leaves_out_deleted_chargers() -> None:
     # GIVEN chargers with del_yn Y, N and NULL
-    _save_listed(_sid(1), "A")
+    _save_listed(_sid(1), "A", charger=False)
     _save_charger("01", _sid(1), del_yn="Y", speed=Charger.Speed.FAST)
     _save_charger("02", _sid(1), del_yn="N", speed=Charger.Speed.FAST)
     _save_charger("03", _sid(1), del_yn=None, speed=Charger.Speed.SLOW)
@@ -982,7 +1138,7 @@ def test_charger_count_leaves_out_deleted_chargers() -> None:
 @pytest.mark.django_db
 def test_charger_of_unknown_speed_counts_only_in_the_total() -> None:
     # GIVEN a fast charger and one of unknown speed
-    _save_listed(_sid(1), "A")
+    _save_listed(_sid(1), "A", charger=False)
     _save_charger("01", _sid(1), speed=Charger.Speed.FAST)
     _save_charger("02", _sid(1), speed=None)
 
@@ -994,24 +1150,9 @@ def test_charger_of_unknown_speed_counts_only_in_the_total() -> None:
 
 
 @pytest.mark.django_db
-def test_station_without_chargers_is_listed_with_zero_counts() -> None:
-    # GIVEN a station with no chargers next to one with a charger
-    _save_listed(_sid(1), "A")
-    _save_listed(_sid(2), "B")
-    _save_charger("01", _sid(2))
-
-    # WHEN the list is read
-    page = station_list(now=NOW)
-
-    # THEN the chargerless station is listed and every count is zero
-    assert _ids(page) == [_sid(1), _sid(2)]
-    assert page.stations[0].charger_count == ChargerCount(total=0, fast=0, slow=0)
-
-
-@pytest.mark.django_db
 def test_speed_filter_keeps_the_whole_station_charger_count() -> None:
     # GIVEN a station with one fast and two slow chargers
-    _save_listed(_sid(1), "A")
+    _save_listed(_sid(1), "A", charger=False)
     _save_charger("01", _sid(1), speed=Charger.Speed.FAST)
     _save_charger("02", _sid(1), speed=Charger.Speed.SLOW)
     _save_charger("03", _sid(1), speed=Charger.Speed.SLOW)
@@ -1155,7 +1296,7 @@ def test_page_with_rows_is_read_in_five_queries(
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
     # GIVEN a station with a charger, a period and a row for today
-    _save_listed(_sid(1), "A")
+    _save_listed(_sid(1), "A", charger=False)
     _save_charger("01", _sid(1))
     _period().save()
     _save_row(2, 0, _sid(1))
@@ -1197,7 +1338,7 @@ def test_page_without_a_period_is_read_in_four_queries(
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
     # GIVEN a station with a charger and a row, but an empty agg_period
-    _save_listed(_sid(1), "A")
+    _save_listed(_sid(1), "A", charger=False)
     _save_charger("01", _sid(1))
     _save_row(2, 0, _sid(1))
 
@@ -1241,3 +1382,503 @@ def test_filter_without_matches_is_read_in_two_queries(
     # THEN nothing matches
     assert page.count == 0
     assert page.stations == []
+
+
+@pytest.mark.django_db
+def test_page_filtered_by_every_parameter_is_still_read_in_five_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN an unrestricted H0 station with a fast charger, a period and a row for today
+    _save_listed(_sid(1), "A", zscode=ZSCODE, kind="H0", limit_yn="N")
+    _period().save()
+    _save_row(2, 0, _sid(1))
+
+    # WHEN the list is read with every filter set
+    with django_assert_num_queries(5):
+        page = station_list(
+            zscodes=[ZSCODE], kinds=["H0"], speed=Charger.Speed.FAST, restricted=False, now=NOW
+        )
+
+    # THEN the station is listed with its day strip
+    assert _ids(page) == [_sid(1)]
+    assert page.stations[0].today is not None
+
+
+@pytest.mark.django_db
+def test_restricted_filter_without_matches_is_read_in_two_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN an unrestricted station with a charger and a period
+    _save_listed(_sid(1), "A", limit_yn="N")
+    _period().save()
+
+    # WHEN the list is filtered by restricted=True
+    with django_assert_num_queries(2):
+        page = station_list(restricted=True, now=NOW)
+
+    # THEN nothing matches
+    assert page.count == 0
+    assert page.stations == []
+
+
+# --- station_list: search (design.md section 9, "찾기에 더한 것") ---
+
+# None of these addresses holds 이마트, 역삼, tower, % or _, and only the first holds 강남
+GANGNAM_ADDR = "서울특별시 강남구 테헤란로 152"
+SEOCHO_ADDR = "서울특별시 서초구 서초대로 398"
+SEONGDONG_ADDR = "서울특별시 성동구 왕십리로 50"
+
+
+@pytest.mark.django_db
+def test_term_in_the_name_or_only_in_the_address_matches_and_in_neither_does_not() -> None:
+    # GIVEN 역삼 in one station's name, in another's address only, and in neither of a third
+    _save_listed(_sid(1), "역삼역 공영주차장", addr=SEOCHO_ADDR)
+    _save_listed(_sid(2), "가든타워", addr="서울특별시 강남구 역삼동 737")
+    _save_listed(_sid(3), "협인", addr=SEONGDONG_ADDR)
+
+    # WHEN the list is searched for 역삼
+    page = station_list(terms=["역삼"], now=NOW)
+
+    # THEN the name match and the address match are listed and counted, the third is not
+    assert sorted(_ids(page)) == [_sid(1), _sid(2)]
+    assert page.count == 2
+
+
+@pytest.mark.django_db
+def test_latin_term_matches_whatever_the_case() -> None:
+    # GIVEN a station named TP TOWER and one without tower in its name or address
+    _save_listed(_sid(1), "TP TOWER", addr=SEONGDONG_ADDR)
+    _save_listed(_sid(2), "협인", addr=SEONGDONG_ADDR)
+
+    # WHEN the list is searched for the lowercase tower
+    page = station_list(terms=["tower"], now=NOW)
+
+    # THEN TP TOWER is found
+    assert _ids(page) == [_sid(1)]
+
+
+@pytest.mark.django_db
+def test_two_terms_list_only_stations_holding_both() -> None:
+    # GIVEN stations holding 강남 and 이마트, only 이마트, and only 강남
+    _save_listed(_sid(1), "이마트 강남점", addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), "이마트 성수점", addr=SEONGDONG_ADDR)
+    _save_listed(_sid(3), "강남역", addr=SEOCHO_ADDR)
+
+    # WHEN the list is searched for 강남 이마트
+    page = station_list(terms=["강남", "이마트"], now=NOW)
+
+    # THEN only the station holding both is listed and counted
+    assert _ids(page) == [_sid(1)]
+    assert page.count == 1
+
+
+@pytest.mark.django_db
+def test_one_term_in_the_name_and_the_other_in_the_address_is_a_match() -> None:
+    # GIVEN 이마트 역삼점 in 강남구, and 이마트 성수점 in 성동구
+    _save_listed(_sid(1), "이마트 역삼점", addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), "이마트 성수점", addr=SEONGDONG_ADDR)
+
+    # WHEN the list is searched for 강남 이마트
+    page = station_list(terms=["강남", "이마트"], now=NOW)
+
+    # THEN 이마트 역삼점 is listed: each term may be in the name or the address
+    assert _ids(page) == [_sid(1)]
+
+
+@pytest.mark.parametrize("char", ["%", "_"], ids=["percent", "underscore"])
+@pytest.mark.django_db
+def test_percent_and_underscore_are_searched_as_themselves(char: str) -> None:
+    # GIVEN a station with the character in its name and two without it anywhere
+    _save_listed(_sid(1), f"가든{char}타워", addr=SEONGDONG_ADDR)
+    _save_listed(_sid(2), "가든타워", addr=SEONGDONG_ADDR)
+    _save_listed(_sid(3), "협인", addr=GANGNAM_ADDR)
+
+    # WHEN the list is searched for that character alone
+    page = station_list(terms=[char], now=NOW)
+
+    # THEN only the station holding it is listed, not every station
+    assert _ids(page) == [_sid(1)]
+    assert page.count == 1
+
+
+@pytest.mark.django_db
+def test_name_match_comes_before_an_address_only_match_that_comes_first_by_name() -> None:
+    # GIVEN 가든타워 in 강남구 (address match) and 강남역 in 서초구 (name match), which comes
+    # after 가든타워 by name and by stat_id
+    _save_listed(_sid(1), "가든타워", addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), "강남역", addr=SEOCHO_ADDR)
+
+    # WHEN the list is searched for 강남
+    page = station_list(terms=["강남"], now=NOW)
+
+    # THEN the name match comes first
+    assert _ids(page) == [_sid(2), _sid(1)]
+
+
+@pytest.mark.django_db
+def test_with_two_terms_both_in_the_name_comes_before_one_in_the_name() -> None:
+    # GIVEN 이마트 가든점 in 강남구 (one term in the name) and 이마트 강남점 (both), the first
+    # coming first by name and by stat_id
+    _save_listed(_sid(1), "이마트 가든점", addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), "이마트 강남점", addr=GANGNAM_ADDR)
+
+    # WHEN the list is searched for 강남 이마트
+    page = station_list(terms=["강남", "이마트"], now=NOW)
+
+    # THEN the station holding both terms in its name comes first
+    assert _ids(page) == [_sid(2), _sid(1)]
+
+
+@pytest.mark.django_db
+def test_within_each_group_the_order_is_by_name_then_stat_id() -> None:
+    # GIVEN three name matches for 강남 (two with the same name) and two address-only matches,
+    # saved in an order that is neither the expected one nor stat_id order
+    _save_listed(_sid(4), "강남역", addr=SEOCHO_ADDR)
+    _save_listed(_sid(1), "협인", addr=GANGNAM_ADDR)
+    _save_listed(_sid(5), "강남구청", addr=GANGNAM_ADDR)
+    _save_listed(_sid(3), "가든타워", addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), "강남역", addr=SEOCHO_ADDR)
+
+    # WHEN the list is searched for 강남
+    page = station_list(terms=["강남"], now=NOW)
+
+    # THEN name matches come first by name (the tie by stat_id), then address matches by name
+    assert _ids(page) == [_sid(5), _sid(2), _sid(4), _sid(3), _sid(1)]
+
+
+@pytest.mark.django_db
+def test_nameless_station_is_listed_when_its_address_matches() -> None:
+    # GIVEN a nameless station in 강남구 and a nameless one in 서초구
+    _save_listed(_sid(1), None, addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), None, addr=SEOCHO_ADDR)
+
+    # WHEN the list is searched for 강남
+    page = station_list(terms=["강남"], now=NOW)
+
+    # THEN the station in 강남구 is listed and counted
+    assert _ids(page) == [_sid(1)]
+    assert page.count == 1
+
+
+@pytest.mark.django_db
+def test_empty_terms_list_every_station_in_name_order() -> None:
+    # GIVEN four stations, one of them nameless, saved against name order
+    _save_listed(_sid(1), None, addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), "협인", addr=GANGNAM_ADDR)
+    _save_listed(_sid(3), "강남역", addr=SEOCHO_ADDR)
+    _save_listed(_sid(4), "가든타워", addr=SEONGDONG_ADDR)
+
+    # WHEN the list is read with an empty list of terms
+    page = station_list(terms=[], now=NOW)
+
+    # THEN every station is listed by name with the nameless one last, as without a search
+    assert _ids(page) == [_sid(4), _sid(3), _sid(2), _sid(1)]
+    assert page.count == 4
+
+
+@pytest.mark.django_db
+def test_terms_and_the_other_filters_list_only_stations_matching_all() -> None:
+    # GIVEN a 강남 station matching every filter, and 강남 stations that each miss one: the
+    # district, a fast charger, being unrestricted; and a station matching all but the term
+    _save_listed(_sid(1), "강남역", addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), "강남구청", addr=GANGNAM_ADDR, zscode=OTHER_ZSCODE)
+    _save_listed(_sid(3), "강남센터", addr=GANGNAM_ADDR, charger=False)
+    _save_charger("01", _sid(3), speed=Charger.Speed.SLOW)
+    _save_listed(_sid(4), "강남빌딩", addr=GANGNAM_ADDR, limit_yn="Y")
+    _save_listed(_sid(5), "가든타워", addr=SEOCHO_ADDR)
+
+    # WHEN the list is searched for 강남 with the district, fast and unrestricted filters
+    page = station_list(
+        terms=["강남"], zscodes=[ZSCODE], speed=Charger.Speed.FAST, restricted=False, now=NOW
+    )
+
+    # THEN only the station matching all of them is listed and counted
+    assert _ids(page) == [_sid(1)]
+    assert page.count == 1
+
+
+@pytest.mark.django_db
+def test_matching_station_without_chargers_is_left_out_of_the_search() -> None:
+    # GIVEN two stations named after 강남, one of them without chargers
+    _save_listed(_sid(1), "강남역", addr=SEOCHO_ADDR, charger=False)
+    _save_listed(_sid(2), "강남구청", addr=GANGNAM_ADDR)
+
+    # WHEN the list is searched for 강남
+    page = station_list(terms=["강남"], now=NOW)
+
+    # THEN only the station with a charger is listed and counted
+    assert _ids(page) == [_sid(2)]
+    assert page.count == 1
+
+
+@pytest.mark.django_db
+def test_count_is_the_number_of_stations_left_after_the_search() -> None:
+    # GIVEN three stations matching 강남 and two that do not
+    _save_listed(_sid(1), "강남역", addr=SEOCHO_ADDR)
+    _save_listed(_sid(2), "가든타워", addr=GANGNAM_ADDR)
+    _save_listed(_sid(3), "강남구청", addr=GANGNAM_ADDR)
+    _save_listed(_sid(4), "협인", addr=SEONGDONG_ADDR)
+    _save_listed(_sid(5), "경찰청", addr=SEOCHO_ADDR)
+
+    # WHEN the first page of size one is searched for 강남
+    page = station_list(terms=["강남"], page=1, page_size=1, now=NOW)
+
+    # THEN the count is the three matches, not the five stations or the one row of the page
+    assert page.count == 3
+    assert len(page.stations) == 1
+
+
+@pytest.mark.django_db
+def test_search_with_two_terms_is_still_read_in_five_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN 이마트 역삼점 in 강남구, a period and a row for today
+    _save_listed(_sid(1), "이마트 역삼점", addr=GANGNAM_ADDR)
+    _period().save()
+    _save_row(2, 0, _sid(1))
+
+    # WHEN the list is searched for 강남 이마트
+    with django_assert_num_queries(5):
+        page = station_list(terms=["강남", "이마트"], now=NOW)
+
+    # THEN the station is listed with its day strip
+    assert _ids(page) == [_sid(1)]
+    assert page.stations[0].today is not None
+
+
+# --- _code_counts (no DB) ---
+
+
+def test_each_pair_gets_its_name_from_the_code_table_and_keeps_its_count() -> None:
+    # GIVEN pairs of facility codes and counts
+    counted = [("A0", 7), ("H0", 3)]
+
+    # WHEN the pairs are labelled
+    result = _code_counts(counted, facility_label)
+
+    # THEN each code carries its name from the table and the count as given
+    assert result == [
+        CodeCount(code="A0", label="공공", station_count=7),
+        CodeCount(code="H0", label="공동주택", station_count=3),
+    ]
+
+
+def test_codes_come_out_in_dictionary_order_of_their_names() -> None:
+    # GIVEN 종로구, 강남구 and 강동구, whose code order differs from their name order
+    counted = [("11110", 1), ("11740", 2), ("11680", 3)]
+
+    # WHEN the pairs are labelled
+    result = _code_counts(counted, district_label)
+
+    # THEN they are ordered by name: 강남구, 강동구, 종로구
+    assert [item.label for item in result] == ["강남구", "강동구", "종로구"]
+    assert [item.code for item in result] == ["11680", "11740", "11110"]
+
+
+def test_code_missing_from_the_table_has_no_label_and_comes_after_named_codes() -> None:
+    # GIVEN an unknown code whose code sorts before the named one, passed in first
+    counted = [("00001", 4), ("11680", 2)]
+
+    # WHEN the pairs are labelled
+    result = _code_counts(counted, district_label)
+
+    # THEN the named code comes first and the unknown one follows with no label
+    assert result == [
+        CodeCount(code="11680", label="강남구", station_count=2),
+        CodeCount(code="00001", label=None, station_count=4),
+    ]
+
+
+def test_several_codes_without_a_name_are_in_code_order_among_themselves() -> None:
+    # GIVEN three unknown codes in no particular order and one named code
+    counted = [("99999", 1), ("11680", 1), ("00002", 1), ("50000", 1)]
+
+    # WHEN the pairs are labelled
+    result = _code_counts(counted, district_label)
+
+    # THEN the unknown codes follow the named one, ordered by code
+    assert [item.code for item in result] == ["11680", "00002", "50000", "99999"]
+
+
+def test_no_pairs_give_an_empty_list() -> None:
+    # GIVEN no pairs
+    counted: list[tuple[str, int]] = []
+
+    # WHEN the pairs are labelled
+    result = _code_counts(counted, district_label)
+
+    # THEN the result is empty
+    assert result == []
+
+
+# --- districts and facilities (DB) ---
+
+
+@dataclass(frozen=True)
+class _CodeCase:
+    read: Callable[[], list[CodeCount]]
+    column: str
+    # code_a's name sorts before code_b's name
+    code_a: str
+    label_a: str
+    code_b: str
+    label_b: str
+    unknown: str
+
+
+_CODE_CASES = [
+    pytest.param(
+        _CodeCase(districts, "zscode", "11680", "강남구", "11110", "종로구", "99999"),
+        id="districts",
+    ),
+    pytest.param(
+        _CodeCase(facilities, "kind", "A0", "공공", "H0", "공동주택", "Z9"),
+        id="facilities",
+    ),
+]
+
+
+def _save_coded(stat_id: str, case: _CodeCase, code: str | None) -> None:
+    _station(stat_id=stat_id, **{case.column: code}).save()
+
+
+@pytest.mark.parametrize("case", _CODE_CASES)
+@pytest.mark.django_db
+def test_stations_with_chargers_are_counted_once_per_code(case: _CodeCase) -> None:
+    # GIVEN two stations of code_a, one of them with three chargers, and one station of code_b
+    _save_coded(_sid(1), case, case.code_a)
+    for charger_id in ("01", "02", "03"):
+        _save_charger(charger_id, _sid(1))
+    _save_coded(_sid(2), case, case.code_a)
+    _save_charger("01", _sid(2))
+    _save_coded(_sid(3), case, case.code_b)
+    _save_charger("01", _sid(3))
+
+    # WHEN the codes are read
+    result = case.read()
+
+    # THEN each station counts once for its code
+    assert result == [
+        CodeCount(code=case.code_a, label=case.label_a, station_count=2),
+        CodeCount(code=case.code_b, label=case.label_b, station_count=1),
+    ]
+
+
+@pytest.mark.parametrize("case", _CODE_CASES)
+@pytest.mark.django_db
+def test_stations_without_chargers_or_with_only_deleted_ones_are_not_counted(
+    case: _CodeCase,
+) -> None:
+    # GIVEN code_a with a listed station, a station without chargers and one whose only
+    # charger is marked deleted; and code_b with only the latter two kinds
+    _save_coded(_sid(1), case, case.code_a)
+    _save_charger("01", _sid(1))
+    _save_coded(_sid(2), case, case.code_a)
+    _save_coded(_sid(3), case, case.code_a)
+    _save_charger("01", _sid(3), del_yn="Y")
+    _save_coded(_sid(4), case, case.code_b)
+    _save_coded(_sid(5), case, case.code_b)
+    _save_charger("01", _sid(5), del_yn="Y")
+
+    # WHEN the codes are read
+    result = case.read()
+
+    # THEN code_a counts only the listed station and code_b is not there
+    assert result == [CodeCount(code=case.code_a, label=case.label_a, station_count=1)]
+
+
+@pytest.mark.parametrize("case", _CODE_CASES)
+@pytest.mark.django_db
+def test_station_with_a_null_code_is_not_counted(case: _CodeCase) -> None:
+    # GIVEN a station with a charger and no code, and one with a charger and code_a
+    _save_coded(_sid(1), case, None)
+    _save_charger("01", _sid(1))
+    _save_coded(_sid(2), case, case.code_a)
+    _save_charger("01", _sid(2))
+
+    # WHEN the codes are read
+    result = case.read()
+
+    # THEN only code_a is there, counting its one station
+    assert result == [CodeCount(code=case.code_a, label=case.label_a, station_count=1)]
+
+
+@pytest.mark.parametrize("case", _CODE_CASES)
+@pytest.mark.django_db
+def test_code_missing_from_the_table_is_read_with_no_label(case: _CodeCase) -> None:
+    # GIVEN a station of a code the table does not have and one of code_a, both with a charger
+    _save_coded(_sid(1), case, case.unknown)
+    _save_charger("01", _sid(1))
+    _save_coded(_sid(2), case, case.code_a)
+    _save_charger("01", _sid(2))
+
+    # WHEN the codes are read
+    result = case.read()
+
+    # THEN the unknown code is there with no label, after the named one
+    assert result == [
+        CodeCount(code=case.code_a, label=case.label_a, station_count=1),
+        CodeCount(code=case.unknown, label=None, station_count=1),
+    ]
+
+
+@pytest.mark.parametrize("case", _CODE_CASES)
+@pytest.mark.django_db
+def test_no_stations_give_an_empty_list(case: _CodeCase) -> None:
+    # GIVEN no stations at all
+
+    # WHEN the codes are read
+    result = case.read()
+
+    # THEN the result is empty
+    assert result == []
+
+
+@pytest.mark.parametrize("case", _CODE_CASES)
+@pytest.mark.django_db
+def test_codes_are_read_in_one_query(
+    case: _CodeCase, django_assert_num_queries: DjangoAssertNumQueries
+) -> None:
+    # GIVEN stations of two codes and an unknown one, one with two chargers
+    _save_coded(_sid(1), case, case.code_a)
+    _save_charger("01", _sid(1))
+    _save_charger("02", _sid(1))
+    _save_coded(_sid(2), case, case.code_b)
+    _save_charger("01", _sid(2))
+    _save_coded(_sid(3), case, case.unknown)
+    _save_charger("01", _sid(3))
+
+    # WHEN the codes are read
+    with django_assert_num_queries(1):
+        result = case.read()
+
+    # THEN all three codes are there
+    assert len(result) == 3
+
+
+@pytest.mark.django_db
+def test_district_count_does_not_depend_on_the_facility() -> None:
+    # GIVEN three stations in 강남구 with different facilities, one of them with none
+    for n, kind in [(1, "A0"), (2, "H0"), (3, None)]:
+        _station(stat_id=_sid(n), zscode="11680", kind=kind).save()
+        _save_charger("01", _sid(n))
+
+    # WHEN the districts are read
+    result = districts()
+
+    # THEN 강남구 counts all three
+    assert result == [CodeCount(code="11680", label="강남구", station_count=3)]
+
+
+@pytest.mark.django_db
+def test_facility_count_does_not_depend_on_the_district() -> None:
+    # GIVEN three 공공 stations in different districts, one of them with none
+    for n, zscode in [(1, "11680"), (2, "11110"), (3, None)]:
+        _station(stat_id=_sid(n), zscode=zscode, kind="A0").save()
+        _save_charger("01", _sid(n))
+
+    # WHEN the facilities are read
+    result = facilities()
+
+    # THEN 공공 counts all three
+    assert result == [CodeCount(code="A0", label="공공", station_count=3)]

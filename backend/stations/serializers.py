@@ -1,8 +1,9 @@
 """충전소 응답의 모양과 입력의 이름. 컬럼 이름이 API의 이름과 만나는 유일한 자리다.
 
-응답: selector가 만든 결과 객체(selectors.StationDetail, StationPage)를 받아 값을 옮기기만 한다.
-DB를 읽지 않고 계산하지 않는다. 없는 값은 필드를 빼지 않고 null로 준다. 필드를 더하는 것은 같은
-버전에서 하고, 지우거나 뜻을 바꾸지 않는다 (design.md 9장 "조회 API의 규칙").
+응답: selector가 만든 결과 객체(selectors.StationDetail, StationPage, CodeCount)를 받아 값을
+옮기기만 한다. DB를 읽지 않고 계산하지 않는다. 없는 값은 필드를 빼지 않고 null로 준다.
+필드를 더하는 것은 같은 버전에서 하고, 지우거나 뜻을 바꾸지 않는다
+(design.md 9장 "조회 API의 규칙").
 
 입력: 쿼리 파라미터를 읽어 값을 검사하고 selector의 인자 이름으로 옮긴다
 (StationListQuerySerializer. design.md 9장 "충전소 목록의 규칙").
@@ -18,6 +19,8 @@ from mart.models import Charger
 MAX_VALUES = 50
 MAX_PAGE_SIZE = 100
 DEFAULT_PAGE_SIZE = 20
+# 검색어의 가장 긴 길이(글자 수). 넘으면 400이다
+MAX_QUERY_LENGTH = 50
 
 
 class _ReadOnlySerializer(serializers.Serializer[Any]):
@@ -158,6 +161,7 @@ class StationRowSerializer(_ReadOnlySerializer):
     lng = serializers.FloatField(source="station.lng")
     sigungu_code = serializers.CharField(source="station.zscode")
     facility = StationRowFacilitySerializer(source="*")
+    restricted = serializers.BooleanField()
     charger_count = ChargerCountSerializer()
     occupancy = DayOccupancySerializer(source="*")
 
@@ -171,6 +175,24 @@ class StationListSerializer(_ReadOnlySerializer):
     now = SlotSerializer()
     period = PeriodSerializer()
     results = StationRowSerializer(source="stations", many=True)
+
+
+class CodeCountSerializer(_ReadOnlySerializer):
+    """필터의 선택지 한 줄 (selectors.CodeCount). 표에 없는 코드는 label이 null이다."""
+
+    code = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]
+    station_count = serializers.IntegerField()
+
+
+class CodeCountListSerializer(_ReadOnlySerializer):
+    """GET /v1/districts와 /v1/facilities의 본문. 줄의 목록을 받아 results 아래에 둔다.
+
+    목록을 그대로 내보내지 않는다: 본문이 객체여야 나중에 필드를 더할 수 있다.
+    results는 충전소 목록과 같은 이름이다.
+    """
+
+    results = CodeCountSerializer(source="*", many=True)
 
 
 class CommaSeparatedField(serializers.Field[list[str], str, str, Any]):
@@ -201,6 +223,53 @@ class CommaSeparatedField(serializers.Field[list[str], str, str, Any]):
         return ",".join(value)
 
 
+class TrueFalseField(serializers.Field[bool, str, str, Any]):
+    """`true`와 `false`만 받는 불리언. 그 밖의 값은 400이다.
+
+    DRF의 BooleanField는 1, yes, on, t도 받는다. 받는 값을 둘로 좁혀 둔다.
+    """
+
+    default_error_messages = {"invalid": "Must be one of: true, false."}
+
+    def to_internal_value(self, data: str) -> bool:
+        if data == "true":
+            return True
+        if data == "false":
+            return False
+        self.fail("invalid")
+
+    def to_representation(self, value: bool) -> str:
+        return "true" if value else "false"
+
+
+class SearchTermsField(serializers.Field[list[str], str, str, Any]):
+    """검색어를 낱말의 목록으로 읽는다. 띄어쓰기로 나누고 빈 조각은 버린다.
+
+    길이는 앞뒤 공백을 뺀 글자 수로 잰다. 공백뿐이면 빈 목록이다: 검색하지 않는다는 뜻이다.
+    낱말을 고치지 않는다 (대소문자를 가리지 않는 것은 찾는 쪽이 한다).
+    """
+
+    default_error_messages = {
+        "invalid": "Not a valid string.",
+        "null_characters": "Null characters are not allowed.",
+        "too_long": "Ensure this parameter has no more than {max_length} characters.",
+    }
+
+    def to_internal_value(self, data: str) -> list[str]:
+        if not isinstance(data, str):
+            self.fail("invalid")
+        # NUL 문자는 Postgres가 글자 값으로 받지 않는다. 그대로 보내면 500이다
+        if "\x00" in data:
+            self.fail("null_characters")
+        text = data.strip()
+        if len(text) > MAX_QUERY_LENGTH:
+            self.fail("too_long", max_length=MAX_QUERY_LENGTH)
+        return text.split()
+
+    def to_representation(self, value: list[str]) -> str:
+        return " ".join(value)
+
+
 class StationListQuerySerializer(serializers.Serializer[Any]):
     """GET /v1/stations의 쿼리 파라미터. 검사한 값은 selectors.station_list의 인자 이름으로 나온다.
 
@@ -218,6 +287,8 @@ class StationListQuerySerializer(serializers.Serializer[Any]):
         default=None,
         error_messages={"invalid_choice": "Must be one of: fast, slow."},
     )
+    restricted = TrueFalseField(required=False, default=None)
+    q = SearchTermsField(source="terms", required=False, default=list)
     page = serializers.IntegerField(required=False, default=1, min_value=1)
     # 범위를 넘는 값을 조용히 줄이지 않는다: 부르는 쪽이 받은 줄 수를 잘못 믿는다
     page_size = serializers.IntegerField(
