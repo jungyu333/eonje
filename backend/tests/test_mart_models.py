@@ -4,7 +4,14 @@ from typing import Any
 import pytest
 from django.db import IntegrityError, models, transaction
 
-from mart.models import AggOccupancyHourly, AggPeriod, AggStationHourly, Charger, Station
+from mart.models import (
+    AggOccupancyHourly,
+    AggPeriod,
+    AggStationHourly,
+    AggStationSpeedHourly,
+    Charger,
+    Station,
+)
 
 STAT_ID = "ME000001"
 
@@ -27,10 +34,20 @@ def _create_cell(model: type[models.Model], **overrides: Any) -> models.Model:
     keys: dict[str, Any] = {"station_id": STAT_ID}
     if model is AggOccupancyHourly:
         keys["charger_id"] = "01"
+    elif model is AggStationSpeedHourly:
+        keys["speed"] = "fast"
     return model._default_manager.create(**keys, **_measures(**overrides))
 
 
-CELL_MODELS = [AggOccupancyHourly, AggStationHourly]
+def _create_speed_cell(
+    speed: str | None, station_id: str = STAT_ID, **overrides: Any
+) -> AggStationSpeedHourly:
+    # Keys go through a dict so that an invalid speed (None) reaches the database unchecked
+    keys: dict[str, Any] = {"station_id": station_id, "speed": speed}
+    return AggStationSpeedHourly.objects.create(**keys, **_measures(**overrides))
+
+
+CELL_MODELS = [AggOccupancyHourly, AggStationHourly, AggStationSpeedHourly]
 
 
 def _period(**overrides: Any) -> dict[str, Any]:
@@ -84,6 +101,85 @@ def test_inserting_the_same_station_hourly_cell_twice_raises_integrity_error() -
     # THEN the unique constraint rejects it
     with pytest.raises(IntegrityError), transaction.atomic():
         _create_cell(AggStationHourly, dow=3, hour=14)
+
+
+@pytest.mark.django_db
+def test_inserting_the_same_station_speed_hourly_cell_twice_raises_integrity_error() -> None:
+    # GIVEN a station speed cell (stat_id, speed, dow, hour) already stored
+    _create_speed_cell("fast", dow=3, hour=14)
+
+    # WHEN the same cell is inserted again
+    # THEN the unique constraint rejects it
+    with (
+        pytest.raises(IntegrityError, match="agg_station_speed_hourly_key_uniq"),
+        transaction.atomic(),
+    ):
+        _create_speed_cell("fast", dow=3, hour=14)
+
+
+@pytest.mark.django_db
+def test_station_speed_cells_differing_only_in_speed_are_both_stored() -> None:
+    # GIVEN the fast cell of a station, dow and hour already stored
+    _create_speed_cell("fast", dow=3, hour=14)
+
+    # WHEN the slow cell of the same station, dow and hour is inserted
+    _create_speed_cell("slow", dow=3, hour=14)
+
+    # THEN both rows are stored
+    speeds = sorted(
+        AggStationSpeedHourly.objects.filter(station_id=STAT_ID, dow=3, hour=14).values_list(
+            "speed", flat=True
+        )
+    )
+    assert speeds == ["fast", "slow"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("speed", ["fast", "slow"])
+def test_station_speed_cell_with_a_known_speed_is_stored(speed: str) -> None:
+    # GIVEN a speed the aggregation job writes (the same values as charger.speed)
+    # WHEN a station speed cell with it is inserted
+    _create_speed_cell(speed)
+
+    # THEN the row is stored with that speed
+    stored = AggStationSpeedHourly.objects.values_list("speed", flat=True).get()
+    assert stored == speed
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("speed", ["medium", "FAST", ""], ids=["medium", "upper-case", "empty"])
+def test_station_speed_cell_with_a_speed_other_than_fast_or_slow_raises_integrity_error(
+    speed: str,
+) -> None:
+    # GIVEN a speed that is neither fast nor slow
+    # WHEN a station speed cell with it is inserted
+    # THEN the check constraint rejects it
+    with (
+        pytest.raises(IntegrityError, match="agg_station_speed_hourly_speed_known"),
+        transaction.atomic(),
+    ):
+        _create_speed_cell(speed)
+
+
+@pytest.mark.django_db
+def test_station_speed_cell_with_null_speed_raises_integrity_error() -> None:
+    # GIVEN no speed (NULL), as for chargers whose output is unknown and so belong to no group
+    # WHEN a station speed cell with it is inserted
+    # THEN the not-null constraint rejects it
+    with pytest.raises(IntegrityError), transaction.atomic():
+        _create_speed_cell(None)
+
+
+@pytest.mark.django_db
+def test_station_speed_cell_pointing_to_a_missing_station_is_stored() -> None:
+    # GIVEN no station with the cell's stat_id
+    assert not Station.objects.filter(stat_id="MISSING1").exists()
+
+    # WHEN a station speed cell referring to it is inserted
+    _create_speed_cell("fast", station_id="MISSING1")
+
+    # THEN the row is stored, because there is no database foreign key constraint
+    assert AggStationSpeedHourly.objects.filter(station_id="MISSING1").exists()
 
 
 @pytest.mark.django_db
@@ -358,6 +454,7 @@ def test_stored_period_reads_back_the_values_written() -> None:
         (Charger, "charger"),
         (AggOccupancyHourly, "agg_occupancy_hourly"),
         (AggStationHourly, "agg_station_hourly"),
+        (AggStationSpeedHourly, "agg_station_speed_hourly"),
         (AggPeriod, "agg_period"),
     ],
 )

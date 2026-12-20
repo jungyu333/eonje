@@ -162,6 +162,40 @@ class AggStationHourly(HourlyMeasures):
         return f"{self.station_id} dow={self.dow} hour={self.hour}"
 
 
+class AggStationSpeedHourly(HourlyMeasures):
+    """충전소 × 급속/완속 × 요일 × 시간. 그 속도의 충전기만 합친 값이다 (FR-13).
+
+    값의 정의는 AggStationHourly와 같다. 출력을 모르는 충전기(speed가 NULL)는 어느 쪽에도
+    들어 있지 않아서, 급속과 완속의 합이 충전소 전체와 다를 수 있다 (design.md 6장).
+    """
+
+    station = models.ForeignKey(
+        Station,
+        on_delete=models.DO_NOTHING,
+        db_column="stat_id",
+        db_constraint=False,
+        db_index=False,
+        related_name="+",
+    )
+    speed = models.TextField(choices=Charger.Speed.choices)
+
+    class Meta:
+        db_table = "agg_station_speed_hourly"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["station", "speed", "dow", "hour"],
+                name="agg_station_speed_hourly_key_uniq",
+            ),
+            models.CheckConstraint(
+                condition=Q(speed__in=["fast", "slow"]), name="agg_station_speed_hourly_speed_known"
+            ),
+            *_cell_checks("agg_station_speed_hourly"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.station_id}/{self.speed} dow={self.dow} hour={self.hour}"
+
+
 class AggPeriod(models.Model):
     """집계 테이블이 담은 기간. 행은 하나뿐이고 집계 테이블과 같은 트랜잭션에서 교체된다.
 
