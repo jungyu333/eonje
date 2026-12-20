@@ -263,7 +263,7 @@ flowchart TB
 
 [1일 1회]   Iceberg 유지보수 (별도 DAG): 작은 파일 합치기, 오래된 스냅샷·고아 파일 정리
 
-[1일 1회]   변환이 어제의 끝을 지난 뒤, 최근 N주의 core.fact_session → mart.agg_occupancy_hourly, agg_station_hourly
+[1일 1회]   변환이 어제의 끝을 지난 뒤, 최근 N주의 core.fact_session → mart.agg_occupancy_hourly, agg_station_hourly, agg_station_speed_hourly
             차원의 현재 버전 → mart.station, mart.charger
             → mart.agg_abnormal, ops.quality_metrics
 ```
@@ -479,6 +479,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 | `ops.quality_metrics` | `metric, at` | 추가만 | 결측 구간, 불일치 비율, 미지 코드 수, 페이징 드리프트 |
 | `mart.agg_occupancy_hourly` | `stat_id, charger_id, dow, hour` | 하루 한 번 전체 재계산 | 최근 N주(기본 4)의 요일×시간 칸마다: 점유된 시간(`occupied_seconds`), 볼 수 있었던 시간(`observable_seconds`), 볼 수 있었던 주 수(`observable_weeks`), 세션 수(`session_count`), 평균 세션 길이(`avg_session_seconds`, 세션이 없으면 NULL). 점유율 = 점유된 시간 ÷ 볼 수 있었던 시간 (저장하지 않는다) |
 | `mart.agg_station_hourly` | `stat_id, dow, hour` | 하루 한 번 전체 재계산 | 충전소 단위 (충전기의 시간을 합산해서 나눈다. 충전기 점유율의 평균이 아니다) |
+| `mart.agg_station_speed_hourly` | `stat_id, speed, dow, hour` | 하루 한 번 전체 재계산 | 충전소의 급속과 완속을 따로 합친 것 (FR-13). 값의 정의는 `agg_station_hourly`와 같다 (아래 "속도별 충전소 집계") |
 | `mart.agg_period` | 한 행 | 집계 테이블과 같은 트랜잭션에서 교체 | 집계 기간의 시작·끝 날짜, 주 수, 계산 시각, "부족" 기준값 (아래 "집계 규칙") |
 | `mart.station`·`mart.charger` | `stat_id` / `stat_id, charger_id` | 하루 한 번 통째로 교체 (잡 `copy-dims`) | 서빙하는 지역의 충전소·충전기 정보 (이름, 주소, 좌표, 운영기관, 타입, 출력, 급속/완속). 차원(`core.dim_*`)의 현재 버전을 복사한 것이다. API는 Postgres만 읽는데 차원은 Iceberg에 있어서 둔다 |
 | `mart.agg_abnormal` | `stat_id, charger_id` | 하루 한 번 재계산 | 비정상 상태(1·4·5·9) 시작 시각, 지속 일수 |
@@ -494,7 +495,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 
 처음 결정(2026.12.01)은 "스키마를 나누지 않고 6단계에서 나눈다"였다.
 
-**마트 테이블의 모양** (2026.12.09 확정, `backend/mart/models.py`). `station`, `charger`, `agg_occupancy_hourly`, `agg_station_hourly`, `agg_period` 다섯이다 (`agg_period`는 2026.12.14에 더했다. 아래 "집계 규칙의 세부"). `agg_abnormal`·`pred_*`는 쓰는 잡과 함께 만든다.
+**마트 테이블의 모양** (2026.12.09 확정, `backend/mart/models.py`). `station`, `charger`, `agg_occupancy_hourly`, `agg_station_hourly`, `agg_period` 다섯이다 (`agg_period`는 2026.12.14에 더했다. 아래 "집계 규칙의 세부"). 여섯째 `agg_station_speed_hourly`를 2026.12.20에 더한다 (아래 "속도별 충전소 집계"). `agg_abnormal`·`pred_*`는 쓰는 잡과 함께 만든다.
 - **테이블 이름과 컬럼이 `eonje/`와 `backend/`가 만나는 유일한 지점이다.** 그래서 이름을 모델의 `db_table`로 고정한다 (Django의 기본 이름은 `mart_station`처럼 앱 이름이 붙는다). 컬럼 이름은 DW의 내부 이름(`stat_id`, `charger_id`, `stat_nm`…)을 그대로 쓴다. Spark가 차원을 복사할 때 이름을 바꾸지 않는다
 - **코드 값은 받은 그대로 둔다** (`kind`, `chger_type`, `parking_free`의 `Y`/`N`). 뜻은 응답을 만들 때 붙인다. 문자 컬럼은 길이 제한이 없는 `text`다. 모르는 코드나 긴 값이 와도 쓰기가 실패하지 않는다
 - `station`: 키는 `stat_id`. 이름·주소(`stat_nm`, `addr`, `addr_detail`, `location`), 좌표(`lat`, `lng`), 지역·시설(`zcode`, `zscode`, `kind`, `kind_detail`), 운영기관(`busi_id`, `busi_nm`, `busi_call`), 이용 조건(`use_time`, `parking_free`, `limit_yn`, `limit_detail`, `note`). 키 말고는 NULL을 허용한다. `zscode`와 `kind`에 인덱스. 차원에서 뺀 것: `bnm`, `traffic_yn`, SCD2 컬럼 (요구사항에 쓰는 곳이 없다)
@@ -613,6 +614,15 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 - **집계 기간은 한 행짜리 테이블 `agg_period`에 적는다** (FR-10): 기간의 시작과 끝, 주 수, 계산 시각, 그리고 계산에 쓴 "부족" 기준값. API가 같은 값을 읽는다. 집계 테이블과 같은 트랜잭션에서 바꾼다
 - 충전소의 급속/완속별 히트맵(FR-13)은 **파이프라인이 속도별 충전소 집계를 만든다** (2026.12.20 결정, 12장. 아직 만들지 않았다). 처음(2026.12.09)에는 집계 테이블을 늘리지 않고 API가 `agg_occupancy_hourly`와 `charger.speed`를 조인해 시간을 합산하기로 했다. 바꾼 이유: 집계는 파이프라인의 일이고, 합친 묶음의 `observable_weeks`와 평균 세션 길이를 API가 따로 정의하게 된다
 
+**속도별 충전소 집계 (2026.12.20 결정, `agg_station_speed_hourly`).** 급속과 완속이 함께 있는 충전소에서 급속을 찾는 사람에게 완속이 섞인 패턴은 틀린 답이다 (완속은 밤에, 급속은 낮에 찬다).
+- **새 테이블이다.** 키는 `stat_id, speed, dow, hour`. `agg_station_hourly`에 `speed` 컬럼을 더하지 않는다: 배포는 마이그레이션이 먼저라, 그 사이에 옛 API 이미지가 속도별 행까지 충전소의 행으로 읽는다. 새 테이블은 더하기만 하므로 지금의 조회와 교체가 그대로다
+- **그 속도의 충전기(삭제 표시 아님)가 하나라도 있는 충전소마다 행을 둔다.** 섞인 곳만 두지 않는다: 한 종류뿐인 곳도 같은 테이블에서 읽으면 API가 갈라지지 않고, 목록에서 `speed`로 걸렀을 때의 하루 띠도 이 테이블로 준다 (12장). 한 종류뿐이고 출력을 모르는 충전기가 없는 곳은 `agg_station_hourly`와 값이 같다
+- **출력을 모르는 충전기(`speed`가 NULL)는 어느 쪽에도 넣지 않는다.** 충전소 전체(`agg_station_hourly`)에만 들어 있다. 그래서 급속과 완속의 합이 전체와 다를 수 있다
+- **값의 정의는 `agg_station_hourly`와 같다.** 초와 세션 수는 더하고, `observable_weeks`는 묶음의 충전기 가운데 가장 큰 값이고, 평균 세션 길이는 끝난 세션의 초 ÷ 끝난 세션 수다. 삭제 표시인 충전기는 뺀다. "부족" 판정이 전체와 같은 방식으로 된다
+- **급속과 완속을 가르는 기준은 `mart.charger.speed`와 같다** (`EONJE_FAST_CHARGER_MIN_KW`, 위). 한 함수로 가른다. 두 곳이 다르게 가르면 대수와 패턴이 어긋난다. 다만 두 잡(`copy_dims`, `agg_occupancy`)은 따로 돌므로 그날 출력이 바뀐 충전기는 하루 동안 어긋날 수 있다
+- **이름을 바꿔 교체한다** (`swap=True`). 다른 집계 테이블과 같은 트랜잭션이다: 조회가 새 전체와 옛 속도별을 같이 보지 않는다
+- 조회 API가 이 테이블을 읽는 것은 다음 PR이다. 배포하면 빈 테이블이 먼저 생기고 다음 집계가 채운다. 행 수, 크기, 잡의 시간과 메모리는 운영에서 잰다 (12장)
+
 집계 규칙의 세부 (2026.12.14 결정, 잡 `agg_occupancy`). 위 규칙을 코드로 옮기려면 정해야 했던 것들이다.
 - **기간은 어제(KST)로 끝나는 `EONJE_AGG_WEEKS`(기본 4)×7일이다.** 오늘은 넣지 않는다 (하루가 다 지나지 않았다). 요일마다 정확히 N번 들어간다. 기준 날짜는 잡의 `run_after`에서 얻는다
 - **"주"는 기간의 첫날부터 7일씩 끊은 묶음이다.** 달력의 주(월~일)와 무관하다. 한 묶음에는 요일×시간 칸이 한 번씩 들어 있어서 "그 칸을 본 주"를 세는 단위가 된다
@@ -642,7 +652,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 - manifest는 기간의 첫날부터의 변경분 run을 읽는다 (위 "세부"). 목록 함수가 시작 날짜만 받아 기간이 끝난 뒤의 것도 읽지만, 본 시간을 고를 때 기간 밖은 잘라 내므로 결과는 같다. **워터마크보다 뒤의 run은 뺀다.** 그 run의 전이는 아직 세션에 없어, 넣으면 그 run이 덮는 시간이 "점유 없는 본 시간"이 된다. 10분 일정에서는 기간 안의 run이 모두 워터마크 앞이라 달라지는 것이 없고, 자정 직후에 손으로 수집한 run이 변환되기 전에 집계가 돌 때만 걸린다
 - **기간 안에 본 시간이 하나도 없으면 실패한다** (`NothingObservedError`). 충전기 행은 있어서 "쓸 행이 0이면 실패"에 걸리지 않고, 그대로 두면 모든 칸이 0인 집계로 마트를 덮는다
 - **변환이 기간의 끝까지 오지 않았으면 건너뛴다.** 전이와 세션의 변경분 워터마크 중 이른 쪽이 기간의 끝(어제의 끝)을 지나야 돈다 (7장). 아니면 건너뛰는 종료 코드로 끝내고 마트를 그대로 둔다. 실패로 하지 않는 것은 변환이 밀린 날마다 경고가 나지 않게 하기 위해서다. 마트는 하루 전 내용으로 남고 `agg_period`가 그 날짜를 말해 준다. 워터마크가 하나라도 없으면 건너뛴다. 마스터 쪽 워터마크는 보지 않는다. 세션의 워터마크는 run의 시각이 아니라 마지막 전이의 시각이라, 자정 직전의 run들에 전이가 하나도 없으면 끝에 닿지 않는다. 잡이 도는 새벽에는 자정 뒤의 run이 처리돼 있어 문제가 되지 않을 것으로 본다 (추정. 닿지 않으면 건너뛸 뿐이다)
-- 쓰는 테이블은 셋이고 한 트랜잭션에서 함께 바뀐다: `agg_occupancy_hourly`, `agg_station_hourly`, `agg_period`. 조회가 새 집계와 옛 기간을 같이 보지 않는다
+- 쓰는 테이블은 넷이고 한 트랜잭션에서 함께 바뀐다: `agg_occupancy_hourly`, `agg_station_hourly`, `agg_station_speed_hourly`(2026.12.20에 더했다), `agg_period`. 조회가 새 집계와 옛 기간을 같이 보지 않는다
 - 쓸 행이 0이면 실패하고 마트를 그대로 둔다 (`copy-dims`와 같다)
 - 도는 동안 advisory lock을 잡는다. 이름은 `copy-dims`와 다르다. 스테이징 이름이 서로 달라 두 잡은 함께 돌아도 된다
 - **감수하는 것: `agg_*`와 `mart.charger`는 다른 잡이 다른 때에 쓴다.** 그 사이에 차원이 바뀌면 집계에는 있는데 `charger`에는 없는 충전기(또는 그 반대)가 잠깐 생긴다. 스케줄에서 두 잡을 연달아 돌리면 틈이 줄지만 없어지지는 않는다. 조회 API가 조인으로 걸러 낸다
@@ -650,7 +660,7 @@ Base: `https://apis.data.go.kr/B552584/EvCharger/`
 
 집계 계산으로 만든 것 (2026.12.14):
 - `load/observed.py` (순수 Python): `agg_window`(기간), `observed_intervals`(manifest → 본 시간의 토막), `hour_cells`(기간의 모든 한 시간과 그중 본 초. 4주면 672개)
-- `transform/occupancy.py` (Spark): `occupancy`(충전기 × 칸의 중간 결과), `charger_rows`(→ `agg_occupancy_hourly`), `station_rows`(→ `agg_station_hourly`)
+- `transform/occupancy.py` (Spark): `occupancy`(충전기 × 칸의 중간 결과), `charger_rows`(→ `agg_occupancy_hourly`), `station_rows`(→ `agg_station_hourly`), `station_speed_rows`(→ `agg_station_speed_hourly`)
 - **달력표(`hour_cells`)는 Spark가 아니라 Python으로 만든다.** 672행이라 Spark가 필요 없고 JVM 없이 테스트된다. Spark 함수는 이것을 작은 표로 받아 요일·시·주를 붙이는 데 쓴다. 요일과 시를 Spark의 세션 시간대 설정에 맡기지 않게 된다
 - **평균 길이는 맨 끝에서 나눈다.** 중간 결과가 끝난 세션의 수와 길이의 합을 들고 간다. 충전소의 평균은 충전기 평균의 평균이 아니라 끝난 세션 전체의 평균이어야 해서다 (1,000초 하나와 100초 셋이면 325초)
 - 초는 마이크로초까지 더한 뒤 버린다. 충전기가 모두 삭제 표시인 충전소는 충전소 표에 행이 없다
@@ -916,7 +926,7 @@ DAG의 규칙 (2026.12.15 결정):
 
 태스크:
 
-1. `agg_occupancy` (S) — `core.fact_session` + 차원의 현재 버전 → `mart.agg_occupancy_hourly`·`agg_station_hourly`. 어제까지의 최근 N주를 통째로 다시 계산한다. **변환 워터마크(`derive_transitions`·`upsert_sessions` 중 이른 쪽)가 어제의 끝을 지난 뒤에만 돈다.** 아직 변환되지 않은 구간을 "비어 있음"으로 세지 않기 위해서다. 조건에 맞지 않으면 실패가 아니라 건너뛴다 (6장 "집계 잡의 규칙")
+1. `agg_occupancy` (S) — `core.fact_session` + 차원의 현재 버전 → `mart.agg_occupancy_hourly`·`agg_station_hourly`·`agg_station_speed_hourly`. 어제까지의 최근 N주를 통째로 다시 계산한다. **변환 워터마크(`derive_transitions`·`upsert_sessions` 중 이른 쪽)가 어제의 끝을 지난 뒤에만 돈다.** 아직 변환되지 않은 구간을 "비어 있음"으로 세지 않기 위해서다. 조건에 맞지 않으면 실패가 아니라 건너뛴다 (6장 "집계 잡의 규칙")
 2. `copy_dims` (S) — 서빙 지역의 충전소·충전기 정보를 `mart.station`·`mart.charger`로 복사 (잡 `copy-dims`, 6장 "`copy-dims` 규칙")
 3. `agg_abnormal` (S) — `mart.agg_abnormal` 갱신. 기준이 "3일 이상 지속"이라 하루 한 번으로 충분하다
 4. `quality_metrics` (S) — 결측 구간, 불일치 비율, 미지 코드 수, 페이징 드리프트 → `ops.quality_metrics`
@@ -1901,7 +1911,7 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 - backend 컨테이너의 메모리가 떠 있는 동안 는다: 2026.12.16에 117MiB(뜬 지 몇 분), 12.17 오후에 233.7~244.6MiB(뜬 지 8시간), 그날 저녁 다시 뜬 직후 111.1MiB, 요청 수십 번 뒤 123.8MiB (`docker stats`). 다시 뜨면 돌아오므로 이미지 탓이 아니라 떠 있는 시간이나 요청 수를 따라 느는 것으로 보인다 (추정). 8시간 동안 온 요청은 헬스체크와 측정 스크립트뿐이다. 워커가 실제로 커진 것인지, 재는 값에 파일 캐시가 들어간 것인지 가리지 않았다. 며칠 두고 값이 계속 느는지 본다. 늘면 gunicorn 워커를 요청 수마다 다시 띄우는 설정(`--max-requests`)을 본다
 - 목록의 `page=1.0`을 받는다: DRF 정수 필드가 `1.0`과 앞뒤 공백을 정수로 읽는다 (9장). 부르는 쪽이 이 서비스의 웹뿐이라 그대로 두었다. 엄격하게 막을 이유가 생기면 고친다
 - 목록 API에 넣지 않은 것 (9장 "충전소 목록의 규칙"): 지도 범위(`bbox`), 검색(`q`, FR-02), 출력 필터, 정렬(`sort`). 같은 주소에 파라미터로 더한다. 지도는 응답의 모양(페이지 없음, 가벼운 줄, 개수의 상한)도 따로 정해야 한다
-- 목록에서 `speed`로 걸러도 하루 띠는 충전소 전체의 패턴이다: 충전소의 집계가 급속과 완속을 나누지 않는다. 급속을 고른 사람에게 완속이 섞인 띠를 보여 주는 것이 문제인지는 실제 데이터로 본다 (완속은 밤에, 급속은 낮에 찬다. 6장). 고치려면 FR-13의 종류별 집계가 필요하다. **그 집계는 파이프라인이 만든다 (2026.12.20 결정)**: 충전소와 속도마다의 시간별 집계(차 있던 초, 볼 수 있었던 초, 본 주 수, 세션)를 `agg_station_hourly`와 같은 정의로. API가 충전기별 집계를 합치지 않는다 (집계는 파이프라인의 일이고, 묶음의 `observable_weeks`를 API가 따로 정의하게 된다). 테이블의 모양(새 테이블인지, `agg_station_hourly`에 `speed`를 더할지)은 API PR에서 정한다
+- 목록에서 `speed`로 걸러도 하루 띠는 충전소 전체의 패턴이다: 충전소의 집계가 급속과 완속을 나누지 않는다. 급속을 고른 사람에게 완속이 섞인 띠를 보여 주는 것이 문제인지는 실제 데이터로 본다 (완속은 밤에, 급속은 낮에 찬다. 6장). 고치려면 FR-13의 종류별 집계가 필요하다. **그 집계는 파이프라인이 만든다 (2026.12.20 결정)**: 충전소와 속도마다의 시간별 집계(차 있던 초, 볼 수 있었던 초, 본 주 수, 세션)를 `agg_station_hourly`와 같은 정의로. API가 충전기별 집계를 합치지 않는다 (집계는 파이프라인의 일이고, 묶음의 `observable_weeks`를 API가 따로 정의하게 된다). 테이블은 `agg_station_speed_hourly`다 (6장 "속도별 충전소 집계"). 남은 것: 목록과 상세가 이 테이블을 읽게 하기 (API PR), 그리고 운영에서 행 수와 크기, `agg_occupancy`의 시간과 메모리를 재기 (지금은 약 422초이고 타임아웃과 메모리 한도가 그에 맞춰져 있다)
 - 조회 API의 단계와 문장: "여유 있어요, 보통이에요, 붐벼요"의 기준값, 결론 문장, 대수로 옮긴 값은 상세 API에 넣지 않았다 (9장). 규칙은 정했다 (2026.12.20, web-design.md 7장). 남은 것: API에 넣기, 그리고 전체 충전소에서 문장의 종류를 세어 "붐벼요"의 기준을 다시 보기
 - 유지보수로 줄어든 디스크: 세션의 옛 버전과 합치기 전 파일은 3일이 지나야 지워진다. 2026.12.10 이후 실행 뒤에 디스크와 SeaweedFS 용량을 재서 "3일을 남기면 옛 버전이 약 7.5GB"라는 계산값을 실제 값으로 바꾼다. 실패한 쓰기가 남긴 데이터 파일을 고아로 찾아 지우는 것도 아직 못 봤다 (`data=`가 0이 아닌 실행). 7장 `lake_maintenance_daily`
 - 셔플 조각 수(`spark.sql.shuffle.partitions`, 기본 200): 전이 계산의 평소 회차와 Spark 테스트에서 작은 데이터를 200조각으로 나눠 돈다. 줄였을 때 평소 회차와 하루치 묶음(약 250만 행)이 각각 어떻게 되는지 재고 정한다 (7장 "전이 계산")
