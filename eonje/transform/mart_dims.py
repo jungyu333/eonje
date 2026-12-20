@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from pyspark.sql import DataFrame
+from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
 FAST = "fast"
@@ -50,6 +50,15 @@ CHARGER_COLUMNS = (
 )
 
 
+def charger_speed(output_kw: Column, *, fast_min_kw: int) -> Column:
+    """출력(kW) → 급속/완속. fast_min_kw 이상이면 fast, 미만이면 slow, 출력을 모르면 NULL이다.
+
+    mart.charger.speed와 속도별 집계(transform/occupancy.py)가 함께 쓴다. 두 곳이 다르게
+    가르면 충전기 대수와 패턴이 어긋난다 (design.md 6장 "속도별 충전소 집계").
+    """
+    return F.when(output_kw >= fast_min_kw, FAST).when(output_kw < fast_min_kw, SLOW)
+
+
 def mart_stations(stations: DataFrame, *, zcodes: Sequence[str]) -> DataFrame:
     """core.dim_station → mart.station의 행. 결과 컬럼은 STATION_COLUMNS다.
 
@@ -72,11 +81,9 @@ def mart_chargers(chargers: DataFrame, stations: DataFrame, *, fast_min_kw: int)
     speed는 출력이 fast_min_kw 이상이면 fast, 미만이면 slow, 출력을 모르면 NULL이다.
     삭제 표시(del_yn)는 거르지 않는다.
     """
-    output = F.col("output_kw")
-    speed = F.when(output >= fast_min_kw, FAST).when(output < fast_min_kw, SLOW)
     return (
         chargers.where(F.col("is_current"))
         .join(stations.select("stat_id"), "stat_id", "left_semi")
-        .withColumn("speed", speed)
+        .withColumn("speed", charger_speed(F.col("output_kw"), fast_min_kw=fast_min_kw))
         .select(*CHARGER_COLUMNS)
     )

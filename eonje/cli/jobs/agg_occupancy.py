@@ -1,4 +1,4 @@
-"""점유 집계를 계산해 마트(agg_occupancy_hourly, agg_station_hourly, agg_period)를 바꾸는 잡.
+"""점유 집계를 계산해 마트의 집계 테이블 넷(agg_*)을 바꾸는 잡.
 
 흐름은 load/occupancy.py에 있고 여기는 연결만 한다: 차원과 세션은 Iceberg에서, 본 시간은
 상태 변경분 run의 manifest에서 읽고, 스테이징은 Spark가 JDBC로 쓰고, 준비와 교체는 드라이버가
@@ -130,6 +130,7 @@ def run(ctx: JobContext) -> int:
                     zcodes=settings.serve_zcodes,
                     week_min_seconds=settings.agg_week_min_seconds,
                     min_observable_weeks=settings.agg_min_observable_weeks,
+                    fast_min_kw=settings.fast_charger_min_kw,
                     now=datetime.now(UTC),
                     stage=stage,
                     prepare=prepare,

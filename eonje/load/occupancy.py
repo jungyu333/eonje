@@ -1,19 +1,21 @@
-"""점유 집계를 계산해 마트(agg_occupancy_hourly, agg_station_hourly, agg_period)를 바꾸는 흐름.
+"""점유 집계를 계산해 마트를 바꾸는 흐름.
+
+바꾸는 테이블은 agg_occupancy_hourly, agg_station_hourly, agg_station_speed_hourly, agg_period다.
 
 순서는 이렇다.
 
 1. 상태 변경분 run의 manifest에서 기간 안의 본 시간을 고른다 (load/observed.py)
 2. 충전소와 충전기를 고르고 요일×시간 값을 계산한다 (transform/occupancy.py)
-3. 세 스테이징 테이블에 쓴다 (stage)
-4. 큰 테이블 둘의 새 테이블을 만들어 넣어 둔다 (prepare). 조회를 막지 않는다
-5. 세 테이블을 한 트랜잭션으로 바꾼다 (replace)
+3. 네 스테이징 테이블에 쓴다 (stage)
+4. 큰 테이블 셋의 새 테이블을 만들어 넣어 둔다 (prepare). 조회를 막지 않는다
+5. 네 테이블을 한 트랜잭션으로 바꾼다 (replace)
 
 5 전에 죽으면 마트는 이전 내용 그대로이고, 다음 실행이 스테이징과 새 테이블을 다시 만든다.
 매번 기간 전체를 다시 계산해 통째로 바꾸므로 몇 번을 돌려도 결과가 같다. 워터마크는 없다.
 
-고른 충전기와 계산 결과는 한 번만 계산해 고정한다 (freeze). 계산 결과는 충전기 행과 충전소
-행에 두 번 쓰인다. 그때마다 차원과 세션을 다시 읽으면 사이에 바뀐 것 때문에 두 테이블이
-어긋날 수 있다.
+고른 충전기와 계산 결과는 한 번만 계산해 고정한다 (freeze). 계산 결과는 충전기 행, 충전소 행,
+속도별 충전소 행에 세 번 쓰인다. 그때마다 차원과 세션을 다시 읽으면 사이에 바뀐 것 때문에
+테이블끼리 어긋날 수 있다.
 
 스테이징 쓰기(stage), 준비(prepare), 교체(replace)는 밖에서 받는다. Postgres 없이 Spark만으로
 테스트하기 위해서다. 기간을 정하고 변환이 거기까지 왔는지 보는 것은 agg_occupancy 잡이 한다.
@@ -36,10 +38,12 @@ from eonje.transform.mart_dims import mart_stations
 from eonje.transform.occupancy import (
     CHARGER_HOURLY_COLUMNS,
     STATION_HOURLY_COLUMNS,
+    STATION_SPEED_HOURLY_COLUMNS,
     charger_rows,
     known_chargers,
     occupancy,
     station_rows,
+    station_speed_rows,
 )
 
 if TYPE_CHECKING:
@@ -50,11 +54,14 @@ log = logging.getLogger(__name__)
 # backend/mart/models.py의 AggPeriod 컬럼과 같아야 한다 (id는 DB가 채우므로 없다)
 PERIOD_COLUMNS = ("period_start", "period_end", "weeks", "computed_at", "min_observable_weeks")
 
-# 큰 테이블 둘은 새 테이블과 바꿔 끼운다 (design.md 6장 "큰 테이블의 교체")
+# 큰 테이블 셋은 새 테이블과 바꿔 끼운다 (design.md 6장 "큰 테이블의 교체")
 CHARGER_HOURLY = MartTable("agg_occupancy_hourly", CHARGER_HOURLY_COLUMNS, swap=True)
 STATION_HOURLY = MartTable("agg_station_hourly", STATION_HOURLY_COLUMNS, swap=True)
+STATION_SPEED_HOURLY = MartTable(
+    "agg_station_speed_hourly", STATION_SPEED_HOURLY_COLUMNS, swap=True
+)
 PERIOD = MartTable("agg_period", PERIOD_COLUMNS)
-TABLES = (CHARGER_HOURLY, STATION_HOURLY, PERIOD)
+TABLES = (CHARGER_HOURLY, STATION_HOURLY, STATION_SPEED_HOURLY, PERIOD)
 
 
 class NothingObservedError(RuntimeError):
@@ -67,6 +74,7 @@ class AggResult:
 
     charger_rows: int
     station_rows: int
+    station_speed_rows: int
     observed_seconds: int
 
 
@@ -81,16 +89,18 @@ def aggregate_occupancy(
     zcodes: Sequence[str],
     week_min_seconds: int,
     min_observable_weeks: int,
+    fast_min_kw: int,
     now: datetime,
     stage: Callable[[DataFrame, MartTable], None],
     prepare: Callable[[Sequence[MartTable]], None],
     replace: Callable[[Sequence[MartTable]], Mapping[str, int]],
 ) -> AggResult:
-    """기간의 점유 집계를 계산해 마트의 세 테이블을 바꾸고, 넣은 행 수를 돌려준다.
+    """기간의 점유 집계를 계산해 마트의 네 테이블을 바꾸고, 넣은 행 수를 돌려준다.
 
     stations와 chargers는 core.dim_station, core.dim_charger다. sessions는 기간에 걸친 세션이고
     manifests는 상태 변경분 run의 것이다 (기간 밖의 것이 섞여 있어도 된다). now는 agg_period에
-    적을 계산 시각이다.
+    적을 계산 시각이다. fast_min_kw는 급속으로 치는 가장 낮은 출력이고 mart.charger.speed를
+    만들 때와 같은 값이어야 한다.
 
     stage는 행을 테이블의 스테이징에 쓴다. prepare는 바꿔 끼울 테이블의 새 테이블을 만들어
     두고, replace는 넘긴 테이블들을 한꺼번에 바꾼 뒤 테이블별 행 수를 돌려준다.
@@ -125,6 +135,7 @@ def aggregate_occupancy(
 
     stage(charger_rows(occ), CHARGER_HOURLY)
     stage(station_rows(occ, known), STATION_HOURLY)
+    stage(station_speed_rows(occ, known, fast_min_kw=fast_min_kw), STATION_SPEED_HOURLY)
     stage(_period_frame(spark, window, now, min_observable_weeks), PERIOD)
     prepare(TABLES)
     inserted = replace(TABLES)
@@ -132,14 +143,17 @@ def aggregate_occupancy(
     result = AggResult(
         charger_rows=inserted[CHARGER_HOURLY.name],
         station_rows=inserted[STATION_HOURLY.name],
+        station_speed_rows=inserted[STATION_SPEED_HOURLY.name],
         observed_seconds=observed_seconds,
     )
     log.info(
-        "occupancy replaced for %s..%s: %d charger rows, %d station rows, observed %d of %d s",
+        "occupancy replaced for %s..%s: %d charger rows, %d station rows, "
+        "%d station speed rows, observed %d of %d s",
         window.start_date,
         window.end_date,
         result.charger_rows,
         result.station_rows,
+        result.station_speed_rows,
         observed_seconds,
         int((window.end - window.start).total_seconds()),
     )
