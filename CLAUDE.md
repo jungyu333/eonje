@@ -34,7 +34,7 @@ eonje/        # Pure Python package. Never imports airflow.
               #   whole-table replace every run); the staging write and the replace are injected.
               #   observed.py (plain Python) picks the aggregation window, the observed time from delta-run
               #   manifests, and the hour cells of the window.
-              #   occupancy.py computes the occupancy aggregate and replaces the three agg tables (no
+              #   occupancy.py computes the occupancy aggregate and replaces the four agg tables (no
               #   watermark); the staging write, the prepare and the replace are injected.
   storage/    # One subpackage per store:
               #   postgres/ models.py (SQLAlchemy ORM), db.py (engine, session), call_log.py, watermark.py,
@@ -56,7 +56,7 @@ eonje/        # Pure Python package. Never imports airflow.
               #   text.py holds the raw-string cleanup shared by dims.py and observations.py.
               #   mart_dims.py picks the mart rows (served regions, fast/slow) and owns the mart column lists.
               #   occupancy.py picks the chargers to aggregate and turns sessions and observed time into the
-              #   hourly aggregate rows (charger, station).
+              #   hourly aggregate rows (charger, station, station by speed).
   codes/      # Versioned code tables (YAML) + loader
 backend/      # Django + DRF. Owns the serving (mart) tables: models and migrations. Reads pipeline tables as unmanaged models.
               #   Separate uv project. config/ (settings.py: Env via pydantic-settings, urls.py, views.py: /healthz, wsgi.py,
