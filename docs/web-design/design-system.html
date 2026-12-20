@@ -36,6 +36,7 @@
   --breakpoint-md:768px; --width-content:720px;
   --z-header:10; --z-popover:20; --z-toast:30;
   /* 3층: 부품 */
+  --size-header:60px; --size-tabbar:56px; --strip-height:16px;
   --heatmap-gap:2px; --heatmap-gap-sm:1px; --heatmap-now:var(--color-text-primary);
   --conclusion-underline:var(--color-main-soft);
 }
@@ -85,7 +86,7 @@ nav.toc{display:flex;gap:var(--space-4);flex-wrap:wrap;font-size:var(--text-capt
 .thin{background:repeating-linear-gradient(45deg,var(--color-bg-base) 0 3px,var(--color-ramp-2) 3px 4px)}
 .now{outline:2px solid var(--heatmap-now);outline-offset:-2px} .l3.now,.l4.now{outline-color:var(--color-bg-base)}
 .legend{display:flex;align-items:center;gap:var(--space-2);font-size:var(--text-micro);color:var(--color-text-tertiary);margin-top:var(--space-3);flex-wrap:wrap} .legend i{display:inline-block;width:14px;height:14px}
-.strip{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:var(--heatmap-gap)} .strip i{display:block;height:16px} .phone .strip{gap:var(--heatmap-gap-sm)}
+.strip{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:var(--heatmap-gap)} .strip i{display:block;height:var(--strip-height)} .phone .strip{gap:var(--heatmap-gap-sm)}
 .ticks{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));font-size:var(--text-micro);color:var(--color-text-tertiary);margin-top:2px} .ticks span{white-space:nowrap}
 
 /* 목록의 줄 */
@@ -119,6 +120,20 @@ nav.toc{display:flex;gap:var(--space-4);flex-wrap:wrap;font-size:var(--text-capt
 .pop{border:var(--border-width) solid var(--color-border-strong);padding:var(--space-3) var(--space-4);font-size:var(--text-caption);max-width:360px;background:var(--color-bg-base)}
 .toast{display:inline-block;background:var(--color-bg-inverse);color:var(--color-text-inverse);padding:var(--space-3) var(--space-5);border-radius:var(--radius-pill);font-size:var(--text-caption);font-weight:var(--font-weight-bold)}
 .skel{background:var(--color-bg-subtle);height:16px;margin:8px 0}
+/* 상세와 찾기의 부품 */
+.textbtn{background:none;border:0;padding:0 4px;min-height:var(--size-touch);font:inherit;font-weight:var(--font-weight-bold);color:var(--color-text-primary);cursor:pointer;display:inline-flex;align-items:center}
+.seg{display:inline-flex;border:var(--border-width) solid var(--color-border-strong);border-radius:var(--radius-pill);padding:3px}
+.seg button{border:0;background:none;border-radius:var(--radius-pill);min-height:var(--size-touch);padding:0 16px;font:inherit;font-size:var(--text-caption);font-weight:var(--font-weight-bold);color:var(--color-text-primary);cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--color-action-bg);color:var(--color-action-text)}
+.pickline{display:flex;align-items:center;gap:var(--space-2);background:var(--color-bg-subtle);padding:var(--space-3)}
+.pickline .step{width:var(--size-touch);height:var(--size-touch);border:var(--border-width) solid var(--color-border-strong);border-radius:50%;background:var(--color-bg-base);color:var(--color-text-primary);cursor:pointer;flex:none;font-size:14px}
+.pickline .txt{flex:1;min-width:0;padding:0 var(--space-2)} .pickline b{font-weight:var(--font-weight-bold)}
+.warn{border:var(--border-width) solid var(--color-border-strong);padding:var(--space-3) var(--space-4);font-size:var(--text-caption)} .warn b{font-weight:var(--font-weight-bold)}
+details.days summary{cursor:pointer;font-weight:var(--font-weight-bold);min-height:var(--size-touch);display:flex;align-items:center;list-style:none} details.days summary::-webkit-details-marker{display:none} details.days summary::after{content:"▾";margin-left:6px} details.days[open] summary::after{content:"▴"}
+details.days dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px var(--space-4);font-size:var(--text-caption)} details.days dt{font-weight:var(--font-weight-bold)} details.days dd{margin:0;color:var(--color-text-secondary)}
+dl.info{margin:0;display:grid;grid-template-columns:72px 1fr;gap:var(--space-2) var(--space-4);font-size:var(--text-caption)} dl.info dt{color:var(--color-text-tertiary)} dl.info dd{margin:0}
+.pager{display:flex;justify-content:space-between;align-items:center}
+.textbtn:focus-visible,.seg button:focus-visible,.pickline .step:focus-visible,details.days summary:focus-visible{outline:var(--focus-ring-width) solid var(--color-focus);outline-offset:var(--focus-ring-offset)}
 </style></head><body><main>
 <h1>언제충전 디자인 시스템</h1>
 <p class="sub">2026.12.20. 부품은 실제 충전소 데이터로 그렸다.</p>
@@ -133,6 +148,10 @@ nav.toc{display:flex;gap:var(--space-4);flex-wrap:wrap;font-size:var(--text-capt
 <h3>색: 붐비는 정도</h3><div id="ramp"></div>
 <h3>글자</h3><div id="type"></div>
 <h3>간격, 모양, 움직임, 그 밖</h3><div id="misc"></div>
+
+<h3>로고</h3>
+<div class="states"><figure><span style="display:block;width:16px;height:16px"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="var(--color-main)"/><g fill="none" stroke="var(--color-on-main)" stroke-width="5" stroke-linecap="round"><path d="M12.5 19A9 9 0 0 1 24 10.5M40 10.5A9 9 0 0 1 51.5 19"/><path d="M20 50l-4 5M44 50l4 5"/><circle cx="32" cy="35" r="17.5"/></g><path d="M36 6 14 36h16l-4 22 24-32H34z" fill="var(--color-on-main)" stroke="var(--color-on-main)" stroke-width="4" stroke-linejoin="round" transform="translate(32 35) scale(.4) translate(-32 -32)"/></svg></span><figcaption>16px</figcaption></figure><figure><span style="display:block;width:32px;height:32px"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="var(--color-main)"/><g fill="none" stroke="var(--color-on-main)" stroke-width="5" stroke-linecap="round"><path d="M12.5 19A9 9 0 0 1 24 10.5M40 10.5A9 9 0 0 1 51.5 19"/><path d="M20 50l-4 5M44 50l4 5"/><circle cx="32" cy="35" r="17.5"/></g><path d="M36 6 14 36h16l-4 22 24-32H34z" fill="var(--color-on-main)" stroke="var(--color-on-main)" stroke-width="4" stroke-linejoin="round" transform="translate(32 35) scale(.4) translate(-32 -32)"/></svg></span><figcaption>32px</figcaption></figure><figure><span style="display:block;width:64px;height:64px"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="var(--color-main)"/><g fill="none" stroke="var(--color-on-main)" stroke-width="5" stroke-linecap="round"><path d="M12.5 19A9 9 0 0 1 24 10.5M40 10.5A9 9 0 0 1 51.5 19"/><path d="M20 50l-4 5M44 50l4 5"/><circle cx="32" cy="35" r="17.5"/></g><path d="M36 6 14 36h16l-4 22 24-32H34z" fill="var(--color-on-main)" stroke="var(--color-on-main)" stroke-width="4" stroke-linejoin="round" transform="translate(32 35) scale(.4) translate(-32 -32)"/></svg></span><figcaption>64px</figcaption></figure><figure><span style="display:block;width:120px;height:120px"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="var(--color-main)"/><g fill="none" stroke="var(--color-on-main)" stroke-width="5" stroke-linecap="round"><path d="M12.5 19A9 9 0 0 1 24 10.5M40 10.5A9 9 0 0 1 51.5 19"/><path d="M20 50l-4 5M44 50l4 5"/><circle cx="32" cy="35" r="17.5"/></g><path d="M36 6 14 36h16l-4 22 24-32H34z" fill="var(--color-on-main)" stroke="var(--color-on-main)" stroke-width="4" stroke-linejoin="round" transform="translate(32 35) scale(.4) translate(-32 -32)"/></svg></span><figcaption>120px</figcaption></figure><figure><span style="display:flex;align-items:center;gap:8px;font-weight:var(--font-weight-heavy);font-size:var(--text-heading)"><span style="display:block;width:28px;height:28px"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="var(--color-main)"/><g fill="none" stroke="var(--color-on-main)" stroke-width="5" stroke-linecap="round"><path d="M12.5 19A9 9 0 0 1 24 10.5M40 10.5A9 9 0 0 1 51.5 19"/><path d="M20 50l-4 5M44 50l4 5"/><circle cx="32" cy="35" r="17.5"/></g><path d="M36 6 14 36h16l-4 22 24-32H34z" fill="var(--color-on-main)" stroke="var(--color-on-main)" stroke-width="4" stroke-linejoin="round" transform="translate(32 35) scale(.4) translate(-32 -32)"/></svg></span>언제충전</span><figcaption>헤더</figcaption></figure></div>
+<p class="sub">자명종 안의 번개. 바탕은 메인 색이고 그림은 메인 색 위의 글자색이다. 글자 로고는 font-main의 heavy다. 16px에서는 종이 뭉개지므로 파비콘은 고리와 번개만 남긴 판을 따로 만든다 (화면 PR).</p>
 
 <h2 id="parts">2. 부품</h2>
 <h3>단추</h3>
@@ -167,6 +186,30 @@ nav.toc{display:flex;gap:var(--space-4);flex-wrap:wrap;font-size:var(--text-capt
  <figure><div class="pop">지난 4주 동안 이 충전소가 요일과 시간마다 얼마나 붐볐는지 보여 드려요.<br><span class="dim">자료: 한국환경공단 전기자동차 충전소 정보</span></div><figcaption>ⓘ 설명 상자</figcaption></figure>
  <figure><span class="toast">주소를 복사했어요</span><figcaption>짧은 알림</figcaption></figure>
 </div>
+
+<h3>상세와 찾기의 부품</h3>
+<p class="sub">시안을 만들며 생긴 것들이다 (2026.12.20).</p>
+<div class="cols"><div>
+  <p class="name">뒤로</p>
+  <button class="textbtn">← 뒤로</button>
+  <p class="sub">글자 단추. 테두리가 없고 높이는 44px이다. "지금으로 돌아가기", "기록 지우기"도 같은 단추에 링크의 색을 쓴다.</p>
+  <p class="name" style="margin-top:24px">전체, 급속, 완속</p>
+  <div class="seg" role="group" aria-label="충전기 종류"><button aria-pressed="true">전체</button><button aria-pressed="false">급속</button><button aria-pressed="false">완속</button></div>
+  <p class="sub">급속과 완속이 함께 있는 충전소에만 나온다. 하나만 고른다. 칸마다 44px.</p>
+  <p class="name" style="margin-top:24px">고른 칸의 줄</p>
+  <div class="pickline" style="max-width:480px"><button class="step" aria-label="한 시간 앞">◀</button><div class="txt"><b>일요일 낮 12시</b> <span class="tag" style="margin-left:0">지금</span><br><span class="sub">보통 9대 중 4대가 비어 있어요</span></div><button class="step" aria-label="한 시간 뒤">▶</button></div>
+  <p class="sub" style="margin-top:8px">히트맵 바로 위에 있다. 처음에는 지금이고, 칸을 누르거나 ◀ ▶를 누르면 바뀐다. 지금이 아니면 아래에 "지금으로 돌아가기"가 나온다.</p>
+  <p class="name" style="margin-top:24px">이용 제한 경고</p>
+  <div class="warn" style="max-width:480px"><b>거주자 전용</b><br>입주민만 쓸 수 있어요.</div>
+  <p class="sub" style="margin-top:8px">테두리만 있다. 살구는 고장에만 쓴다.</p>
+</div><div class="phone">
+  <p class="name">요일별로 글로 보기</p>
+  <details class="days" open><summary>요일별로 글로 보기</summary><dl><dt>월</dt><dd>아침 9시부터 밤 9시까지 한가해요</dd><dt>화</dt><dd>자정부터 아침 8시까지 붐벼요</dd><dt>수</dt><dd>낮 11시부터 저녁 8시까지 한가해요</dd></dl></details>
+  <p class="name" style="margin-top:24px">기본 정보</p>
+  <dl class="info"><dt>주소</dt><dd>서울특별시 강남구 자곡로 186</dd><dt>위치</dt><dd>지하4층 01번기둥</dd><dt>이용시간</dt><dd>24시간 이용가능</dd><dt>주차</dt><dd>유료</dd></dl>
+  <p class="name" style="margin-top:24px">이전, 다음</p>
+  <div class="pager"><button class="btn" disabled>이전</button><span class="sub">1 / 54</span><button class="btn">다음</button></div>
+</div></div>
 
 <h3>결론 문장, 히트맵, 범례</h3>
 <p class="sub">왼쪽이 PC, 오른쪽이 휴대폰(360px)이다. 결론은 한 문장이다. 히트맵은 메인 색 한 가지다. 빈 자리는 바탕에 가깝고, 찰수록 바탕에서 멀어진다.</p>
@@ -302,7 +345,7 @@ const RW=[["10% 미만","여유 있어요","46%"],["10 ~ 30%","여유 있어요"
 const rampTable=()=>document.getElementById("ramp").innerHTML='<table><tr><th></th><th>이름</th><th>값</th><th>차 있는 비율</th><th>말</th><th>칸의 분포</th><th>앞 단계와의 명암</th></tr>'+RW.map((r,i)=>{const h=hex("--color-ramp-"+(i+1));const prev=i?hex("--color-ramp-"+i):hex("--color-bg-base");return `<tr><td><i class="sw l${i}"></i></td><td><code>color-ramp-${i+1}</code></td><td><code>${h}</code></td><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${CR(h,prev)} : 1</td></tr>`}).join("")+'<tr><td><i class="sw thin"></i></td><td colspan="6">자료 부족. 빗금이다</td></tr></table>';
 const TY=[["text-display","결론 문장 (PC)",38,"heavy","tight","tight","밤 10시부터 아침 8시까지"],["text-display-sm","결론 문장 (휴대폰)",22,"heavy","tight","snug","밤 10시부터 아침 8시까지 붐벼요"],["text-title","화면 이름",21,"heavy","tight","snug","내 충전소"],["text-heading","구역 이름",17,"heavy","normal","normal","요일과 시간"],["text-body","본문, 충전소 이름(bold)",16,"regular","normal","normal","보통 9대 중 4대가 비어 있어요"],["text-caption","덧붙이는 말",14,"regular","normal","normal","완속 9대, 서울특별시 강남구 자곡로 186"],["text-micro","눈금, 탭",12,"regular","normal","normal","0시 6시 12시 18시"]];
 document.getElementById("type").innerHTML='<table><tr><th>이름</th><th>쓰임</th><th>크기</th><th>굵기</th><th>줄 간격</th><th>자간</th><th>견본</th></tr>'+TY.map(t=>`<tr><td><code>${t[0]}</code></td><td>${t[1]}</td><td>${t[2]}px</td><td>${t[3]}</td><td>${t[4]}</td><td>${t[5]}</td><td style="font-size:var(--${t[0]});font-weight:var(--font-weight-${t[3]});letter-spacing:var(--tracking-${t[5]});line-height:var(--leading-${t[4]})">${t[6]}</td></tr>`).join("")+'</table><table><tr><th>이름</th><th>값</th></tr><tr><td><code>font-main</code></td><td>SUIT (OFL). 없으면 Apple SD Gothic Neo, 맑은 고딕</td></tr><tr><td><code>font-weight-regular / bold / heavy</code></td><td>500 / 700 / 800</td></tr><tr><td><code>leading-tight / normal</code></td><td>1.3 / 1.55</td></tr><tr><td><code>tracking-tight / snug / normal</code></td><td>-0.035em / -0.02em / 0</td></tr></table>';
-const MISC=[["space-1 ~ space-7","4, 8, 12, 16, 24, 32, 48px","간격"],["radius-pill","999px","누르는 것 (단추, 필터, 검색창, 짧은 알림)"],["radius-none","0","정보 (칸, 고장 표시, 줄, 설명 상자)"],["border-width","1px","선"],["focus-ring-width / offset","3px / 2px","초점 테두리"],["size-touch","44px","누르는 것의 가장 작은 크기"],["size-icon","22px, 선 굵기 2","아이콘. Lucide. 글자와 함께 쓴다"],["duration-fast / normal","120ms / 200ms","색이 바뀔 때 / 열리고 닫힐 때"],["ease-out","cubic-bezier(.2,0,0,1)",""],["breakpoint-md","768px","휴대폰과 PC의 경계"],["width-content","720px","PC에서 내용의 최대 너비"],["z-header / popover / toast","10 / 20 / 30","겹침 순서"],["그림자","없다","쓰지 않는다"],["heatmap-gap / gap-sm","2px / 1px","히트맵과 띠의 칸 사이 (PC / 휴대폰)"],["heatmap-now","color-text-primary","지금 칸의 테두리"]];
+const MISC=[["space-1 ~ space-7","4, 8, 12, 16, 24, 32, 48px","간격"],["radius-pill","999px","누르는 것 (단추, 필터, 검색창, 짧은 알림)"],["radius-none","0","정보 (칸, 고장 표시, 줄, 설명 상자)"],["border-width","1px","선"],["focus-ring-width / offset","3px / 2px","초점 테두리"],["size-touch","44px","누르는 것의 가장 작은 크기"],["size-icon","22px, 선 굵기 2","아이콘. Lucide. 글자와 함께 쓴다"],["duration-fast / normal","120ms / 200ms","색이 바뀔 때 / 열리고 닫힐 때"],["ease-out","cubic-bezier(.2,0,0,1)",""],["breakpoint-md","768px","휴대폰과 PC의 경계"],["width-content","720px","PC에서 내용의 최대 너비"],["z-header / popover / toast","10 / 20 / 30","겹침 순서"],["그림자","없다","쓰지 않는다"],["heatmap-gap / gap-sm","2px / 1px","히트맵과 띠의 칸 사이 (PC / 휴대폰)"],["heatmap-now","color-text-primary","고른 칸의 테두리"],["size-header / size-tabbar","60px / 56px","PC 헤더와 휴대폰 아래 탭의 높이"],["strip-height","16px","하루 띠의 높이"]];
 document.getElementById("misc").innerHTML='<table><tr><th>이름</th><th>값</th><th>쓰는 곳</th></tr>'+MISC.map(m=>`<tr><td><code>${m[0]}</code></td><td>${m[1]}</td><td>${m[2]}</td></tr>`).join("")+'</table>';
 // 밝은 화면과 어두운 화면
 const MODES={light:"밝은 화면",dark:"어두운 화면"};

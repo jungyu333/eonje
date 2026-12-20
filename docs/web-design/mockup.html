@@ -36,6 +36,7 @@
   --breakpoint-md:768px; --width-content:720px;
   --z-header:10; --z-popover:20; --z-toast:30;
   /* 3층: 부품 */
+  --size-header:60px; --size-tabbar:56px; --strip-height:16px;
   --heatmap-gap:2px; --heatmap-gap-sm:1px; --heatmap-now:var(--color-text-primary);
   --conclusion-underline:var(--color-main-soft);
 }
@@ -67,16 +68,18 @@ button{font:inherit;color:inherit} a{color:inherit}
 .vp-pc .page{max-width:var(--width-content);margin:0 auto;padding:var(--space-6) var(--space-5) var(--space-7)}
 /* 헤더와 탭 */
 .hdr{display:none;border-bottom:var(--border-width) solid var(--color-border)}
-.vp-pc .hdr{display:block} .hdr>div{max-width:var(--width-content);margin:0 auto;padding:0 var(--space-5);display:flex;gap:var(--space-5);align-items:center;height:60px}
-.hdr .logo{font-weight:var(--font-weight-heavy);font-size:var(--text-heading);margin-right:auto;text-decoration:none}
-.hdr a.nav{font-weight:var(--font-weight-bold);color:var(--color-text-tertiary);text-decoration:none;height:60px;display:flex;align-items:center}
+.vp-pc .hdr{display:block} .hdr>div{max-width:var(--width-content);margin:0 auto;padding:0 var(--space-5);display:flex;gap:var(--space-5);align-items:center;height:var(--size-header)}
+.hdr .logo{font-weight:var(--font-weight-heavy);font-size:var(--text-heading);margin-right:auto;text-decoration:none;display:flex;align-items:center;gap:var(--space-2);color:var(--color-text-primary)} .hdr .logo svg{width:28px;height:28px}
+/* 그림으로 찍을 때(?shot): 시안 도구와 쪽지를 감추고 휴대폰의 상태 표시 자리를 비운다 */
+.shot .proto,.shot .note{display:none} .shot .vp-phone .app{padding-top:44px}
+.hdr a.nav{font-weight:var(--font-weight-bold);color:var(--color-text-tertiary);text-decoration:none;height:var(--size-header);display:flex;align-items:center}
 .hdr a.nav[aria-current=page]{color:var(--color-main);box-shadow:inset 0 -2px 0 var(--color-main)}
 .tabs{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:390px;display:flex;background:var(--color-bg-base);border-top:var(--border-width) solid var(--color-border);z-index:var(--z-header)}
 .vp-pc .tabs{display:none}
-.tabs a{flex:1;text-align:center;padding:8px 0 10px;font-size:var(--text-micro);color:var(--color-text-tertiary);font-weight:var(--font-weight-bold);text-decoration:none;min-height:56px}
+.tabs a{flex:1;text-align:center;padding:8px 0 10px;font-size:var(--text-micro);color:var(--color-text-tertiary);font-weight:var(--font-weight-bold);text-decoration:none;min-height:var(--size-tabbar)}
 .tabs a[aria-current=page]{color:var(--color-main)} .tabs svg{display:block;margin:0 auto 2px;width:var(--size-icon);height:var(--size-icon)}
 .top{display:flex;justify-content:space-between;align-items:center;margin:-4px 0 var(--space-3)} .vp-pc .top{margin-bottom:var(--space-5)}
-.textbtn{background:none;border:0;padding:0 4px;min-height:var(--size-touch);font-weight:var(--font-weight-bold);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
+.textbtn{background:none;border:0;padding:0 4px;min-height:var(--size-touch);font-weight:var(--font-weight-bold);color:var(--color-text-primary);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
 /* 글자 */
 h1.screen{font-size:var(--text-title);font-weight:var(--font-weight-heavy);letter-spacing:var(--tracking-snug);line-height:var(--leading-tight);margin:0 0 var(--space-4)}
 h2.sec{font-size:var(--text-heading);font-weight:var(--font-weight-heavy);margin:0 0 var(--space-3);display:flex;align-items:center;gap:6px}
@@ -97,7 +100,7 @@ p{margin:0} .sub{color:var(--color-text-secondary);font-size:var(--text-caption)
 .pill:hover{background:var(--color-bg-subtle)} .pill[aria-pressed=true]{background:var(--color-action-bg);color:var(--color-action-text);border-color:var(--color-action-bg)}
 .btn{border:var(--border-width) solid var(--color-border-strong);border-radius:var(--radius-pill);padding:0 22px;font-weight:var(--font-weight-bold);background:var(--color-bg-base);min-height:48px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;transition:background-color var(--duration-fast) var(--ease-out)}
 .btn:hover{background:var(--color-bg-subtle)} .btn:active{background:var(--color-border)}
-.btn.primary{background:var(--color-action-bg);color:var(--color-action-text);border-color:var(--color-action-bg)} .btn.primary:hover{background:var(--color-action-bg-hover)} .btn.primary:active{background:var(--color-action-bg-active)}
+.btn.primary{background:var(--color-action-bg);color:var(--color-action-text);border-color:var(--color-action-bg)} .btn.primary:hover{background:var(--color-action-bg-hover)} .btn.primary:active{background:var(--color-action-bg-active)} .btn:disabled{background:var(--color-disabled-bg);color:var(--color-disabled-text);border-color:var(--color-disabled-bg);cursor:not-allowed}
 .btns{display:flex;gap:var(--space-2);flex-wrap:wrap}
 :focus-visible{outline:var(--focus-ring-width) solid var(--color-focus);outline-offset:var(--focus-ring-offset)}
 .search{display:flex;background:var(--color-bg-subtle);border-radius:var(--radius-pill);padding:4px 4px 4px 20px;align-items:center}
@@ -117,7 +120,7 @@ p{margin:0} .sub{color:var(--color-text-secondary);font-size:var(--text-caption)
 .vp-phone .hm i.sel{outline-offset:0}
 .legend{display:flex;align-items:center;gap:var(--space-2);font-size:var(--text-micro);color:var(--color-text-tertiary);margin-top:var(--space-3);flex-wrap:wrap} .legend i{display:inline-block;width:14px;height:14px}
 .pick{display:flex;align-items:center;gap:var(--space-2);background:var(--color-bg-subtle);padding:var(--space-3)}
-.pick .step{width:var(--size-touch);height:var(--size-touch);border:var(--border-width) solid var(--color-border-strong);border-radius:50%;background:var(--color-bg-base);cursor:pointer;flex:none;font-size:14px}
+.pick .step{width:var(--size-touch);height:var(--size-touch);border:var(--border-width) solid var(--color-border-strong);border-radius:50%;background:var(--color-bg-base);color:var(--color-text-primary);cursor:pointer;flex:none;font-size:14px}
 .pick .txt{flex:1;min-width:0;padding:0 var(--space-2)} .pick b{font-weight:var(--font-weight-bold)}
 .seg{display:inline-flex;border:var(--border-width) solid var(--color-border-strong);border-radius:var(--radius-pill);padding:3px;margin-bottom:var(--space-4)}
 .seg button{border:0;background:none;border-radius:var(--radius-pill);min-height:var(--size-touch);padding:0 16px;font-size:var(--text-caption);color:var(--color-text-primary);font-weight:var(--font-weight-bold);cursor:pointer} .seg button[aria-pressed=true]{background:var(--color-action-bg);color:var(--color-action-text)}
@@ -130,7 +133,7 @@ details.days dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px var
 .row .hd{display:flex;gap:var(--space-3);align-items:baseline;justify-content:space-between} .vp-phone .row .hd{display:block}
 .row .word{font-size:var(--text-caption);font-weight:var(--font-weight-bold);white-space:nowrap} .row .word.none{color:var(--color-text-tertiary);font-weight:var(--font-weight-regular)}
 .row .addr{font-size:var(--text-caption);color:var(--color-text-tertiary);margin:2px 0 var(--space-2)}
-.strip{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:var(--heatmap-gap)} .vp-phone .strip{gap:var(--heatmap-gap-sm)} .strip i{display:block;height:16px} .strip i.sel{outline:2px solid var(--heatmap-now);outline-offset:-2px}
+.strip{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:var(--heatmap-gap)} .vp-phone .strip{gap:var(--heatmap-gap-sm)} .strip i{display:block;height:var(--strip-height)} .strip i.sel{outline:2px solid var(--heatmap-now);outline-offset:-2px}
 .ticks{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));font-size:var(--text-micro);color:var(--color-text-tertiary);margin-top:2px} .ticks span{white-space:nowrap}
 .pager{display:flex;justify-content:space-between;align-items:center;margin-top:var(--space-5)}
 /* 내용 */
@@ -150,7 +153,7 @@ dl.info{margin:0;display:grid;grid-template-columns:72px 1fr;gap:var(--space-2) 
  <button data-go="#/">첫 화면</button><button data-go="#/list">찾기 결과</button><button data-go="#/list?q=없는곳">결과 없음</button><button data-go="#/s/typical_p90">상세</button><button data-go="#/s/mixed">급속과 완속</button><button data-go="#/s/emptiest">모두 고장</button><button data-go="#/s/no_aggregate">기록 없음</button><button data-go="#/my">내 충전소</button><button data-go="#/s/zzz">없는 충전소</button><button data-go="#/error">오류</button>
 </div>
 <div class="app">
- <header class="hdr"><div><a class="logo" href="#/">언제충전</a><a class="nav" href="#/" data-tab="find">찾기</a><a class="nav" href="#/my" data-tab="my">내 충전소</a></div></header>
+ <header class="hdr"><div><a class="logo" href="#/"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="var(--color-main)"/><g fill="none" stroke="var(--color-on-main)" stroke-width="5" stroke-linecap="round"><path d="M12.5 19A9 9 0 0 1 24 10.5M40 10.5A9 9 0 0 1 51.5 19"/><path d="M20 50l-4 5M44 50l4 5"/><circle cx="32" cy="35" r="17.5"/></g><path d="M36 6 14 36h16l-4 22 24-32H34z" fill="var(--color-on-main)" stroke="var(--color-on-main)" stroke-width="4" stroke-linejoin="round" transform="translate(32 35) scale(.4) translate(-32 -32)"/></svg>언제충전</a><a class="nav" href="#/" data-tab="find">찾기</a><a class="nav" href="#/my" data-tab="my">내 충전소</a></div></header>
  <main class="page" id="page" tabindex="-1"></main>
  <nav class="tabs" aria-label="메뉴"><a href="#/" data-tab="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>찾기</a><a href="#/my" data-tab="my"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8L3.5 9.7l5.9-.9z"/></svg>내 충전소</a></nav>
 </div>
@@ -261,7 +264,7 @@ function list(q){const f=state.filters;let rows=ST.filter(d=>d.count.total>0);
   const pills=`<div class="pills"><button class="pill" aria-pressed="true" data-act="noop">서울 전체</button><button class="pill" aria-pressed="${f.fast}" data-f="fast">급속</button><button class="pill" aria-pressed="${f.slow}" data-f="slow">완속</button><button class="pill" aria-pressed="${f.open}" data-f="open">누구나 쓸 수 있는 곳만</button></div>`;
   if(!rows.length) return `<h1 class="screen">찾기</h1>${searchBox(q)}${pills}<div style="margin-top:var(--space-6)"><p class="concl">${q?`"${esc(q)}"로 찾은 충전소가 없어요`:"조건에 맞는 충전소가 없어요"}</p><p class="concl-sub">이름의 일부나 도로 이름으로 다시 찾아 보세요.</p><div class="btns"><button class="btn primary" data-act="clear">조건 지우기</button></div></div>`;
   return `<h1 class="screen">찾기</h1>${searchBox(q)}${pills}<p class="sub">${q?`"${esc(q)}" `:""}${rows.length}곳. 띠는 오늘 하루예요.</p><span class="note">시안: 상세 데이터가 있는 열 곳만 나온다. 지역 고르기는 눌리지 않는다</span>
-  ${rows.map(row).join("")}<div class="pager"><button class="btn" disabled style="opacity:.4">이전</button><span class="sub">1 / 1</span><button class="btn" disabled style="opacity:.4">다음</button></div>`}
+  ${rows.map(row).join("")}<div class="pager"><button class="btn" disabled>이전</button><span class="sub">1 / 1</span><button class="btn" disabled>다음</button></div>`}
 
 /* ---------- 화면: 상세 ---------- */
 let det=null; // {d, speed, total, sel:[dow,hour], pop}
@@ -303,6 +306,7 @@ function detail(key){const d=D.details[key];
 /* ---------- 화면: 내 충전소, 오류 ---------- */
 function my(){const rec=state.recent.map(k=>D.details[k]);
   return `<h1 class="screen">내 충전소</h1>${rec.length?`<h2 class="sec">최근 본 충전소</h2>${rec.map(row).join("")}<p style="margin-top:var(--space-3)"><button class="textbtn link" data-act="forget">기록 지우기</button></p>`:`<p class="sub" style="margin-bottom:var(--space-4)">최근 본 충전소가 여기에 모여요.</p><a class="btn primary" href="#/">충전소 찾기</a>`}
+  <h2 class="sec">화면</h2><div class="seg" role="group" aria-label="화면의 밝기">${[["system","기기 설정"],["light","밝게"],["dark","어둡게"]].map(([k,n])=>`<button data-pref="${k}" aria-pressed="${thPref===k}">${n}</button>`).join("")}</div>
   <div class="foot"><a class="link" href="#/my" data-act="mail">틀린 정보 알리기</a><a class="link" href="#/my" data-act="mail">문의</a><p class="dim" style="margin-top:var(--space-3)">자료: 한국환경공단 전기자동차 충전소 정보</p></div>`}
 const error=()=>`<p class="concl">불러오지 못했어요</p><p class="concl-sub">잠시 뒤에 다시 해 보세요.</p><div class="btns"><button class="btn primary" data-act="retry">다시 불러오기</button></div>`;
 
@@ -328,7 +332,8 @@ document.addEventListener("submit",e=>{const f=e.target.closest("[data-act=searc
 document.addEventListener("click",e=>{
   const t=e.target;
   const vp=t.closest("[data-vp]");if(vp){setVp(vp.dataset.vp);return}
-  const th=t.closest("[data-th]");if(th){setTh(th.dataset.th);return}
+  const th=t.closest("[data-th]");if(th){setPref(th.dataset.th);return}
+  const pf=t.closest("[data-pref]");if(pf){setPref(pf.dataset.pref);return}
   const go=t.closest("[data-go]");if(go){location.hash=go.dataset.go;return}
   const f=t.closest("[data-f]");if(f){state.filters[f.dataset.f]=!state.filters[f.dataset.f];redraw();return}
   const sp=t.closest("[data-speed]");if(sp){det.speed=sp.dataset.speed;const c=det.d.count;det.total=det.speed==="fast"?c.fast:det.speed==="slow"?c.slow:c.total;redraw();return}
@@ -352,7 +357,11 @@ document.addEventListener("keydown",e=>{
   if(document.activeElement&&document.activeElement.id==="hm"){const m={ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]}[e.key];if(m){e.preventDefault();moveSel(m[0],m[1])}}
 });
 function setTh(v){document.documentElement.dataset.theme=v;document.querySelectorAll("[data-th]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.th===v))}
-setTh(new URLSearchParams(location.search).get("th")||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"));
+if(new URLSearchParams(location.search).has("shot"))document.documentElement.classList.add("shot");
+// 고른 밝기: 기기 설정(system), 밝게, 어둡게. 실제 화면에서는 기기에 저장한다
+let thPref=new URLSearchParams(location.search).get("th")||"system";
+function setPref(v){thPref=v;setTh(v==="system"?(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):v);document.querySelectorAll("[data-pref]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.pref===v))}
+setPref(thPref);
 function setVp(v){document.body.className="vp-"+v;document.querySelectorAll("[data-vp]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.vp===v))}
 setVp(new URLSearchParams(location.search).get("vp")||(innerWidth<768?"phone":"pc"));
 render();
