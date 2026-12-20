@@ -63,7 +63,7 @@ backend/      # Django + DRF. Owns the serving (mart) tables: models and migrati
               #   errors.py: the one error body shape, the DRF exception handler, handler400..500),
               #   mart/ (models.py: the mart tables, migrations/, management/commands/ensure_schema.py),
               #   pipeline/ (models.py: unmanaged, read-only models of pipeline tables: charger_state),
-              #   stations/ (GET /v1/stations and /v1/stations/{stat_id}: urls.py, views.py, selectors.py,
+              #   stations/ (GET /v1/stations, /v1/stations/{stat_id}, /v1/districts, /v1/facilities: urls.py, views.py, selectors.py,
               #   serializers.py (responses, and the query serializer that maps parameter names to model
               #   names), and the rule modules occupancy.py and codes.py; no models),
               #   tests/ (pytest-django; conftest.py runs DB tests in a throwaway schema). No auth/admin apps yet.
@@ -113,8 +113,11 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   default (`en_US.utf8`) does not put Korean in dictionary order and took 1.7 s to sort 13,000 names. Sorting by
   an ID (`charger_id`) only needs a stable order and keeps the default. Writes will go in `services.py` (none in
   phase 1). Apps are split by owner: `mart` (tables Django owns), `pipeline` (unmanaged, read-only models of
-  pipeline tables; change them only to follow `eonje/storage/postgres/models.py`), `stations` (the `/v1/stations`
-  code, no models) (design.md section 9, "backend의 층").
+  pipeline tables; change them only to follow `eonje/storage/postgres/models.py`), `stations` (the `/v1/stations`,
+  `/v1/districts` and `/v1/facilities` code, no models) (design.md section 9, "backend의 층"). A URL names a
+  resource in English: never a screen part (`station-filters`) and never romanized Korean (`/v1/sigungu`); field
+  names such as `sigungu_code` stay. "A station the list shows" is defined once, in `selectors._alive_chargers`:
+  anything that counts stations uses it, or a filter option's count will not match the list it opens.
 - **Only the serving process limits query time.** `DJANGO_DB_STATEMENT_TIMEOUT_MS` defaults to 0 (no limit) and
   only the compose `backend` service sets it (5000); never give it to `backend-migrate`, tests or a hand-run
   `manage.py`, or a large migration dies at the limit. The value must stay below the pipeline's
