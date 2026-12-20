@@ -1,4 +1,4 @@
-"""충전소 뷰. HTTP만 한다: 주소의 값을 받고, selector를 부르고, serializer로 답한다."""
+"""충전소와 그 필터의 뷰. HTTP만 한다: 주소의 값을 받고, selector를 부르고, serializer로 답한다."""
 
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
@@ -8,6 +8,7 @@ from rest_framework.views import APIView
 
 from stations import selectors
 from stations.serializers import (
+    CodeCountListSerializer,
     StationDetailSerializer,
     StationListQuerySerializer,
     StationListSerializer,
@@ -39,3 +40,22 @@ class StationListView(APIView):
         query.is_valid(raise_exception=True)
         page = selectors.station_list(**query.validated_data, now=timezone.now())
         return Response(StationListSerializer(page).data)
+
+
+class DistrictListView(APIView):
+    """GET /v1/districts. 목록에 나오는 충전소가 있는 시군구와 그 충전소 수."""
+
+    http_method_names = ["get", "head"]
+
+    def get(self, request: Request) -> Response:
+        # 파라미터가 없다. 주어도 읽지 않는다 (오류가 아니다)
+        return Response(CodeCountListSerializer(selectors.districts()).data)
+
+
+class FacilityListView(APIView):
+    """GET /v1/facilities. 목록에 나오는 충전소가 있는 시설 유형과 그 충전소 수."""
+
+    http_method_names = ["get", "head"]
+
+    def get(self, request: Request) -> Response:
+        return Response(CodeCountListSerializer(selectors.facilities()).data)
