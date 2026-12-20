@@ -18,6 +18,8 @@ from mart.models import Charger
 MAX_VALUES = 50
 MAX_PAGE_SIZE = 100
 DEFAULT_PAGE_SIZE = 20
+# 검색어의 가장 긴 길이(글자 수). 넘으면 400이다
+MAX_QUERY_LENGTH = 50
 
 
 class _ReadOnlySerializer(serializers.Serializer[Any]):
@@ -221,6 +223,34 @@ class TrueFalseField(serializers.Field[bool, str, str, Any]):
         return "true" if value else "false"
 
 
+class SearchTermsField(serializers.Field[list[str], str, str, Any]):
+    """검색어를 낱말의 목록으로 읽는다. 띄어쓰기로 나누고 빈 조각은 버린다.
+
+    길이는 앞뒤 공백을 뺀 글자 수로 잰다. 공백뿐이면 빈 목록이다: 검색하지 않는다는 뜻이다.
+    낱말을 고치지 않는다 (대소문자를 가리지 않는 것은 찾는 쪽이 한다).
+    """
+
+    default_error_messages = {
+        "invalid": "Not a valid string.",
+        "null_characters": "Null characters are not allowed.",
+        "too_long": "Ensure this parameter has no more than {max_length} characters.",
+    }
+
+    def to_internal_value(self, data: str) -> list[str]:
+        if not isinstance(data, str):
+            self.fail("invalid")
+        # NUL 문자는 Postgres가 글자 값으로 받지 않는다. 그대로 보내면 500이다
+        if "\x00" in data:
+            self.fail("null_characters")
+        text = data.strip()
+        if len(text) > MAX_QUERY_LENGTH:
+            self.fail("too_long", max_length=MAX_QUERY_LENGTH)
+        return text.split()
+
+    def to_representation(self, value: list[str]) -> str:
+        return " ".join(value)
+
+
 class StationListQuerySerializer(serializers.Serializer[Any]):
     """GET /v1/stations의 쿼리 파라미터. 검사한 값은 selectors.station_list의 인자 이름으로 나온다.
 
@@ -239,6 +269,7 @@ class StationListQuerySerializer(serializers.Serializer[Any]):
         error_messages={"invalid_choice": "Must be one of: fast, slow."},
     )
     restricted = TrueFalseField(required=False, default=None)
+    q = SearchTermsField(source="terms", required=False, default=list)
     page = serializers.IntegerField(required=False, default=1, min_value=1)
     # 범위를 넘는 값을 조용히 줄이지 않는다: 부르는 쪽이 받은 줄 수를 잘못 믿는다
     page_size = serializers.IntegerField(

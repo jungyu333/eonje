@@ -15,6 +15,7 @@ DEFAULTS: dict[str, Any] = {
     "kinds": [],
     "speed": None,
     "restricted": None,
+    "terms": [],
     "page": 1,
     "page_size": 20,
 }
@@ -49,7 +50,9 @@ def test_no_parameters_gives_the_defaults() -> None:
 
 def test_validated_keys_are_the_selector_argument_names() -> None:
     # GIVEN a query with every parameter set
-    query = "sigungu_code=11110&facility=H0&speed=fast&restricted=true&page=2&page_size=50"
+    query = (
+        "sigungu_code=11110&facility=H0&speed=fast&restricted=true&q=gangnam&page=2&page_size=50"
+    )
 
     # WHEN it is validated
     data = _validated(query)
@@ -57,8 +60,10 @@ def test_validated_keys_are_the_selector_argument_names() -> None:
     # THEN the keys are station_list's argument names (all but now), not the parameter names
     assert set(data) == set(inspect.signature(station_list).parameters) - {"now"}
     assert "restricted" in data
+    assert "terms" in data
     assert "sigungu_code" not in data
     assert "facility" not in data
+    assert "q" not in data
 
 
 def test_comma_separated_sigungu_codes_become_a_list() -> None:
@@ -147,7 +152,7 @@ def test_page_size_at_either_bound_is_accepted(page_size: int) -> None:
 
 def test_all_parameters_empty_gives_the_defaults() -> None:
     # GIVEN every parameter present with an empty value
-    query = "sigungu_code=&facility=&speed=&restricted=&page=&page_size="
+    query = "sigungu_code=&facility=&speed=&restricted=&q=&page=&page_size="
 
     # WHEN it is validated
     data = _validated(query)
@@ -188,7 +193,7 @@ def test_only_a_comma_gives_an_empty_list() -> None:
 
 def test_unknown_parameters_are_ignored() -> None:
     # GIVEN parameters the serializer does not define
-    query = "bbox=126,37,127,38&q=seoul&sort=name"
+    query = "bbox=126,37,127,38&sort=name"
 
     # WHEN it is validated
     data = _validated(query)
@@ -215,6 +220,79 @@ def test_fifty_values_are_accepted() -> None:
 
     # THEN all fifty are kept
     assert data["zscodes"] == values
+
+
+# --- Search terms (q) ---
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["", "q=", urlencode({"q": "   "})],
+    ids=["absent", "empty", "spaces-only"],
+)
+def test_absent_empty_or_blank_q_gives_no_terms(query: str) -> None:
+    # GIVEN no q, an empty q, or a q made only of spaces
+    # WHEN the query is validated
+    data = _validated(query)
+
+    # THEN terms is an empty list, which does not search
+    assert data["terms"] == []
+
+
+@pytest.mark.parametrize(
+    "q",
+    ["강남 이마트", "강남    이마트", "  강남 이마트  "],
+    ids=["one-space", "many-spaces", "surrounding-spaces"],
+)
+def test_q_is_split_into_its_words(q: str) -> None:
+    # GIVEN two words separated by one or more spaces, with or without spaces around them
+    # WHEN the query is validated
+    data = _validated(urlencode({"q": q}))
+
+    # THEN terms holds the two words in order, without empty pieces
+    assert data["terms"] == ["강남", "이마트"]
+
+
+def test_q_of_fifty_characters_is_accepted() -> None:
+    # GIVEN a q of fifty characters
+    q = "가" * 50
+
+    # WHEN the query is validated
+    data = _validated(urlencode({"q": q}))
+
+    # THEN it is kept as one word
+    assert data["terms"] == [q]
+
+
+def test_q_of_fifty_one_characters_is_an_error_of_q() -> None:
+    # GIVEN a q of fifty-one characters
+    # WHEN the query is validated
+    errors = _errors(urlencode({"q": "가" * 51}))
+
+    # THEN the error is keyed by q
+    assert set(errors) == {"q"}
+
+
+def test_q_length_is_measured_without_the_surrounding_spaces() -> None:
+    # GIVEN fifty characters with spaces around them, fifty-four in all
+    q = "  " + "가" * 50 + "  "
+
+    # WHEN the query is validated
+    data = _validated(urlencode({"q": q}))
+
+    # THEN it is accepted, as the fifty characters without the spaces
+    assert data["terms"] == ["가" * 50]
+
+
+def test_q_with_a_nul_character_is_an_error_of_q() -> None:
+    # GIVEN a q containing a NUL character
+    query = urlencode({"q": "강남\x00이마트"})
+
+    # WHEN the query is validated
+    errors = _errors(query)
+
+    # THEN the error is keyed by q
+    assert set(errors) == {"q"}
 
 
 # --- Invalid values ---

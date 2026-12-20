@@ -585,6 +585,7 @@ def _save_listed(
     stat_id: str,
     name: str | None = "S",
     *,
+    addr: str | None = None,
     zscode: str = ZSCODE,
     kind: str | None = "H0",
     limit_yn: str | None = "N",
@@ -592,7 +593,9 @@ def _save_listed(
 ) -> None:
     # Only stations with a charger not marked deleted are listed, so a fast charger 01 is saved
     # with the station unless the test saves its own (charger=False)
-    _station(stat_id=stat_id, stat_nm=name, zscode=zscode, kind=kind, limit_yn=limit_yn).save()
+    _station(
+        stat_id=stat_id, stat_nm=name, addr=addr, zscode=zscode, kind=kind, limit_yn=limit_yn
+    ).save()
     if charger:
         _save_charger("01", stat_id)
 
@@ -1410,3 +1413,228 @@ def test_restricted_filter_without_matches_is_read_in_two_queries(
     # THEN nothing matches
     assert page.count == 0
     assert page.stations == []
+
+
+# --- station_list: search (design.md section 9, "찾기에 더한 것") ---
+
+# None of these addresses holds 이마트, 역삼, tower, % or _, and only the first holds 강남
+GANGNAM_ADDR = "서울특별시 강남구 테헤란로 152"
+SEOCHO_ADDR = "서울특별시 서초구 서초대로 398"
+SEONGDONG_ADDR = "서울특별시 성동구 왕십리로 50"
+
+
+@pytest.mark.django_db
+def test_term_in_the_name_or_only_in_the_address_matches_and_in_neither_does_not() -> None:
+    # GIVEN 역삼 in one station's name, in another's address only, and in neither of a third
+    _save_listed(_sid(1), "역삼역 공영주차장", addr=SEOCHO_ADDR)
+    _save_listed(_sid(2), "가든타워", addr="서울특별시 강남구 역삼동 737")
+    _save_listed(_sid(3), "협인", addr=SEONGDONG_ADDR)
+
+    # WHEN the list is searched for 역삼
+    page = station_list(terms=["역삼"], now=NOW)
+
+    # THEN the name match and the address match are listed and counted, the third is not
+    assert sorted(_ids(page)) == [_sid(1), _sid(2)]
+    assert page.count == 2
+
+
+@pytest.mark.django_db
+def test_latin_term_matches_whatever_the_case() -> None:
+    # GIVEN a station named TP TOWER and one without tower in its name or address
+    _save_listed(_sid(1), "TP TOWER", addr=SEONGDONG_ADDR)
+    _save_listed(_sid(2), "협인", addr=SEONGDONG_ADDR)
+
+    # WHEN the list is searched for the lowercase tower
+    page = station_list(terms=["tower"], now=NOW)
+
+    # THEN TP TOWER is found
+    assert _ids(page) == [_sid(1)]
+
+
+@pytest.mark.django_db
+def test_two_terms_list_only_stations_holding_both() -> None:
+    # GIVEN stations holding 강남 and 이마트, only 이마트, and only 강남
+    _save_listed(_sid(1), "이마트 강남점", addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), "이마트 성수점", addr=SEONGDONG_ADDR)
+    _save_listed(_sid(3), "강남역", addr=SEOCHO_ADDR)
+
+    # WHEN the list is searched for 강남 이마트
+    page = station_list(terms=["강남", "이마트"], now=NOW)
+
+    # THEN only the station holding both is listed and counted
+    assert _ids(page) == [_sid(1)]
+    assert page.count == 1
+
+
+@pytest.mark.django_db
+def test_one_term_in_the_name_and_the_other_in_the_address_is_a_match() -> None:
+    # GIVEN 이마트 역삼점 in 강남구, and 이마트 성수점 in 성동구
+    _save_listed(_sid(1), "이마트 역삼점", addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), "이마트 성수점", addr=SEONGDONG_ADDR)
+
+    # WHEN the list is searched for 강남 이마트
+    page = station_list(terms=["강남", "이마트"], now=NOW)
+
+    # THEN 이마트 역삼점 is listed: each term may be in the name or the address
+    assert _ids(page) == [_sid(1)]
+
+
+@pytest.mark.parametrize("char", ["%", "_"], ids=["percent", "underscore"])
+@pytest.mark.django_db
+def test_percent_and_underscore_are_searched_as_themselves(char: str) -> None:
+    # GIVEN a station with the character in its name and two without it anywhere
+    _save_listed(_sid(1), f"가든{char}타워", addr=SEONGDONG_ADDR)
+    _save_listed(_sid(2), "가든타워", addr=SEONGDONG_ADDR)
+    _save_listed(_sid(3), "협인", addr=GANGNAM_ADDR)
+
+    # WHEN the list is searched for that character alone
+    page = station_list(terms=[char], now=NOW)
+
+    # THEN only the station holding it is listed, not every station
+    assert _ids(page) == [_sid(1)]
+    assert page.count == 1
+
+
+@pytest.mark.django_db
+def test_name_match_comes_before_an_address_only_match_that_comes_first_by_name() -> None:
+    # GIVEN 가든타워 in 강남구 (address match) and 강남역 in 서초구 (name match), which comes
+    # after 가든타워 by name and by stat_id
+    _save_listed(_sid(1), "가든타워", addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), "강남역", addr=SEOCHO_ADDR)
+
+    # WHEN the list is searched for 강남
+    page = station_list(terms=["강남"], now=NOW)
+
+    # THEN the name match comes first
+    assert _ids(page) == [_sid(2), _sid(1)]
+
+
+@pytest.mark.django_db
+def test_with_two_terms_both_in_the_name_comes_before_one_in_the_name() -> None:
+    # GIVEN 이마트 가든점 in 강남구 (one term in the name) and 이마트 강남점 (both), the first
+    # coming first by name and by stat_id
+    _save_listed(_sid(1), "이마트 가든점", addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), "이마트 강남점", addr=GANGNAM_ADDR)
+
+    # WHEN the list is searched for 강남 이마트
+    page = station_list(terms=["강남", "이마트"], now=NOW)
+
+    # THEN the station holding both terms in its name comes first
+    assert _ids(page) == [_sid(2), _sid(1)]
+
+
+@pytest.mark.django_db
+def test_within_each_group_the_order_is_by_name_then_stat_id() -> None:
+    # GIVEN three name matches for 강남 (two with the same name) and two address-only matches,
+    # saved in an order that is neither the expected one nor stat_id order
+    _save_listed(_sid(4), "강남역", addr=SEOCHO_ADDR)
+    _save_listed(_sid(1), "협인", addr=GANGNAM_ADDR)
+    _save_listed(_sid(5), "강남구청", addr=GANGNAM_ADDR)
+    _save_listed(_sid(3), "가든타워", addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), "강남역", addr=SEOCHO_ADDR)
+
+    # WHEN the list is searched for 강남
+    page = station_list(terms=["강남"], now=NOW)
+
+    # THEN name matches come first by name (the tie by stat_id), then address matches by name
+    assert _ids(page) == [_sid(5), _sid(2), _sid(4), _sid(3), _sid(1)]
+
+
+@pytest.mark.django_db
+def test_nameless_station_is_listed_when_its_address_matches() -> None:
+    # GIVEN a nameless station in 강남구 and a nameless one in 서초구
+    _save_listed(_sid(1), None, addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), None, addr=SEOCHO_ADDR)
+
+    # WHEN the list is searched for 강남
+    page = station_list(terms=["강남"], now=NOW)
+
+    # THEN the station in 강남구 is listed and counted
+    assert _ids(page) == [_sid(1)]
+    assert page.count == 1
+
+
+@pytest.mark.django_db
+def test_empty_terms_list_every_station_in_name_order() -> None:
+    # GIVEN four stations, one of them nameless, saved against name order
+    _save_listed(_sid(1), None, addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), "협인", addr=GANGNAM_ADDR)
+    _save_listed(_sid(3), "강남역", addr=SEOCHO_ADDR)
+    _save_listed(_sid(4), "가든타워", addr=SEONGDONG_ADDR)
+
+    # WHEN the list is read with an empty list of terms
+    page = station_list(terms=[], now=NOW)
+
+    # THEN every station is listed by name with the nameless one last, as without a search
+    assert _ids(page) == [_sid(4), _sid(3), _sid(2), _sid(1)]
+    assert page.count == 4
+
+
+@pytest.mark.django_db
+def test_terms_and_the_other_filters_list_only_stations_matching_all() -> None:
+    # GIVEN a 강남 station matching every filter, and 강남 stations that each miss one: the
+    # district, a fast charger, being unrestricted; and a station matching all but the term
+    _save_listed(_sid(1), "강남역", addr=GANGNAM_ADDR)
+    _save_listed(_sid(2), "강남구청", addr=GANGNAM_ADDR, zscode=OTHER_ZSCODE)
+    _save_listed(_sid(3), "강남센터", addr=GANGNAM_ADDR, charger=False)
+    _save_charger("01", _sid(3), speed=Charger.Speed.SLOW)
+    _save_listed(_sid(4), "강남빌딩", addr=GANGNAM_ADDR, limit_yn="Y")
+    _save_listed(_sid(5), "가든타워", addr=SEOCHO_ADDR)
+
+    # WHEN the list is searched for 강남 with the district, fast and unrestricted filters
+    page = station_list(
+        terms=["강남"], zscodes=[ZSCODE], speed=Charger.Speed.FAST, restricted=False, now=NOW
+    )
+
+    # THEN only the station matching all of them is listed and counted
+    assert _ids(page) == [_sid(1)]
+    assert page.count == 1
+
+
+@pytest.mark.django_db
+def test_matching_station_without_chargers_is_left_out_of_the_search() -> None:
+    # GIVEN two stations named after 강남, one of them without chargers
+    _save_listed(_sid(1), "강남역", addr=SEOCHO_ADDR, charger=False)
+    _save_listed(_sid(2), "강남구청", addr=GANGNAM_ADDR)
+
+    # WHEN the list is searched for 강남
+    page = station_list(terms=["강남"], now=NOW)
+
+    # THEN only the station with a charger is listed and counted
+    assert _ids(page) == [_sid(2)]
+    assert page.count == 1
+
+
+@pytest.mark.django_db
+def test_count_is_the_number_of_stations_left_after_the_search() -> None:
+    # GIVEN three stations matching 강남 and two that do not
+    _save_listed(_sid(1), "강남역", addr=SEOCHO_ADDR)
+    _save_listed(_sid(2), "가든타워", addr=GANGNAM_ADDR)
+    _save_listed(_sid(3), "강남구청", addr=GANGNAM_ADDR)
+    _save_listed(_sid(4), "협인", addr=SEONGDONG_ADDR)
+    _save_listed(_sid(5), "경찰청", addr=SEOCHO_ADDR)
+
+    # WHEN the first page of size one is searched for 강남
+    page = station_list(terms=["강남"], page=1, page_size=1, now=NOW)
+
+    # THEN the count is the three matches, not the five stations or the one row of the page
+    assert page.count == 3
+    assert len(page.stations) == 1
+
+
+@pytest.mark.django_db
+def test_search_with_two_terms_is_still_read_in_five_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN 이마트 역삼점 in 강남구, a period and a row for today
+    _save_listed(_sid(1), "이마트 역삼점", addr=GANGNAM_ADDR)
+    _period().save()
+    _save_row(2, 0, _sid(1))
+
+    # WHEN the list is searched for 강남 이마트
+    with django_assert_num_queries(5):
+        page = station_list(terms=["강남", "이마트"], now=NOW)
+
+    # THEN the station is listed with its day strip
+    assert _ids(page) == [_sid(1)]
+    assert page.stations[0].today is not None

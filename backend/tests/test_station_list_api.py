@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from django.test import Client
@@ -498,6 +499,37 @@ def test_empty_restricted_answers_the_same_as_no_restricted(client: Client) -> N
     assert _ids(with_empty) == ["ME000001", "ME000002", "ME000003"]
 
 
+def test_q_percent_encoded_in_korean_gives_the_stations_holding_every_word(
+    client: Client,
+) -> None:
+    # GIVEN 이마트 역삼점 in 강남구, 이마트 성수점 in 성동구 and 강남역 in 서초구
+    _save_full_station("ME000001", stat_nm="이마트 역삼점", addr="서울특별시 강남구 테헤란로 152")
+    _save_full_station("ME000002", stat_nm="이마트 성수점", addr="서울특별시 성동구 왕십리로 50")
+    _save_full_station("ME000003", stat_nm="강남역", addr="서울특별시 서초구 서초대로 398")
+
+    # WHEN q=강남 이마트 is asked for, percent-encoded in the address
+    body = _get(client, f"{URL}?q={quote('강남 이마트')}")
+
+    # THEN only the station holding both words is given, and count follows
+    assert _ids(body) == ["ME000001"]
+    assert body["count"] == 1
+
+
+def test_empty_q_answers_the_same_as_no_q(client: Client) -> None:
+    # GIVEN three stations
+    _save_full_station("ME000001", stat_nm="a")
+    _save_full_station("ME000002", stat_nm="b")
+    _save_full_station("ME000003", stat_nm="c")
+
+    # WHEN the list is requested with an empty q, and without it
+    with_empty = _get(client, f"{URL}?q=")
+    without = _get(client)
+
+    # THEN both answers are the same and give all three stations
+    assert with_empty == without
+    assert _ids(with_empty) == ["ME000001", "ME000002", "ME000003"]
+
+
 def test_second_page_of_size_one_gives_the_second_row_and_the_full_count(
     client: Client,
 ) -> None:
@@ -693,6 +725,26 @@ def test_restricted_other_than_true_or_false_answers_400_invalid_with_a_message(
     assert error["code"] == "invalid"
     assert set(error["fields"]) == {"restricted"}
     messages = error["fields"]["restricted"]
+    assert isinstance(messages, list)
+    assert messages
+    assert all(isinstance(message, str) and message for message in messages)
+
+
+def test_q_of_51_characters_answers_400_invalid_with_a_message_in_fields_q(
+    client: Client,
+) -> None:
+    # GIVEN a station
+    _save_full_station()
+
+    # WHEN the list is requested with a q of 51 characters
+    response = client.get(f"{URL}?q={'a' * 51}")
+
+    # THEN the answer is 400 invalid, and fields.q holds a message
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "invalid"
+    assert set(error["fields"]) == {"q"}
+    messages = error["fields"]["q"]
     assert isinstance(messages, list)
     assert messages
     assert all(isinstance(message, str) and message for message in messages)

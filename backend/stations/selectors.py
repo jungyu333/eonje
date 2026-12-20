@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from django.db.models import Count, Exists, F, OuterRef
+from django.db.models import Case, Count, Exists, F, OuterRef, Q, When
 from django.db.models.functions import Collate
 
 from mart.models import AggPeriod, AggStationHourly, Charger, Station
@@ -210,6 +210,7 @@ def station_list(
     kinds: Sequence[str] = (),
     speed: Charger.Speed | None = None,
     restricted: bool | None = None,
+    terms: Sequence[str] = (),
     # 기본값은 serializers.py의 것과 같게 둔다. 층의 방향 때문에 그 값을 가져오지 못한다
     page: int = 1,
     page_size: int = 20,
@@ -219,6 +220,10 @@ def station_list(
 
     이름이 없는 충전소는 맨 뒤다. 충전기(삭제 표시 아님)가 하나도 없는 충전소는 필터와 상관없이
     나오지 않는다: 열어도 보여 줄 것이 없다 (design.md 9장 "찾기에 더한 것").
+
+    terms는 검색어의 낱말이다. 낱말마다 이름이나 주소에 들어 있어야 하고 (대소문자를 가리지
+    않는다) 모든 낱말이 그래야 한다. 낱말이 있으면 모든 낱말이 이름에 들어 있는 충전소가 먼저
+    나오고, 그 안에서와 나머지에서는 위의 순서다.
 
     쿼리는 다섯 번이다: 수 세기, 충전소 한 페이지, 그 충전소들의 충전기 수, 집계 기간, 그 충전소들의
     오늘 요일 집계 행. 집계 기간이 없으면 집계 행을 읽지 않는다. 줄이 없는 페이지(끝을 넘었거나
@@ -237,6 +242,8 @@ def station_list(
     elif restricted is False:
         # 제한 여부를 모르는 충전소(NULL)는 제한이 없는 쪽에 둔다
         matched = matched.exclude(limit_yn="Y")
+    for term in terms:
+        matched = matched.filter(Q(stat_nm__icontains=term) | Q(addr__icontains=term))
     # 충전기(삭제 표시 아님)가 하나라도 있는 충전소. speed를 주면 그 종류의 충전기로 좁힌다.
     # 조인하지 않는다: 충전소가 충전기 수만큼 불어난다
     alive = Charger.objects.filter(station_id=OuterRef("pk")).exclude(del_yn="Y")
@@ -245,18 +252,19 @@ def station_list(
 
     matched = matched.filter(Exists(alive))
 
+    order = [Collate(F("stat_nm"), NAME_COLLATION).asc(nulls_last=True), F("stat_id").asc()]
+    if terms:
+        # 모든 낱말이 이름에 들어 있는 충전소가 먼저다. 주소로만 맞은 곳이 이름으로 맞은 곳을
+        # 묻지 않게 한다
+        in_name = Q()
+        for term in terms:
+            in_name &= Q(stat_nm__icontains=term)
+        order.insert(0, Case(When(in_name, then=0), default=1).asc())
+
     count = matched.count()
     offset = (page - 1) * page_size
     # 끝을 넘은 페이지는 읽지 않는다. 아주 큰 page가 DB의 정수 범위를 넘는 OFFSET이 되는 것도 막는다
-    stations = (
-        list(
-            matched.order_by(Collate(F("stat_nm"), NAME_COLLATION).asc(nulls_last=True), "stat_id")[
-                offset : offset + page_size
-            ]
-        )
-        if offset < count
-        else []
-    )
+    stations = list(matched.order_by(*order)[offset : offset + page_size]) if offset < count else []
     period = AggPeriod.objects.first()
 
     stat_ids = [station.stat_id for station in stations]
