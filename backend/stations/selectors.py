@@ -12,6 +12,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 
 from django.db.models import Case, Count, Exists, F, OuterRef, Q, QuerySet, When
 from django.db.models.functions import Collate
@@ -371,7 +372,7 @@ def facilities() -> list[CodeCount]:
     return _code_counts(_count_by("kind"), codes.facility_label)
 
 
-def _count_by(column: str) -> list[tuple[str, int]]:
+def _count_by(column: Literal["zscode", "kind"]) -> list[tuple[str, int]]:
     """목록에 나오는 충전소를 column의 값으로 묶어 센다. 값이 없는 충전소는 세지 않는다.
 
     값이 없는 충전소는 그 필터로 고를 수 없다. 다른 필터를 걸었을 때의 수가 아니라 전체의 수다.
