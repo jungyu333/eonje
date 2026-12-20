@@ -202,7 +202,7 @@ function strip(today) {
 }
 const freeOf = (rate, total) => total - Math.round(rate * total);
 function freeText(rate, total, short) {
-  if (rate == null) return `<span class="muted">아직 자료가 모자라요</span>`;
+  if (rate == null) return `<span class="muted">아직 기록이 충분하지 않아요</span>`;
   if (total === 1) return short ? `4주 중 ${4 - Math.round(rate * 4)}주 비어 있었어요` : `이 시간에 4주 가운데 ${4 - Math.round(rate * 4)}주는 비어 있었어요`;
   const f = freeOf(rate, total);
   return short ? (f === 0 ? "보통 자리가 없어요" : `보통 ${f}대 비어 있어요`) : (f === 0 ? "지금 시간대에는 보통 자리가 없어요" : `지금 시간대에는 보통 ${total}대 중 ${f}대가 비어 있어요`);
@@ -210,7 +210,7 @@ function freeText(rate, total, short) {
 function row(r, tag) {
   const c = r.count;
   const kinds = [c.fast ? `급속 ${c.fast}` : "", c.slow ? `완속 ${c.slow}` : ""].filter(Boolean).join(" · ") || "충전기 없음";
-  const line = r.today ? freeText(r.today[NOW.hour], c.total, true) : `<span class="muted">아직 자료가 없어요</span>`;
+  const line = r.today ? freeText(r.today[NOW.hour], c.total, true) : `<span class="muted">아직 기록이 없어요</span>`;
   return `<div class="row"><div class="r1"><span class="nm">${esc(r.name)}${tag ? `<span class="tag q">${tag}</span>` : ""}</span><span class="nowt">${line}</span></div>
     <div class="ad">${kinds} · ${esc(r.address)}</div>${strip(r.today)}</div>`;
 }
@@ -274,9 +274,9 @@ function conclusion(d) {
   const ch = d.chargers, total = d.count.total;
   const bad = ch.filter(c => c[3] === "abnormal").length;
   if (total && bad === total) return ["지금은 충전기가 모두 고장 상태예요", "언제 붐비는지는 충전기가 돌아온 뒤에 보여 드려요."];
-  if (!d.cells) return ["아직 언제 붐비는지 몰라요", "이 충전소는 자료가 모이지 않았어요."];
+  if (!d.cells) return ["아직 기록이 충분하지 않아요", ""];
   const ok = d.cells.filter(v => v != null);
-  if (!ok.length) return ["아직 자료가 모자라요", "2주쯤 더 모이면 보여요."];
+  if (!ok.length) return ["아직 기록이 충분하지 않아요", ""];
   const a = hourAvg(d), mean = ok.reduce((x, y) => x + y, 0) / ok.length;
   const free = r => total === 1 ? `4주 가운데 ${4 - Math.round(r * 4)}주는 비어 있었어요` : (freeOf(r, total) === 0 ? "보통 자리가 없어요" : `보통 ${total}대 중 ${freeOf(r, total)}대가 비어 있어요`);
   let lo = [0, 1];
@@ -293,7 +293,7 @@ function conclusion(d) {
 }
 function heat(d, pc) {
   if (d.hideHeat) return `<div class="box sub">충전기가 돌아오면 다시 보여 드려요.</div>`;
-  if (!d.cells) return `<div class="box sub">아직 자료가 없어요.</div>`;
+  if (!d.cells) return `<div class="box sub">아직 기록이 없어요.</div>`;
   let h = `<div class="hm${pc ? " pcg" : ""}"><span></span>${Array.from({length:24},(_, i)=>`<span>${i%3===0?i:""}</span>`).join("")}`;
   for (let dw = 0; dw < 7; dw++) {
     h += `<span>${dw + 1 === NOW.dow ? "<b>" + DOW[dw] + "</b>" : DOW[dw]}</span>`;
