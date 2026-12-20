@@ -8,7 +8,7 @@
   color-scheme:light;
   /* 1층: 원시 값 */
   --color-ink:#111315; --color-paper:#FFFFFF; --color-bone:#F2F2EF;
-  --color-cobalt-100:#DDE2FF; --color-cobalt-200:#C5CEFF; --color-cobalt-300:#8C9BFA; --color-cobalt-500:#4259E8; --color-cobalt-600:#2440E0; --color-cobalt-700:#1B31B8; --color-cobalt-800:#27328A; --color-cobalt-900:#16238A;
+  --color-cobalt-100:#DDE2FF; --color-cobalt-200:#C5CEFF; --color-cobalt-250:#B3BEFF; --color-cobalt-300:#8C9BFA; --color-cobalt-400:#8191F7; --color-cobalt-500:#4259E8; --color-cobalt-600:#2440E0; --color-cobalt-700:#1B31B8; --color-cobalt-800:#27328A; --color-cobalt-900:#16238A;
   --color-apricot-200:#FFE2D6; --color-apricot-900:#4D2A1C;
   --color-gray-50:#F4F4F2; --color-gray-75:#F1F1EF; --color-gray-100:#E4E4E1; --color-gray-300:#B4B8BD; --color-gray-400:#8D9198; --color-gray-500:#6B7078; --color-gray-700:#55595F; --color-gray-800:#2C2F33; --color-gray-850:#25282B; --color-gray-900:#1C1F22;
   /* 2층: 뜻 (밝은 화면) */
@@ -20,7 +20,7 @@
   --color-action-bg:var(--color-main); --color-action-bg-hover:var(--color-main-hover); --color-action-bg-active:var(--color-main-active); --color-action-text:var(--color-on-main);
   --color-disabled-bg:var(--color-gray-100); --color-disabled-text:var(--color-gray-500);
   --color-focus:var(--color-ink);
-  --color-ramp-1:var(--color-gray-75); --color-ramp-2:var(--color-cobalt-200); --color-ramp-3:var(--color-cobalt-300); --color-ramp-4:var(--color-cobalt-500); --color-ramp-5:var(--color-cobalt-900);
+  --color-ramp-1:var(--color-gray-75); --color-ramp-2:var(--color-cobalt-250); --color-ramp-3:var(--color-cobalt-400); --color-ramp-4:var(--color-cobalt-500); --color-ramp-5:var(--color-cobalt-900);
   /* 글자 */
   --font-main:"SUIT Variable",SUIT,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
   --text-display:38px; --text-display-sm:22px; --text-title:21px; --text-heading:17px; --text-body:16px; --text-caption:14px; --text-micro:12px;
@@ -306,7 +306,7 @@ function detail(key){const d=D.details[key];
 /* ---------- 화면: 내 충전소, 오류 ---------- */
 function my(){const rec=state.recent.map(k=>D.details[k]);
   return `<h1 class="screen">내 충전소</h1>${rec.length?`<h2 class="sec">최근 본 충전소</h2>${rec.map(row).join("")}<p style="margin-top:var(--space-3)"><button class="textbtn link" data-act="forget">기록 지우기</button></p>`:`<p class="sub" style="margin-bottom:var(--space-4)">최근 본 충전소가 여기에 모여요.</p><a class="btn primary" href="#/">충전소 찾기</a>`}
-  <h2 class="sec">화면</h2><div class="seg" role="group" aria-label="화면의 밝기">${[["system","기기 설정"],["light","밝게"],["dark","어둡게"]].map(([k,n])=>`<button data-pref="${k}" aria-pressed="${thPref===k}">${n}</button>`).join("")}</div>
+  <h2 class="sec" style="margin-top:var(--space-6);padding-top:var(--space-6);border-top:var(--border-width) solid var(--color-border)">화면</h2><div class="seg" role="group" aria-label="화면의 밝기">${[["system","기기 설정"],["light","밝게"],["dark","어둡게"]].map(([k,n])=>`<button data-pref="${k}" aria-pressed="${thPref===k}">${n}</button>`).join("")}</div>
   <div class="foot"><a class="link" href="#/my" data-act="mail">틀린 정보 알리기</a><a class="link" href="#/my" data-act="mail">문의</a><p class="dim" style="margin-top:var(--space-3)">자료: 한국환경공단 전기자동차 충전소 정보</p></div>`}
 const error=()=>`<p class="concl">불러오지 못했어요</p><p class="concl-sub">잠시 뒤에 다시 해 보세요.</p><div class="btns"><button class="btn primary" data-act="retry">다시 불러오기</button></div>`;
 

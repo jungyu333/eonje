@@ -8,7 +8,7 @@
   color-scheme:light;
   /* 1층: 원시 값 */
   --color-ink:#111315; --color-paper:#FFFFFF; --color-bone:#F2F2EF;
-  --color-cobalt-100:#DDE2FF; --color-cobalt-200:#C5CEFF; --color-cobalt-300:#8C9BFA; --color-cobalt-500:#4259E8; --color-cobalt-600:#2440E0; --color-cobalt-700:#1B31B8; --color-cobalt-800:#27328A; --color-cobalt-900:#16238A;
+  --color-cobalt-100:#DDE2FF; --color-cobalt-200:#C5CEFF; --color-cobalt-250:#B3BEFF; --color-cobalt-300:#8C9BFA; --color-cobalt-400:#8191F7; --color-cobalt-500:#4259E8; --color-cobalt-600:#2440E0; --color-cobalt-700:#1B31B8; --color-cobalt-800:#27328A; --color-cobalt-900:#16238A;
   --color-apricot-200:#FFE2D6; --color-apricot-900:#4D2A1C;
   --color-gray-50:#F4F4F2; --color-gray-75:#F1F1EF; --color-gray-100:#E4E4E1; --color-gray-300:#B4B8BD; --color-gray-400:#8D9198; --color-gray-500:#6B7078; --color-gray-700:#55595F; --color-gray-800:#2C2F33; --color-gray-850:#25282B; --color-gray-900:#1C1F22;
   /* 2층: 뜻 (밝은 화면) */
@@ -20,7 +20,7 @@
   --color-action-bg:var(--color-main); --color-action-bg-hover:var(--color-main-hover); --color-action-bg-active:var(--color-main-active); --color-action-text:var(--color-on-main);
   --color-disabled-bg:var(--color-gray-100); --color-disabled-text:var(--color-gray-500);
   --color-focus:var(--color-ink);
-  --color-ramp-1:var(--color-gray-75); --color-ramp-2:var(--color-cobalt-200); --color-ramp-3:var(--color-cobalt-300); --color-ramp-4:var(--color-cobalt-500); --color-ramp-5:var(--color-cobalt-900);
+  --color-ramp-1:var(--color-gray-75); --color-ramp-2:var(--color-cobalt-250); --color-ramp-3:var(--color-cobalt-400); --color-ramp-4:var(--color-cobalt-500); --color-ramp-5:var(--color-cobalt-900);
   /* 글자 */
   --font-main:"SUIT Variable",SUIT,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
   --text-display:38px; --text-display-sm:22px; --text-title:21px; --text-heading:17px; --text-body:16px; --text-caption:14px; --text-micro:12px;
@@ -336,7 +336,7 @@ const Lum=h=>{const c=[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255).map(v=>v<=
 const CR=(a,b)=>{const x=Lum(a),y=Lum(b);return ((Math.max(x,y)+.05)/(Math.min(x,y)+.05)).toFixed(1)};
 const ref=n=>{const m=root.style.getPropertyValue(n)||"";const raw=[...document.styleSheets].flatMap(s=>{try{return [...s.cssRules]}catch(e){return []}}).filter(r=>r.selectorText===":root"||(root.dataset.theme==="dark"&&r.selectorText===':root[data-theme="dark"]')).map(r=>r.style.getPropertyValue(n).trim()).filter(Boolean).pop()||"";return raw.startsWith("var(")?raw.slice(6,-1):""};
 const SEM=[["color-text-primary","글자","bg"],["color-text-secondary","덧붙이는 말","bg"],["color-text-tertiary","눈금, 기간","bg"],["color-bg-base","바탕",null],["color-bg-subtle","검색창, 불러오는 자리",null],["color-border","구역을 나누는 선",null],["color-main","메인 색: 으뜸 단추, 고른 필터, 켜진 탭, 링크, 히트맵","bg"],["color-main-soft","결론 문장의 밑줄","ink"],["color-on-main","메인 색 위의 글자","action"],["color-danger-bg","고장에만","ink"],["color-action-bg","으뜸 단추, 고른 필터",null],["color-action-text","으뜸 단추의 글자","action"],["color-focus","초점 테두리",null]];
-const PRIM=["color-ink","color-paper","color-bone","color-cobalt-100","color-cobalt-200","color-cobalt-300","color-cobalt-500","color-cobalt-600","color-cobalt-700","color-cobalt-800","color-cobalt-900","color-apricot-200","color-apricot-900","color-gray-50","color-gray-75","color-gray-100","color-gray-300","color-gray-400","color-gray-500","color-gray-700","color-gray-800","color-gray-850","color-gray-900"];
+const PRIM=["color-ink","color-paper","color-bone","color-cobalt-100","color-cobalt-200","color-cobalt-250","color-cobalt-300","color-cobalt-400","color-cobalt-500","color-cobalt-600","color-cobalt-700","color-cobalt-800","color-cobalt-900","color-apricot-200","color-apricot-900","color-gray-50","color-gray-75","color-gray-100","color-gray-300","color-gray-400","color-gray-500","color-gray-700","color-gray-800","color-gray-850","color-gray-900"];
 function tables(){
   document.getElementById("sem").innerHTML='<table><tr><th></th><th>이름</th><th>가리키는 값</th><th>쓰는 곳</th><th>명암</th></tr>'+SEM.map(([n,u,o])=>{const h=hex("--"+n);const vs=o==="bg"?[hex("--color-bg-base"),"바탕과"]:o==="ink"?[hex("--color-text-primary"),"글자와"]:o==="action"?[hex("--color-action-bg"),"단추 바탕과"]:null;return `<tr><td><i class="sw" style="background:var(--${n})"></i></td><td><code>${n}</code></td><td><code>${ref("--"+n)||h}</code></td><td>${u}</td><td>${vs?CR(h,vs[0])+" : 1 <span class='dim'>"+vs[1]+"</span>":""}</td></tr>`}).join("")+'</table>';
   document.getElementById("prim").innerHTML='<table><tr><th></th><th>이름</th><th>값</th></tr>'+PRIM.map(n=>`<tr><td><i class="sw" style="background:var(--${n})"></i></td><td><code>${n}</code></td><td><code>${hex("--"+n)}</code></td></tr>`).join("")+'</table>';
