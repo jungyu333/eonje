@@ -1,8 +1,10 @@
 import pytest
 
 from stations.codes import (
+    DISTRICT_LABELS,
     StatusGroup,
     connector_label,
+    district_label,
     facility_label,
     status_group,
     status_label,
@@ -155,6 +157,61 @@ def test_missing_facility_code_has_no_label() -> None:
 
     # THEN there is no label
     assert label is None
+
+
+# --- District ---
+
+
+@pytest.mark.parametrize(("code", "name"), [("11680", "강남구"), ("11140", "중구")])
+def test_known_district_code_has_the_name_of_its_district(code: str, name: str) -> None:
+    # GIVEN a district code listed in the table
+    # WHEN its label is looked up
+    label = district_label(code)
+
+    # THEN it is the name of that district
+    assert label == name
+
+
+@pytest.mark.parametrize("code", ["41135", ""], ids=["outside-seoul", "empty"])
+def test_district_code_missing_from_the_table_has_no_label(code: str) -> None:
+    # GIVEN a district code the table does not list (outside Seoul, or empty)
+    # WHEN its label is looked up
+    label = district_label(code)
+
+    # THEN there is no label, and no error
+    assert label is None
+
+
+def test_missing_district_code_has_no_label() -> None:
+    # GIVEN a station whose district code is None
+    # WHEN its label is looked up
+    label = district_label(None)
+
+    # THEN there is no label
+    assert label is None
+
+
+def test_district_table_holds_the_25_seoul_districts_with_distinct_names() -> None:
+    # GIVEN the district table
+    # WHEN its codes and names are counted
+    names = list(DISTRICT_LABELS.values())
+
+    # THEN there are 25 entries and no two share a name
+    assert len(DISTRICT_LABELS) == 25
+    assert len(set(names)) == len(names)
+
+
+def test_every_district_code_is_five_digits_starting_with_seoul_prefix() -> None:
+    # GIVEN the district table
+    # WHEN its codes are checked against the Seoul sigungu code shape
+    malformed = [
+        code
+        for code in DISTRICT_LABELS
+        if not (len(code) == 5 and code.isascii() and code.isdigit() and code.startswith("11"))
+    ]
+
+    # THEN every code is a five-digit number starting with 11
+    assert malformed == []
 
 
 # --- Y/N ---

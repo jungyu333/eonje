@@ -30,6 +30,37 @@ FACILITY_LABELS = {
     "J0": "교육문화",
 }
 
+# 시군구 코드(zscode)의 이름. 서빙하는 지역인 서울의 25개 구다
+# (design.md 9장 "찾기에 더한 것"). 코드는 법정동 코드의 앞 다섯 자리다.
+# 지역을 넓히면 여기에 채운다: 표에 없는 코드는 이름이 None으로 나간다
+DISTRICT_LABELS = {
+    "11110": "종로구",
+    "11140": "중구",
+    "11170": "용산구",
+    "11200": "성동구",
+    "11215": "광진구",
+    "11230": "동대문구",
+    "11260": "중랑구",
+    "11290": "성북구",
+    "11305": "강북구",
+    "11320": "도봉구",
+    "11350": "노원구",
+    "11380": "은평구",
+    "11410": "서대문구",
+    "11440": "마포구",
+    "11470": "양천구",
+    "11500": "강서구",
+    "11530": "구로구",
+    "11545": "금천구",
+    "11560": "영등포구",
+    "11590": "동작구",
+    "11620": "관악구",
+    "11650": "서초구",
+    "11680": "강남구",
+    "11710": "송파구",
+    "11740": "강동구",
+}
+
 
 class StatusGroup(StrEnum):
     """상태의 묶음. 부르는 쪽은 코드가 아니라 이 값으로 분기한다. 한번 내보낸 값은 바꾸지 않는다."""
@@ -67,6 +98,11 @@ def status_group(code: str | None) -> StatusGroup:
 def facility_label(code: str | None) -> str | None:
     """시설 코드(kind)의 이름. 모르는 코드와 None은 None."""
     return FACILITY_LABELS.get(code) if code is not None else None
+
+
+def district_label(code: str | None) -> str | None:
+    """시군구 코드(zscode)의 이름. 모르는 코드와 None은 None."""
+    return DISTRICT_LABELS.get(code) if code is not None else None
 
 
 def yes_no(value: str | None) -> bool | None:
