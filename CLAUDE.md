@@ -218,7 +218,7 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   tables; the next run overwrites them). Staging names are fixed, so a mart job holds a Postgres advisory lock and
   exits with the skip code when another run has it (`cli/jobs/copy_dims.py`).
 - **Large mart tables are swapped by rename** (`MartTable(..., swap=True)`: `agg_occupancy_hourly`,
-  `agg_station_hourly`), because `TRUNCATE` blocks readers until commit (61 s at 12.8M rows). `prepare_tables`
+  `agg_station_hourly`, `agg_station_speed_hourly`), because `TRUNCATE` blocks readers until commit (61 s at 12.8M rows). `prepare_tables`
   loads `<table>__new`, a `LIKE ... INCLUDING ALL` copy, outside the swap transaction and drops the staging
   table; `replace_tables` then locks the target, fails with `MartShapeError` if its columns, check constraints
   or indexes differ from the copy (a migration ran in between; swapping would silently undo it), renames the
