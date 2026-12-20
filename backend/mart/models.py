@@ -85,7 +85,7 @@ class Charger(models.Model):
 
 
 class HourlyMeasures(models.Model):
-    """요일×시간 칸 하나의 값. 두 집계 테이블이 같이 쓴다.
+    """요일×시간 칸 하나의 값. 시간별 집계 테이블 셋이 같이 쓴다.
 
     dow는 1=월 ... 7=일 (ISO, core.dim_date.day_of_week와 같다). hour는 KST 0~23.
     점유율은 저장하지 않는다: occupied_seconds / observable_seconds.
