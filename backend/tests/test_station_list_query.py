@@ -1,3 +1,4 @@
+import inspect
 from typing import Any
 from urllib.parse import urlencode
 
@@ -6,9 +7,17 @@ from django.http import QueryDict
 from rest_framework.exceptions import ValidationError
 
 from mart.models import Charger
+from stations.selectors import station_list
 from stations.serializers import StationListQuerySerializer
 
-DEFAULTS: dict[str, Any] = {"zscodes": [], "kinds": [], "speed": None, "page": 1, "page_size": 20}
+DEFAULTS: dict[str, Any] = {
+    "zscodes": [],
+    "kinds": [],
+    "speed": None,
+    "restricted": None,
+    "page": 1,
+    "page_size": 20,
+}
 
 
 def _validated(query: str) -> dict[str, Any]:
@@ -40,13 +49,14 @@ def test_no_parameters_gives_the_defaults() -> None:
 
 def test_validated_keys_are_the_selector_argument_names() -> None:
     # GIVEN a query with every parameter set
-    query = "sigungu_code=11110&facility=H0&speed=fast&page=2&page_size=50"
+    query = "sigungu_code=11110&facility=H0&speed=fast&restricted=true&page=2&page_size=50"
 
     # WHEN it is validated
     data = _validated(query)
 
-    # THEN the keys are the five selector argument names, not the parameter names
-    assert set(data) == {"zscodes", "kinds", "speed", "page", "page_size"}
+    # THEN the keys are station_list's argument names (all but now), not the parameter names
+    assert set(data) == set(inspect.signature(station_list).parameters) - {"now"}
+    assert "restricted" in data
     assert "sigungu_code" not in data
     assert "facility" not in data
 
@@ -82,6 +92,34 @@ def test_speed_is_read_as_the_charger_speed(value: str, expected: Charger.Speed)
     assert data["speed"] == expected
 
 
+def test_no_restricted_parameter_gives_none() -> None:
+    # GIVEN a query without restricted
+    # WHEN it is validated
+    data = _validated("speed=fast")
+
+    # THEN restricted is None, which does not filter
+    assert data["restricted"] is None
+
+
+@pytest.mark.parametrize(("value", "expected"), [("true", True), ("false", False)])
+def test_restricted_true_and_false_are_read_as_booleans(value: str, expected: bool) -> None:
+    # GIVEN restricted as the word true or false
+    # WHEN the query is validated
+    data = _validated(f"restricted={value}")
+
+    # THEN restricted is the matching bool
+    assert data["restricted"] is expected
+
+
+def test_empty_restricted_gives_none() -> None:
+    # GIVEN restricted present with an empty value
+    # WHEN the query is validated
+    data = _validated("restricted=")
+
+    # THEN restricted is None, the same as not giving it
+    assert data["restricted"] is None
+
+
 def test_page_and_page_size_are_integers() -> None:
     # GIVEN page and page_size as digits
     # WHEN the query is validated
@@ -109,7 +147,7 @@ def test_page_size_at_either_bound_is_accepted(page_size: int) -> None:
 
 def test_all_parameters_empty_gives_the_defaults() -> None:
     # GIVEN every parameter present with an empty value
-    query = "sigungu_code=&facility=&speed=&page=&page_size="
+    query = "sigungu_code=&facility=&speed=&restricted=&page=&page_size="
 
     # WHEN it is validated
     data = _validated(query)
@@ -223,6 +261,19 @@ def test_speed_error_does_not_echo_the_received_value() -> None:
     messages = [str(message) for message in errors["speed"]]
     assert messages
     assert all(received not in message for message in messages)
+
+
+@pytest.mark.parametrize("restricted", ["1", "yes", "TRUE"])
+def test_restricted_other_than_true_or_false_is_an_error_with_a_fixed_message(
+    restricted: str,
+) -> None:
+    # GIVEN a restricted value DRF's BooleanField would take but the API does not
+    # WHEN the query is validated
+    errors = _errors(urlencode({"restricted": restricted}))
+
+    # THEN the error is keyed by restricted and says which values are allowed
+    assert set(errors) == {"restricted"}
+    assert [str(message) for message in errors["restricted"]] == ["Must be one of: true, false."]
 
 
 @pytest.mark.parametrize("name", ["sigungu_code", "facility"])

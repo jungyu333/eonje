@@ -551,6 +551,24 @@ def test_row_without_aggregate_rows_has_no_today_even_with_a_period() -> None:
     assert row.today is None
 
 
+@pytest.mark.parametrize(
+    ("limit_yn", "expected"),
+    [("Y", True), ("N", False), (None, None)],
+    ids=["Y", "N", "null"],
+)
+def test_row_restricted_is_true_for_y_false_for_n_and_none_for_null(
+    limit_yn: str | None, expected: bool | None
+) -> None:
+    # GIVEN a station whose limit_yn holds the value
+    station = _station(limit_yn=limit_yn)
+
+    # WHEN the row is assembled
+    row = _station_row(station, {}, [], None, dow=2)
+
+    # THEN restricted is the translated value
+    assert row.restricted is expected
+
+
 # --- station_list (DB) ---
 
 ZSCODE = "11110"
@@ -564,9 +582,19 @@ def _sid(n: int) -> str:
 
 
 def _save_listed(
-    stat_id: str, name: str | None = "S", *, zscode: str = ZSCODE, kind: str | None = "H0"
+    stat_id: str,
+    name: str | None = "S",
+    *,
+    zscode: str = ZSCODE,
+    kind: str | None = "H0",
+    limit_yn: str | None = "N",
+    charger: bool = True,
 ) -> None:
-    _station(stat_id=stat_id, stat_nm=name, zscode=zscode, kind=kind).save()
+    # Only stations with a charger not marked deleted are listed, so a fast charger 01 is saved
+    # with the station unless the test saves its own (charger=False)
+    _station(stat_id=stat_id, stat_nm=name, zscode=zscode, kind=kind, limit_yn=limit_yn).save()
+    if charger:
+        _save_charger("01", stat_id)
 
 
 def _ids(page: StationPage) -> list[str]:
@@ -574,8 +602,8 @@ def _ids(page: StationPage) -> list[str]:
 
 
 @pytest.mark.django_db
-def test_no_filter_lists_every_station_in_the_mart() -> None:
-    # GIVEN three stations in different districts and facilities
+def test_no_filter_lists_every_station_with_a_charger() -> None:
+    # GIVEN three stations with a charger each, in different districts and facilities
     _save_listed(_sid(1), "A", zscode=ZSCODE, kind="H0")
     _save_listed(_sid(2), "B", zscode=OTHER_ZSCODE, kind="A0")
     _save_listed(_sid(3), "C", zscode="11170", kind=None)
@@ -649,9 +677,9 @@ def test_unknown_zscode_is_not_an_error_but_an_empty_list() -> None:
 @pytest.mark.django_db
 def test_speed_fast_lists_only_stations_with_a_fast_charger() -> None:
     # GIVEN a station with a fast charger, one with only slow ones and one with none
-    _save_listed(_sid(1), "A")
-    _save_listed(_sid(2), "B")
-    _save_listed(_sid(3), "C")
+    _save_listed(_sid(1), "A", charger=False)
+    _save_listed(_sid(2), "B", charger=False)
+    _save_listed(_sid(3), "C", charger=False)
     _save_charger("01", _sid(1), speed=Charger.Speed.FAST)
     _save_charger("02", _sid(1), speed=Charger.Speed.SLOW)
     _save_charger("01", _sid(2), speed=Charger.Speed.SLOW)
@@ -667,7 +695,7 @@ def test_speed_fast_lists_only_stations_with_a_fast_charger() -> None:
 @pytest.mark.django_db
 def test_station_whose_only_fast_charger_is_deleted_is_left_out_of_speed_fast() -> None:
     # GIVEN a station whose fast charger is marked deleted and whose slow one is not
-    _save_listed(_sid(1), "A")
+    _save_listed(_sid(1), "A", charger=False)
     _save_charger("01", _sid(1), speed=Charger.Speed.FAST, del_yn="Y")
     _save_charger("02", _sid(1), speed=Charger.Speed.SLOW, del_yn="N")
 
@@ -682,7 +710,7 @@ def test_station_whose_only_fast_charger_is_deleted_is_left_out_of_speed_fast() 
 @pytest.mark.django_db
 def test_fast_charger_with_null_del_yn_counts_for_speed_fast() -> None:
     # GIVEN a station whose only fast charger has no deletion mark at all
-    _save_listed(_sid(1), "A")
+    _save_listed(_sid(1), "A", charger=False)
     _save_charger("01", _sid(1), speed=Charger.Speed.FAST, del_yn=None)
 
     # WHEN the list is filtered by fast
@@ -696,8 +724,8 @@ def test_fast_charger_with_null_del_yn_counts_for_speed_fast() -> None:
 @pytest.mark.django_db
 def test_station_with_many_fast_chargers_appears_once_under_speed() -> None:
     # GIVEN a station with three fast chargers and another with one
-    _save_listed(_sid(1), "A")
-    _save_listed(_sid(2), "B")
+    _save_listed(_sid(1), "A", charger=False)
+    _save_listed(_sid(2), "B", charger=False)
     for charger_id in ["01", "02", "03"]:
         _save_charger(charger_id, _sid(1), speed=Charger.Speed.FAST)
     _save_charger("01", _sid(2), speed=Charger.Speed.FAST)
@@ -713,9 +741,9 @@ def test_station_with_many_fast_chargers_appears_once_under_speed() -> None:
 @pytest.mark.django_db
 def test_speed_and_zscodes_together_list_only_stations_matching_both() -> None:
     # GIVEN fast stations in two districts and a slow one in the chosen district
-    _save_listed(_sid(1), "A", zscode=ZSCODE)
-    _save_listed(_sid(2), "B", zscode=OTHER_ZSCODE)
-    _save_listed(_sid(3), "C", zscode=ZSCODE)
+    _save_listed(_sid(1), "A", zscode=ZSCODE, charger=False)
+    _save_listed(_sid(2), "B", zscode=OTHER_ZSCODE, charger=False)
+    _save_listed(_sid(3), "C", zscode=ZSCODE, charger=False)
     _save_charger("01", _sid(1), speed=Charger.Speed.FAST)
     _save_charger("01", _sid(2), speed=Charger.Speed.FAST)
     _save_charger("01", _sid(3), speed=Charger.Speed.SLOW)
@@ -726,6 +754,125 @@ def test_speed_and_zscodes_together_list_only_stations_matching_both() -> None:
     # THEN only the fast station in that district is listed
     assert page.count == 1
     assert _ids(page) == [_sid(1)]
+
+
+@pytest.mark.django_db
+def test_speed_slow_lists_only_stations_with_a_slow_charger_not_marked_deleted() -> None:
+    # GIVEN a station with a fast charger only, one with a slow charger, one whose slow charger is
+    # deleted next to a live fast one, and one with no chargers
+    _save_listed(_sid(1), "A", charger=False)
+    _save_charger("01", _sid(1), speed=Charger.Speed.FAST)
+    _save_listed(_sid(2), "B", charger=False)
+    _save_charger("01", _sid(2), speed=Charger.Speed.SLOW)
+    _save_listed(_sid(3), "C", charger=False)
+    _save_charger("01", _sid(3), speed=Charger.Speed.SLOW, del_yn="Y")
+    _save_charger("02", _sid(3), speed=Charger.Speed.FAST)
+    _save_listed(_sid(4), "D", charger=False)
+
+    # WHEN the list is filtered by slow
+    page = station_list(speed=Charger.Speed.SLOW, now=NOW)
+
+    # THEN only the station with a live slow charger is listed and counted
+    assert _ids(page) == [_sid(2)]
+    assert page.count == 1
+
+
+# --- station_list: stations without chargers (design.md section 9, "찾기에 더한 것") ---
+
+
+@pytest.mark.django_db
+def test_station_without_chargers_is_left_out_of_the_list_and_the_count() -> None:
+    # GIVEN a station with no chargers next to one with a charger
+    _save_listed(_sid(1), "A", charger=False)
+    _save_listed(_sid(2), "B")
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN only the station with a charger is listed and counted
+    assert _ids(page) == [_sid(2)]
+    assert page.count == 1
+
+
+@pytest.mark.django_db
+def test_station_whose_chargers_are_all_deleted_is_left_out_of_the_list_and_the_count() -> None:
+    # GIVEN a station whose two chargers are both marked deleted, next to one with a charger
+    _save_listed(_sid(1), "A", charger=False)
+    _save_charger("01", _sid(1), del_yn="Y")
+    _save_charger("02", _sid(1), del_yn="Y")
+    _save_listed(_sid(2), "B")
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN only the station with a live charger is listed and counted
+    assert _ids(page) == [_sid(2)]
+    assert page.count == 1
+
+
+@pytest.mark.parametrize("del_yn", ["N", None], ids=["N", "null"])
+@pytest.mark.django_db
+def test_station_with_one_charger_not_marked_deleted_is_listed(del_yn: str | None) -> None:
+    # GIVEN a station with a deleted charger and one whose deletion mark is N or missing
+    _save_listed(_sid(1), "A", charger=False)
+    _save_charger("01", _sid(1), del_yn="Y")
+    _save_charger("02", _sid(1), del_yn=del_yn)
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN the station is listed and counted
+    assert _ids(page) == [_sid(1)]
+    assert page.count == 1
+
+
+# --- station_list: restricted ---
+
+
+def _save_limit_n_null_and_y() -> None:
+    # Stations A, B and C whose limit_yn is N, NULL and Y, each with a charger
+    _save_listed(_sid(1), "A", limit_yn="N")
+    _save_listed(_sid(2), "B", limit_yn=None)
+    _save_listed(_sid(3), "C", limit_yn="Y")
+
+
+@pytest.mark.django_db
+def test_restricted_false_lists_stations_with_limit_n_or_null_and_leaves_out_y() -> None:
+    # GIVEN stations whose limit_yn is N, NULL and Y
+    _save_limit_n_null_and_y()
+
+    # WHEN the list is filtered by restricted=False
+    page = station_list(restricted=False, now=NOW)
+
+    # THEN the N and NULL stations are listed and counted, the Y one is not
+    assert _ids(page) == [_sid(1), _sid(2)]
+    assert page.count == 2
+
+
+@pytest.mark.django_db
+def test_restricted_true_lists_only_stations_with_limit_y() -> None:
+    # GIVEN stations whose limit_yn is N, NULL and Y
+    _save_limit_n_null_and_y()
+
+    # WHEN the list is filtered by restricted=True
+    page = station_list(restricted=True, now=NOW)
+
+    # THEN only the Y station is listed and counted
+    assert _ids(page) == [_sid(3)]
+    assert page.count == 1
+
+
+@pytest.mark.django_db
+def test_restricted_not_given_lists_stations_with_limit_n_null_and_y() -> None:
+    # GIVEN stations whose limit_yn is N, NULL and Y
+    _save_limit_n_null_and_y()
+
+    # WHEN the list is read without restricted
+    page = station_list(now=NOW)
+
+    # THEN all three are listed and counted
+    assert _ids(page) == [_sid(1), _sid(2), _sid(3)]
+    assert page.count == 3
 
 
 @pytest.mark.django_db
@@ -967,7 +1114,7 @@ def test_page_and_page_size_are_returned_as_given() -> None:
 @pytest.mark.django_db
 def test_charger_count_leaves_out_deleted_chargers() -> None:
     # GIVEN chargers with del_yn Y, N and NULL
-    _save_listed(_sid(1), "A")
+    _save_listed(_sid(1), "A", charger=False)
     _save_charger("01", _sid(1), del_yn="Y", speed=Charger.Speed.FAST)
     _save_charger("02", _sid(1), del_yn="N", speed=Charger.Speed.FAST)
     _save_charger("03", _sid(1), del_yn=None, speed=Charger.Speed.SLOW)
@@ -982,7 +1129,7 @@ def test_charger_count_leaves_out_deleted_chargers() -> None:
 @pytest.mark.django_db
 def test_charger_of_unknown_speed_counts_only_in_the_total() -> None:
     # GIVEN a fast charger and one of unknown speed
-    _save_listed(_sid(1), "A")
+    _save_listed(_sid(1), "A", charger=False)
     _save_charger("01", _sid(1), speed=Charger.Speed.FAST)
     _save_charger("02", _sid(1), speed=None)
 
@@ -994,24 +1141,9 @@ def test_charger_of_unknown_speed_counts_only_in_the_total() -> None:
 
 
 @pytest.mark.django_db
-def test_station_without_chargers_is_listed_with_zero_counts() -> None:
-    # GIVEN a station with no chargers next to one with a charger
-    _save_listed(_sid(1), "A")
-    _save_listed(_sid(2), "B")
-    _save_charger("01", _sid(2))
-
-    # WHEN the list is read
-    page = station_list(now=NOW)
-
-    # THEN the chargerless station is listed and every count is zero
-    assert _ids(page) == [_sid(1), _sid(2)]
-    assert page.stations[0].charger_count == ChargerCount(total=0, fast=0, slow=0)
-
-
-@pytest.mark.django_db
 def test_speed_filter_keeps_the_whole_station_charger_count() -> None:
     # GIVEN a station with one fast and two slow chargers
-    _save_listed(_sid(1), "A")
+    _save_listed(_sid(1), "A", charger=False)
     _save_charger("01", _sid(1), speed=Charger.Speed.FAST)
     _save_charger("02", _sid(1), speed=Charger.Speed.SLOW)
     _save_charger("03", _sid(1), speed=Charger.Speed.SLOW)
@@ -1155,7 +1287,7 @@ def test_page_with_rows_is_read_in_five_queries(
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
     # GIVEN a station with a charger, a period and a row for today
-    _save_listed(_sid(1), "A")
+    _save_listed(_sid(1), "A", charger=False)
     _save_charger("01", _sid(1))
     _period().save()
     _save_row(2, 0, _sid(1))
@@ -1197,7 +1329,7 @@ def test_page_without_a_period_is_read_in_four_queries(
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
     # GIVEN a station with a charger and a row, but an empty agg_period
-    _save_listed(_sid(1), "A")
+    _save_listed(_sid(1), "A", charger=False)
     _save_charger("01", _sid(1))
     _save_row(2, 0, _sid(1))
 
@@ -1237,6 +1369,43 @@ def test_filter_without_matches_is_read_in_two_queries(
     # WHEN the list is filtered by a facility no station has
     with django_assert_num_queries(2):
         page = station_list(kinds=["Z9"], now=NOW)
+
+    # THEN nothing matches
+    assert page.count == 0
+    assert page.stations == []
+
+
+@pytest.mark.django_db
+def test_page_filtered_by_every_parameter_is_still_read_in_five_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN an unrestricted H0 station with a fast charger, a period and a row for today
+    _save_listed(_sid(1), "A", zscode=ZSCODE, kind="H0", limit_yn="N")
+    _period().save()
+    _save_row(2, 0, _sid(1))
+
+    # WHEN the list is read with every filter set
+    with django_assert_num_queries(5):
+        page = station_list(
+            zscodes=[ZSCODE], kinds=["H0"], speed=Charger.Speed.FAST, restricted=False, now=NOW
+        )
+
+    # THEN the station is listed with its day strip
+    assert _ids(page) == [_sid(1)]
+    assert page.stations[0].today is not None
+
+
+@pytest.mark.django_db
+def test_restricted_filter_without_matches_is_read_in_two_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN an unrestricted station with a charger and a period
+    _save_listed(_sid(1), "A", limit_yn="N")
+    _period().save()
+
+    # WHEN the list is filtered by restricted=True
+    with django_assert_num_queries(2):
+        page = station_list(restricted=True, now=NOW)
 
     # THEN nothing matches
     assert page.count == 0

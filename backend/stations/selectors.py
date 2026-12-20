@@ -91,6 +91,7 @@ class StationRow:
 
     station: Station
     facility_label: str | None
+    restricted: bool | None
     charger_count: ChargerCount
     today: list[float | None] | None
 
@@ -208,6 +209,7 @@ def station_list(
     zscodes: Sequence[str] = (),
     kinds: Sequence[str] = (),
     speed: Charger.Speed | None = None,
+    restricted: bool | None = None,
     # 기본값은 serializers.py의 것과 같게 둔다. 층의 방향 때문에 그 값을 가져오지 못한다
     page: int = 1,
     page_size: int = 20,
@@ -215,7 +217,8 @@ def station_list(
 ) -> StationPage:
     """거른 충전소의 한 페이지. 이름(한국어 정렬 규칙), 그다음 stat_id 순서다.
 
-    이름이 없는 충전소는 맨 뒤다.
+    이름이 없는 충전소는 맨 뒤다. 충전기(삭제 표시 아님)가 하나도 없는 충전소는 필터와 상관없이
+    나오지 않는다: 열어도 보여 줄 것이 없다 (design.md 9장 "찾기에 더한 것").
 
     쿼리는 다섯 번이다: 수 세기, 충전소 한 페이지, 그 충전소들의 충전기 수, 집계 기간, 그 충전소들의
     오늘 요일 집계 행. 집계 기간이 없으면 집계 행을 읽지 않는다. 줄이 없는 페이지(끝을 넘었거나
@@ -229,13 +232,18 @@ def station_list(
         matched = matched.filter(zscode__in=zscodes)
     if kinds:
         matched = matched.filter(kind__in=kinds)
+    if restricted is True:
+        matched = matched.filter(limit_yn="Y")
+    elif restricted is False:
+        # 제한 여부를 모르는 충전소(NULL)는 제한이 없는 쪽에 둔다
+        matched = matched.exclude(limit_yn="Y")
+    # 충전기(삭제 표시 아님)가 하나라도 있는 충전소. speed를 주면 그 종류의 충전기로 좁힌다.
+    # 조인하지 않는다: 충전소가 충전기 수만큼 불어난다
+    alive = Charger.objects.filter(station_id=OuterRef("pk")).exclude(del_yn="Y")
     if speed is not None:
-        # 그 종류의 충전기(삭제 표시 아님)가 하나라도 있는 충전소.
-        # 조인하지 않는다: 충전소가 충전기 수만큼 불어난다
-        of_speed = Charger.objects.filter(station_id=OuterRef("pk"), speed=speed).exclude(
-            del_yn="Y"
-        )
-        matched = matched.filter(Exists(of_speed))
+        alive = alive.filter(speed=speed)
+
+    matched = matched.filter(Exists(alive))
 
     count = matched.count()
     offset = (page - 1) * page_size
@@ -307,6 +315,7 @@ def _station_row(
     return StationRow(
         station=station,
         facility_label=codes.facility_label(station.kind),
+        restricted=codes.yes_no(station.limit_yn),
         charger_count=ChargerCount(
             total=sum(chargers_by_speed.values()),
             fast=chargers_by_speed.get(Charger.Speed.FAST, 0),

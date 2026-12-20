@@ -158,6 +158,7 @@ class StationRowSerializer(_ReadOnlySerializer):
     lng = serializers.FloatField(source="station.lng")
     sigungu_code = serializers.CharField(source="station.zscode")
     facility = StationRowFacilitySerializer(source="*")
+    restricted = serializers.BooleanField()
     charger_count = ChargerCountSerializer()
     occupancy = DayOccupancySerializer(source="*")
 
@@ -201,6 +202,25 @@ class CommaSeparatedField(serializers.Field[list[str], str, str, Any]):
         return ",".join(value)
 
 
+class TrueFalseField(serializers.Field[bool, str, str, Any]):
+    """`true`와 `false`만 받는 불리언. 그 밖의 값은 400이다.
+
+    DRF의 BooleanField는 1, yes, on, t도 받는다. 받는 값을 둘로 좁혀 둔다.
+    """
+
+    default_error_messages = {"invalid": "Must be one of: true, false."}
+
+    def to_internal_value(self, data: str) -> bool:
+        if data == "true":
+            return True
+        if data == "false":
+            return False
+        self.fail("invalid")
+
+    def to_representation(self, value: bool) -> str:
+        return "true" if value else "false"
+
+
 class StationListQuerySerializer(serializers.Serializer[Any]):
     """GET /v1/stations의 쿼리 파라미터. 검사한 값은 selectors.station_list의 인자 이름으로 나온다.
 
@@ -218,6 +238,7 @@ class StationListQuerySerializer(serializers.Serializer[Any]):
         default=None,
         error_messages={"invalid_choice": "Must be one of: fast, slow."},
     )
+    restricted = TrueFalseField(required=False, default=None)
     page = serializers.IntegerField(required=False, default=1, min_value=1)
     # 범위를 넘는 값을 조용히 줄이지 않는다: 부르는 쪽이 받은 줄 수를 잘못 믿는다
     page_size = serializers.IntegerField(
