@@ -64,7 +64,8 @@ with DAG(
     # 둘 사이에 의존을 두지 않는다. 서로의 결과를 읽지 않고 둘 다 차원을 직접 읽는다.
     # 한쪽이 실패하거나 건너뛰어도 다른 쪽은 돈다 (design.md 7장)
 
-    # 세션과 본 시간 → mart.agg_occupancy_hourly, agg_station_hourly, agg_period
+    # 세션과 본 시간 → mart.agg_occupancy_hourly, agg_station_hourly, agg_station_speed_hourly,
+    # agg_period
     mart_task("agg_occupancy", "agg-occupancy", timeout_min=AGG_TIMEOUT_MIN)
     # 차원의 현재 버전 → mart.station, mart.charger
     mart_task("copy_dims", "copy-dims", timeout_min=DIMS_TIMEOUT_MIN)
