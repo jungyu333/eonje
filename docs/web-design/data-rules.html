@@ -44,7 +44,7 @@ function run(mask) {
 }
 const meanOf = (a, s, l) => { let t = 0, n = 0; for (let k = 0; k < l; k++) { const v = a[(s + k) % 24]; if (v != null) { t += v; n++; } } return n ? t / n : 0; };
 function freeText(r, total) {
-  if (total === 1) { const w = 4 - Math.round(r * 4); return w === 4 ? "4주 내내 비어 있었어요" : w === 0 ? "4주 내내 차 있었어요" : `4주 가운데 ${w}주는 비어 있었어요`; }
+  if (total === 1) return r < 0.125 ? "거의 늘 비어 있어요" : r < 0.375 ? "비어 있을 때가 더 많아요" : r < 0.625 ? "절반쯤 비어 있어요" : r < 0.875 ? "차 있을 때가 더 많아요" : "거의 늘 차 있어요";   // 한 대: 비율을 말로. 주 수로 옮기지 않는다
   const free = total - r * total;
   if (total <= 3) {                                    // 두세 대: 반올림이 절반을 바꾼다. 사이면 사이로 말한다
     const lo = Math.floor(free), fr = free - lo;
@@ -53,6 +53,8 @@ function freeText(r, total) {
   const f = Math.round(free);
   return f === 0 ? "보통 빈 자리가 없어요" : f === total ? `보통 ${total}대가 모두 비어 있어요` : `보통 ${total}대 중 ${f}대가 비어 있어요`;
 }
+// 죽은 충전소: 충전기가 모두 비정상이고 기간 안에 자리가 찬 적이 없다. 잠깐 끊긴 곳은 패턴이 남아 있어 여기에 들지 않는다
+const dead = d => d.count.total > 0 && d.chargers.every(c => c[3] === "abnormal") && (!d.cells || d.cells.every(v => !v));
 // 요일 묶음 하나를 말한다
 function describe(p) {
   const ok = p.filter(v => v != null).sort((a, b) => a - b);
@@ -87,7 +89,7 @@ const same = (a, b) => a.kind === b.kind && (a.kind === "busy" || a.kind === "qu
 // 결론: 줄의 목록. 줄마다 [큰 문장, 작은 문장]. 평일과 주말이 다르면 두 줄이다
 function conclusion(d) {
   const total = d.count.total;
-  if (total && d.chargers.every(c => c[3] === "abnormal")) return [["지금은 충전기가 모두 고장 상태예요", ""]];
+  if (dead(d)) return [["지금은 충전기가 모두 고장 상태예요", ""]];
   if (!d.cells) return [["아직 기록이 충분하지 않아요", ""]];
   const wd = describe(profile(d.cells, [0, 1, 2, 3, 4])), we = describe(profile(d.cells, [5, 6]));
   if (wd.kind === "unknown" && we.kind === "unknown") return [["아직 기록이 충분하지 않아요", ""]];
