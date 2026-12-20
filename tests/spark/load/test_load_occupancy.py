@@ -1,20 +1,22 @@
 """Spark tests for eonje.load.occupancy.aggregate_occupancy: the chargers of the served regions
 are picked, their hourly occupancy over the window is computed from sessions and the observed
-time of delta-run manifests, charger rows, station rows and one period row are staged, and the
-three mart tables are prepared and then replaced together. The result holds the row counts that
-replace returned and the observed seconds inside the window.
+time of delta-run manifests, charger rows, station rows, station speed rows and one period row are
+staged, and the four mart tables are prepared and then replaced together. The result holds the
+row counts that replace returned and the observed seconds inside the window.
 
-Expected values follow docs/design.md section 6 ("집계 규칙의 세부", "집계 잡의 규칙"): a run saw
-[collected_at - API window, collected_at), a truncated run saw nothing, the chargers are the
-current chargers of the current stations of the served regions, and the three tables change in
-one replace. The detail of the computation is checked by tests/spark/transform/test_occupancy.py;
-here one cell is enough.
+Expected values follow docs/design.md section 6 ("집계 규칙의 세부", "집계 잡의 규칙", "속도별
+충전소 집계"): a run saw [collected_at - API window, collected_at), a truncated run saw nothing,
+the chargers are the current chargers of the current stations of the served regions, a charger is
+fast from fast_min_kw and slow below it, and the four tables change in one replace with agg_period
+last. The detail of the computation is checked by tests/spark/transform/test_occupancy.py; here
+one cell is enough.
 
 Stations and chargers are core.dim_station / core.dim_charger rows (every Iceberg column) of real
-chargers of the getChargerInfo page in tests/fixtures/evcharger; the keys, zcode, del_yn and the
-SCD2 columns are filled, the attributes the flow does not read are NULL. They are handed over as
-DataFrames, so no table is created. stage, prepare and replace are a fake (FakeMart) that records
-every call in call order and collects the rows it is asked to stage.
+chargers of the getChargerInfo page in tests/fixtures/evcharger; the keys, zcode, del_yn,
+output_kw (50 kW for every charger used here) and the SCD2 columns are filled, the attributes the
+flow does not read are NULL. They are handed over as DataFrames, so no table is created. stage,
+prepare and replace are a fake (FakeMart) that records every call in call order and collects the
+rows it is asked to stage.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from eonje.load.occupancy import (
     CHARGER_HOURLY,
     PERIOD,
     STATION_HOURLY,
+    STATION_SPEED_HOURLY,
     AggResult,
     NothingObservedError,
     aggregate_occupancy,
@@ -47,7 +50,7 @@ from eonje.storage.postgres.mart import EmptyStagingError, MartTable
 from eonje.storage.raw.paths import Dataset, partition_date
 from eonje.storage.raw.run import MANIFEST_VERSION, RunManifest
 from eonje.timeutil import KST
-from eonje.transform.occupancy import CHARGER_HOURLY_COLUMNS
+from eonje.transform.occupancy import CHARGER_HOURLY_COLUMNS, STATION_SPEED_HOURLY_COLUMNS
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "evcharger"
 
@@ -61,6 +64,10 @@ STATUS_PERIOD = timedelta(minutes=10)  # EONJE_STATUS_PERIOD_MIN default
 WEEK_MIN_SECONDS = 1800  # EONJE_AGG_WEEK_MIN_SECONDS default
 # Not the window's 2 weeks, so the period row shows which value went where
 MIN_OBSERVABLE_WEEKS = 1
+# EONJE_FAST_CHARGER_MIN_KW default: the 50 kW chargers of the sample are fast
+FAST_MIN_KW = 40
+# Above the sample's 50 kW, so the same chargers are slow
+ABOVE_OUTPUT_KW = 60
 PAGE_SIZE = 10
 
 SEOUL, BUSAN = "11", "26"
@@ -73,9 +80,14 @@ NOW = datetime(2026, 12, 14, 4, 7, 31, 250_000, tzinfo=KST)
 # collected_at of the master run that made every dimension version, well before the window
 FIRST_LOAD = datetime(2026, 11, 9, 18, 11, tzinfo=UTC)
 
-# What the fake replace reports, unlike the 504 / 336 / 1 rows staged, so the result's counts can
-# only come from replace
-INSERTED = {"agg_occupancy_hourly": 1_290_240, "agg_station_hourly": 221_088, "agg_period": 1}
+# What the fake replace reports, unlike the 504 / 336 / 336 / 1 rows staged and unlike each other,
+# so each of the result's counts can only come from replace's count for its own table
+INSERTED = {
+    "agg_occupancy_hourly": 1_290_240,
+    "agg_station_hourly": 221_088,
+    "agg_station_speed_hourly": 243_432,
+    "agg_period": 1,
+}
 
 Item = Mapping[str, str]
 Row = dict[str, Any]
@@ -131,14 +143,20 @@ def _station(item: Item, *, zcode: str | None = None) -> Row:
 
 
 def _charger(item: Item) -> Row:
-    """The current dim_charger version of the item's charger."""
+    """The current dim_charger version of the item's charger, with the item's output."""
     return _current(
         DIM_CHARGER,
-        {"stat_id": item["statId"], "charger_id": item["chgerId"], "del_yn": item["delYn"]},
+        {
+            "stat_id": item["statId"],
+            "charger_id": item["chgerId"],
+            "del_yn": item["delYn"],
+            "output_kw": int(item["output"]),
+        },
     )
 
 
-# Stations A and D (ME178009) in Seoul, B moved to Busan; one charger each for A and B, two for D
+# Stations A and D (ME178009) in Seoul, B moved to Busan; one charger each for A and B, two for D.
+# Every one of the four chargers is 50 kW
 STATIONS = [_station(A), _station(B, zcode=BUSAN), _station(D1)]
 CHARGERS = [_charger(A), _charger(B), _charger(D1), _charger(D2)]
 
@@ -257,6 +275,7 @@ def _aggregate(
     *,
     manifests: Sequence[RunManifest] = MANIFESTS,
     zcodes: Sequence[str] = SERVED,
+    fast_min_kw: int = FAST_MIN_KW,
     now: datetime = NOW,
 ) -> AggResult:
     """aggregate_occupancy over STATIONS, CHARGERS and SESSIONS for WINDOW, into `mart`."""
@@ -270,6 +289,7 @@ def _aggregate(
         zcodes=zcodes,
         week_min_seconds=WEEK_MIN_SECONDS,
         min_observable_weeks=MIN_OBSERVABLE_WEEKS,
+        fast_min_kw=fast_min_kw,
         now=now,
         stage=mart.stage,
         prepare=mart.prepare,
@@ -282,6 +302,16 @@ def _staged_for(mart: FakeMart, table: MartTable) -> Staged:
     staged = [s for s in mart.staged if s.table == table]
     assert len(staged) == 1, [s.table for s in mart.staged]
     return staged[0]
+
+
+def _rows_per_station_speed(mart: FakeMart) -> Counter[tuple[str, str]]:
+    """How many rows were staged for STATION_SPEED_HOURLY per (stat_id, speed)."""
+    rows = _staged_for(mart, STATION_SPEED_HOURLY).rows
+    return Counter((r["stat_id"], r["speed"]) for r in rows)
+
+
+# The four tables the flow replaces, built from the constants one by one
+FOUR_TABLES = {CHARGER_HOURLY, STATION_HOURLY, STATION_SPEED_HOURLY, PERIOD}
 
 
 @dataclass(frozen=True)
@@ -300,7 +330,7 @@ def aggregated(spark: SparkSession) -> Aggregated:
 # --- stage, prepare, replace ------------------------------------------------
 
 
-def test_stage_writes_charger_rows_then_station_rows_then_one_period_row(
+def test_stage_writes_each_of_the_four_tables_once_and_one_period_row(
     aggregated: Aggregated,
 ) -> None:
     # GIVEN the sample stations, chargers, sessions and manifests, aggregated into a fake mart
@@ -309,28 +339,39 @@ def test_stage_writes_charger_rows_then_station_rows_then_one_period_row(
     # WHEN the stage calls are read
     tables = [s.table for s in mart.staged]
 
-    # THEN there were three, for CHARGER_HOURLY, STATION_HOURLY, then PERIOD, which got one row
-    assert tables == [CHARGER_HOURLY, STATION_HOURLY, PERIOD]
+    # THEN there were four, one for each of CHARGER_HOURLY, STATION_HOURLY, STATION_SPEED_HOURLY
+    # and PERIOD, and PERIOD got one row
+    assert len(tables) == 4
+    assert set(tables) == FOUR_TABLES
     assert len(_staged_for(mart, PERIOD).rows) == 1
 
 
-def test_prepare_then_replace_get_the_three_tables_in_order_after_every_stage(
+def test_prepare_then_replace_are_called_once_each_after_every_stage(
     aggregated: Aggregated,
 ) -> None:
     # GIVEN the sample aggregated into a fake mart
-    # WHEN the calls are read in call order
+    # WHEN the kinds of the calls are read in call order
+    kinds = [kind for kind, _ in aggregated.mart.calls]
+
+    # THEN the four stages come first, then prepare, then replace
+    assert kinds == ["stage", "stage", "stage", "stage", "prepare", "replace"]
+
+
+def test_prepare_and_replace_get_the_four_tables_with_agg_period_last(
+    aggregated: Aggregated,
+) -> None:
+    # GIVEN the sample aggregated into a fake mart
     calls = aggregated.mart.calls
 
-    # THEN the three stages come first, then prepare, then replace, both given the three tables
-    # in the order they were staged
-    tables = [CHARGER_HOURLY, STATION_HOURLY, PERIOD]
-    assert calls == [
-        ("stage", CHARGER_HOURLY),
-        ("stage", STATION_HOURLY),
-        ("stage", PERIOD),
-        ("prepare", tables),
-        ("replace", tables),
-    ]
+    # WHEN the tables given to prepare and to replace are read
+    (prepared,) = [tables for kind, tables in calls if kind == "prepare"]
+    (replaced,) = [tables for kind, tables in calls if kind == "replace"]
+
+    # THEN both got the same four tables, the three swapped ones and then agg_period
+    assert prepared == replaced
+    assert len(replaced) == 4
+    assert set(replaced) == FOUR_TABLES
+    assert replaced[-1] == PERIOD
 
 
 # --- staged rows ------------------------------------------------------------
@@ -347,6 +388,41 @@ def test_charger_rows_are_168_per_picked_charger_in_charger_hourly_columns(
     assert staged.columns == list(CHARGER_HOURLY_COLUMNS)
     per_charger = Counter((r["stat_id"], r["charger_id"]) for r in staged.rows)
     assert per_charger == {_key(A): 168, _key(D1): 168, _key(D2): 168}
+
+
+def test_station_speed_rows_are_staged_for_agg_station_speed_hourly_168_per_station_and_speed(
+    aggregated: Aggregated,
+) -> None:
+    # GIVEN the Seoul stations A (one 50 kW charger) and D (two 50 kW chargers), Busan's B,
+    # and fast_min_kw 40
+    # WHEN the rows staged for STATION_SPEED_HOURLY are read
+    staged = _staged_for(aggregated.mart, STATION_SPEED_HOURLY)
+
+    # THEN they went to agg_station_speed_hourly, in STATION_SPEED_HOURLY_COLUMNS, 168 fast rows
+    # for each of A and D and none for B
+    assert staged.table.name == "agg_station_speed_hourly"
+    assert staged.columns == list(STATION_SPEED_HOURLY_COLUMNS)
+    assert _rows_per_station_speed(aggregated.mart) == {
+        (A["statId"], "fast"): 168,
+        (D1["statId"], "fast"): 168,
+    }
+
+
+def test_fast_min_kw_above_the_chargers_output_stages_their_station_speed_rows_as_slow(
+    spark: SparkSession, aggregated: Aggregated
+) -> None:
+    # GIVEN the sample aggregated with fast_min_kw 40, where the 50 kW chargers are fast
+    at_default = _rows_per_station_speed(aggregated.mart)
+    # AND the same sample with fast_min_kw 60, above their output
+    mart = FakeMart()
+
+    # WHEN it is aggregated
+    _aggregate(spark, mart, fast_min_kw=ABOVE_OUTPUT_KW)
+
+    # THEN the speed rows of A and D are slow instead of fast, still 168 each
+    at_above = _rows_per_station_speed(mart)
+    assert at_default == {(A["statId"], "fast"): 168, (D1["statId"], "fast"): 168}
+    assert at_above == {(A["statId"], "slow"): 168, (D1["statId"], "slow"): 168}
 
 
 def test_station_outside_the_served_regions_and_its_charger_are_in_no_table(
@@ -406,13 +482,17 @@ def test_period_row_holds_the_window_the_given_now_and_min_observable_weeks(
 
 
 def test_result_row_counts_are_the_ones_replace_returned(aggregated: Aggregated) -> None:
-    # GIVEN a replace that reports 1,290,240 charger rows and 221,088 station rows (unlike the
-    # 504 and 336 staged)
+    # GIVEN a replace that reports 1,290,240 charger rows, 221,088 station rows and 243,432
+    # station speed rows (unlike the 504, 336 and 336 staged)
     # WHEN the result is read
     result = aggregated.result
 
     # THEN its counts are replace's, each for its own table
-    assert (result.charger_rows, result.station_rows) == (1_290_240, 221_088)
+    assert (result.charger_rows, result.station_rows, result.station_speed_rows) == (
+        1_290_240,
+        221_088,
+        243_432,
+    )
 
 
 def test_result_observed_seconds_is_the_observed_time_inside_the_window(
@@ -437,7 +517,8 @@ def test_no_manifest_inside_the_window_raises_nothing_observed_and_writes_nothin
     mart = FakeMart()
 
     # WHEN the occupancy is aggregated
-    # THEN it fails with NothingObservedError, and stage, prepare and replace were never called
+    # THEN it fails with NothingObservedError, and stage (for none of the four tables, the speed
+    # table included), prepare and replace were never called
     with pytest.raises(NothingObservedError):
         _aggregate(spark, mart, manifests=OUTSIDE_RUNS)
     assert mart.calls == []
@@ -451,7 +532,8 @@ def test_only_truncated_runs_inside_the_window_raise_nothing_observed_and_write_
     truncated = [_run(t, truncated=True) for t in IN_WINDOW_TIMES]
 
     # WHEN the occupancy is aggregated
-    # THEN it fails with NothingObservedError, and stage, prepare and replace were never called
+    # THEN it fails with NothingObservedError, and stage (for none of the four tables, the speed
+    # table included), prepare and replace were never called
     with pytest.raises(NothingObservedError):
         _aggregate(spark, mart, manifests=truncated)
     assert mart.calls == []
@@ -496,8 +578,14 @@ def test_naive_now_raises_value_error(spark: SparkSession) -> None:
 # --- mart tables ------------------------------------------------------------
 
 
-def test_only_the_two_large_tables_are_swapped() -> None:
-    # GIVEN the three mart tables the flow replaces
+def test_only_the_three_large_tables_are_swapped() -> None:
+    # GIVEN the four mart tables the flow replaces
     # WHEN their swap flags are read
-    # THEN agg_occupancy_hourly and agg_station_hourly are swapped, agg_period is not
-    assert (CHARGER_HOURLY.swap, STATION_HOURLY.swap, PERIOD.swap) == (True, True, False)
+    # THEN agg_occupancy_hourly, agg_station_hourly and agg_station_speed_hourly are swapped,
+    # agg_period is not
+    assert (CHARGER_HOURLY.swap, STATION_HOURLY.swap, STATION_SPEED_HOURLY.swap, PERIOD.swap) == (
+        True,
+        True,
+        True,
+        False,
+    )
