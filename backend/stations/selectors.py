@@ -9,7 +9,7 @@ _station_row, _code_counts)로 나눈다.
 """
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -82,9 +82,14 @@ class Occupancy:
 
 @dataclass(frozen=True, slots=True)
 class SpeedPattern:
-    """한 종류(급속 또는 완속)의 충전기만으로 만든 패턴. charger_count는 그 종류의 충전기 수다."""
+    """한 종류(급속 또는 완속)의 충전기만으로 만든 패턴. charger_count는 그 종류의 충전기 수다.
+
+    conclusion과 days는 충전소 전체의 것과 같은 규칙을 그 종류의 집계에 쓴 것이다.
+    """
 
     charger_count: int
+    conclusion: sentences.Conclusion
+    days: list[sentences.DaySentence]
     occupancy: Occupancy
 
 
@@ -101,7 +106,8 @@ class StationDetail:
     """충전소 상세 응답 하나에 필요한 것 전부. 집계가 없는 충전소는 occupancy가 None이다.
 
     abnormal_count는 마지막 상태가 비정상인 충전기의 수이고, out_of_service는 죽은 충전소라는
-    뜻이다 (occupancy.is_out_of_service).
+    뜻이다 (occupancy.is_out_of_service). conclusion은 언제나 있고 (죽은 충전소와 집계가 없는
+    충전소도 그 문장이 있다), days는 요일마다의 문장 일곱이며 집계가 없으면 None이다.
     """
 
     station: Station
@@ -114,6 +120,8 @@ class StationDetail:
     abnormal_count: int
     out_of_service: bool
     now: occupancy.Slot
+    conclusion: sentences.Conclusion
+    days: list[sentences.DaySentence] | None
     occupancy: Occupancy | None
     by_speed: BySpeed
 
@@ -215,6 +223,13 @@ def _assemble(
         for charger in chargers
         if charger.charger_id in state_by_charger
     )
+    out_of_service = occupancy.is_out_of_service(
+        charger_count=len(chargers),
+        abnormal_count=abnormal_count,
+        # 집계 기간이 없으면 rows가 비어 있다: 찬 시간은 0이다
+        occupied_seconds=sum(row.occupied_seconds for row in rows),
+    )
+    conclusion, days = _sentences(period, rows, out_of_service=out_of_service)
     return StationDetail(
         station=station,
         facility_label=codes.facility_label(station.kind),
@@ -227,17 +242,26 @@ def _assemble(
         charger_count=charger_count,
         output_kw=_output_range(chargers),
         abnormal_count=abnormal_count,
-        out_of_service=occupancy.is_out_of_service(
-            charger_count=len(chargers),
-            abnormal_count=abnormal_count,
-            # 집계 기간이 없으면 rows가 비어 있다: 찬 시간은 0이다
-            occupied_seconds=sum(row.occupied_seconds for row in rows),
-        ),
+        out_of_service=out_of_service,
         now=occupancy.current_slot(now),
+        conclusion=conclusion,
+        days=days,
         occupancy=_occupancy(period, rows, charger_count.total),
         by_speed=BySpeed(
-            fast=_speed_pattern(period, speed_rows, Charger.Speed.FAST, charger_count.fast),
-            slow=_speed_pattern(period, speed_rows, Charger.Speed.SLOW, charger_count.slow),
+            fast=_speed_pattern(
+                period,
+                speed_rows,
+                Charger.Speed.FAST,
+                charger_count.fast,
+                out_of_service=out_of_service,
+            ),
+            slow=_speed_pattern(
+                period,
+                speed_rows,
+                Charger.Speed.SLOW,
+                charger_count.slow,
+                out_of_service=out_of_service,
+            ),
         ),
     )
 
@@ -283,12 +307,46 @@ def _speed_pattern(
     speed_rows: Sequence[AggStationSpeedHourly],
     speed: Charger.Speed,
     charger_count: int,
+    *,
+    out_of_service: bool,
 ) -> SpeedPattern | None:
-    """종류별 집계 행에서 한 종류의 패턴을 만든다. 그 종류의 행이 없으면 None이다."""
-    pattern = _occupancy(period, [row for row in speed_rows if row.speed == speed], charger_count)
-    if pattern is None:
+    """종류별 집계 행에서 한 종류의 패턴을 만든다. 그 종류의 행이 없으면 None이다.
+
+    out_of_service는 충전소 전체의 판정이다: 죽은 충전소는 어느 종류로 봐도 죽은 충전소다.
+    """
+    rows = [row for row in speed_rows if row.speed == speed]
+    pattern = _occupancy(period, rows, charger_count)
+    conclusion, days = _sentences(period, rows, out_of_service=out_of_service)
+    if pattern is None or days is None:
         return None
-    return SpeedPattern(charger_count=charger_count, occupancy=pattern)
+    return SpeedPattern(
+        charger_count=charger_count, conclusion=conclusion, days=days, occupancy=pattern
+    )
+
+
+def _sentences(
+    period: AggPeriod | None, rows: Sequence[occupancy.Measures], *, out_of_service: bool
+) -> tuple[sentences.Conclusion, list[sentences.DaySentence] | None]:
+    """결론 문장과 요일마다의 문장. 집계 기간이 없거나 집계 행이 없으면 요일의 문장은 None이다.
+
+    결론 문장은 그때도 있다 (기록이 없다는 문장이거나 죽은 충전소라는 문장이다).
+    """
+    if period is None or not rows:
+        return sentences.conclusion(None, out_of_service=out_of_service), None
+
+    def profile(days: Collection[int]) -> list[float | None]:
+        return occupancy.profile(rows, days=days, min_observable_weeks=period.min_observable_weeks)
+
+    profiles = sentences.Profiles(
+        weekday=profile(occupancy.WEEKDAYS),
+        weekend=profile(occupancy.WEEKEND),
+        week=profile(occupancy.DAYS),
+    )
+    days = [
+        sentences.DaySentence(dow=dow, sentence=sentences.day_sentence(profile([dow])))
+        for dow in occupancy.DAYS
+    ]
+    return sentences.conclusion(profiles, out_of_service=out_of_service), days
 
 
 def _occupancy(

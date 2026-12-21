@@ -42,10 +42,14 @@ TOP_KEYS = {
     "out_of_service",
     "chargers",
     "now",
+    "conclusion",
+    "days",
     "occupancy",
     "by_speed",
 }
 CHARGER_KEYS = {"id", "connector", "output_kw", "speed", "charging_method", "floor", "status"}
+SENTENCE_KEYS = {"kind", "text", "highlight"}
+DAY_KEYS = {"dow", "kind", "text", "highlight"}
 CELL_KEYS = {
     "dow",
     "hour",
@@ -57,6 +61,8 @@ CELL_KEYS = {
     "session_count",
     "avg_session_seconds",
 }
+# "kind" is not here: the API's `kind` is the kind of a sentence (conclusion.all.kind, days[].kind),
+# not a column. The facility code goes out as facility.code, which the exact key set tests pin down.
 COLUMN_NAMES = {
     "stat_id",
     "stat_nm",
@@ -64,7 +70,6 @@ COLUMN_NAMES = {
     "addr_detail",
     "zcode",
     "zscode",
-    "kind",
     "kind_detail",
     "busi_id",
     "busi_nm",
@@ -247,7 +252,7 @@ def test_existing_station_answers_200_with_json(client: Client) -> None:
     assert response["Content-Type"] == "application/json"
 
 
-def test_top_level_keys_are_exactly_the_24_response_fields(client: Client) -> None:
+def test_top_level_keys_are_exactly_the_26_response_fields(client: Client) -> None:
     # GIVEN a station with everything
     _save_everything()
 
@@ -759,6 +764,122 @@ def test_one_request_sends_six_queries(
     assert len(response.json()["chargers"]) == 2
 
 
+# --- conclusion and days ---
+
+# A rate of 0.7 is 2,520 of 3,600 s and 0.2 is 720 of 3,600 s. The sentence rules are covered by
+# test_station_sentences.py; these tests look at the shape of the response.
+
+NIGHT = [22, 23, 0, 1, 2, 3, 4, 5, 6, 7]
+NOT_MIDDAY = [21, 22, 23, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+
+
+def _save_days(dows: list[int], high_hours: list[int]) -> None:
+    """Every hour of the days at 0.7 in high_hours and 0.2 otherwise."""
+    AggStationHourly.objects.bulk_create(
+        _row(dow, hour, occupied_seconds=2_520 if hour in high_hours else 720)
+        for dow in dows
+        for hour in range(24)
+    )
+
+
+def test_conclusion_has_all_weekday_and_weekend_and_a_sentence_has_kind_text_highlight(
+    client: Client,
+) -> None:
+    # GIVEN a station busy from 22h to 8h on weekdays and quiet from 11h to 21h on weekends
+    _save_full_station()
+    _save_full_charger("01")
+    _save_period()
+    _save_days([1, 2, 3, 4, 5], NIGHT)
+    _save_days([6, 7], NOT_MIDDAY)
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN the conclusion has its three keys, all null and the two groups as sentence objects
+    conclusion = body["conclusion"]
+    assert set(conclusion) == {"all", "weekday", "weekend"}
+    assert conclusion["all"] is None
+    assert conclusion["weekday"] == {
+        "kind": "busy",
+        "text": "평일은 밤 10시부터 아침 8시까지 붐벼요",
+        "highlight": "밤 10시부터 아침 8시까지",
+    }
+    assert conclusion["weekend"] == {
+        "kind": "quiet",
+        "text": "주말은 낮 11시부터 밤 9시까지 한가해요",
+        "highlight": "낮 11시부터 밤 9시까지",
+    }
+
+
+def test_one_sentence_conclusion_has_all_with_null_highlight_and_null_groups(
+    client: Client,
+) -> None:
+    # GIVEN a station at 0.2 in every hour of the week
+    _save_full_station()
+    _save_full_charger("01")
+    _save_period()
+    _save_days([1, 2, 3, 4, 5, 6, 7], [])
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN all holds the sentence with its three keys and a null highlight, and the groups are null
+    assert body["conclusion"] == {
+        "all": {"kind": "mostly_free", "text": "거의 늘 여유 있어요", "highlight": None},
+        "weekday": None,
+        "weekend": None,
+    }
+
+
+def test_days_are_seven_rows_of_dow_kind_text_and_highlight(client: Client) -> None:
+    # GIVEN a station busy from 22h to 8h on Monday only
+    _save_full_station()
+    _save_full_charger("01")
+    _save_period()
+    _save_days([1], NIGHT)
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN days has a flat row for each day from 1 to 7, Monday's with its sentence
+    days = body["days"]
+    assert [day["dow"] for day in days] == [1, 2, 3, 4, 5, 6, 7]
+    assert all(set(day) == DAY_KEYS for day in days)
+    assert days[0] == {
+        "dow": 1,
+        "kind": "busy",
+        "text": "밤 10시부터 아침 8시까지 붐벼요",
+        "highlight": "밤 10시부터 아침 8시까지",
+    }
+    assert days[1] == {
+        "dow": 2,
+        "kind": "no_data",
+        "text": "아직 기록이 충분하지 않아요",
+        "highlight": None,
+    }
+
+
+def test_without_aggregate_rows_days_is_null_and_the_conclusion_is_no_data(
+    client: Client,
+) -> None:
+    # GIVEN a station in service with a period but no aggregate rows
+    _save_full_station()
+    _save_full_charger("01")
+    _insert_state("01", "2")
+    _save_period()
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN days is null and the conclusion says there is not enough record
+    assert body["days"] is None
+    assert body["conclusion"] == {
+        "all": {"kind": "no_data", "text": "아직 기록이 충분하지 않아요", "highlight": None},
+        "weekday": None,
+        "weekend": None,
+    }
+
+
 # --- by_speed ---
 
 
@@ -773,7 +894,7 @@ def test_by_speed_has_exactly_the_keys_fast_and_slow(client: Client) -> None:
     assert set(body["by_speed"]) == {"fast", "slow"}
 
 
-def test_speed_pattern_has_a_charger_count_and_an_occupancy_shaped_like_the_overall_one(
+def test_speed_pattern_has_a_charger_count_and_sentences_and_occupancy_shaped_like_the_overall(
     client: Client,
 ) -> None:
     # GIVEN a station with two fast chargers, a period, an overall row and a fast row
@@ -787,11 +908,15 @@ def test_speed_pattern_has_a_charger_count_and_an_occupancy_shaped_like_the_over
     # WHEN it is requested
     body = _get(client)
 
-    # THEN the fast pattern holds the fast charger count and an occupancy with the same keys,
-    # period and cell fields as the overall occupancy
+    # THEN the fast pattern holds the fast charger count, a conclusion and days shaped like the
+    # overall ones, and an occupancy with the same keys, period and cell fields as the overall one
     fast = body["by_speed"]["fast"]
-    assert set(fast) == {"charger_count", "occupancy"}
+    assert set(fast) == {"charger_count", "conclusion", "days", "occupancy"}
     assert fast["charger_count"] == 2
+    assert set(fast["conclusion"]) == set(body["conclusion"])
+    assert set(fast["conclusion"]["all"]) == SENTENCE_KEYS
+    assert len(fast["days"]) == 7
+    assert all(set(day) == DAY_KEYS for day in fast["days"])
     overall = body["occupancy"]
     assert set(fast["occupancy"]) == set(overall)
     assert set(fast["occupancy"]["period"]) == set(overall["period"])

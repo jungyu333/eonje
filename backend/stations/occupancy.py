@@ -5,7 +5,7 @@
 """
 
 from bisect import bisect_right
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -16,6 +16,9 @@ KST = ZoneInfo("Asia/Seoul")
 
 DAYS = range(1, 8)
 HOURS = range(24)
+# 평일과 주말. 공휴일은 가리지 않는다: 집계가 요일로만 나뉜다 (design.md 9장 "패턴에 더한 것")
+WEEKDAYS = range(1, 6)
+WEEKEND = range(6, 8)
 
 _RATE_DIGITS = 4
 
@@ -165,6 +168,30 @@ def day_strip(
             strip.append(to_cell(row, min_observable_weeks=min_observable_weeks).rate)
 
     return strip
+
+
+def profile(
+    rows: Iterable[Measures], *, days: Collection[int], min_observable_weeks: int
+) -> list[float | None]:
+    """요일 묶음의 시간별 점유율 24개 (0시~23시). 결론 문장이 읽는 값이다.
+
+    그 시간의 묶음에 든 칸들의 점유된 초의 합 ÷ 볼 수 있었던 초의 합이다. 점유율의 평균이 아니다:
+    충전소의 값과 정의가 같다. "부족"인 칸은 더하지 않고 (판정은 to_cell과 같다), 더할 칸이 없는
+    시간은 None이다.
+    """
+    occupied = [0] * len(HOURS)
+    observable = [0] * len(HOURS)
+    for row in rows:
+        if row.dow not in days:
+            continue
+        if row.observable_weeks < min_observable_weeks or row.observable_seconds <= 0:
+            continue
+        occupied[row.hour] += row.occupied_seconds
+        observable[row.hour] += row.observable_seconds
+    return [
+        round(occupied[hour] / observable[hour], _RATE_DIGITS) if observable[hour] > 0 else None
+        for hour in HOURS
+    ]
 
 
 def is_out_of_service(*, charger_count: int, abnormal_count: int, occupied_seconds: int) -> bool:

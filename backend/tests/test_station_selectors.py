@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -25,7 +25,7 @@ from stations.selectors import (
     station_detail,
     station_list,
 )
-from stations.sentences import Kind, Sentence
+from stations.sentences import Conclusion, Kind, Sentence
 
 STAT_ID = "ME000001"
 OTHER_STAT_ID = "ME000002"
@@ -559,6 +559,196 @@ def test_speed_cells_say_their_free_seats_out_of_the_chargers_of_that_speed() ->
     assert detail.by_speed.slow.occupancy.cells[0].free_text == "보통 7대 중 3대가 비어 있어요"
 
 
+# --- _assemble: conclusion and days (no DB, unsaved model objects) ---
+
+# The sentence rules themselves are covered by test_station_sentences.py. These tests look at which
+# rows each sentence is made from. A rate of 0.7 is 2,520 of 3,600 s and 0.2 is 720 of 3,600 s: a
+# day at 0.7 from 22h to 8h and 0.2 otherwise is busy from 22h to 8h.
+
+WEEK = range(1, 8)
+NIGHT = [22, 23, 0, 1, 2, 3, 4, 5, 6, 7]
+# High for 14 hours from 21h, so quiet from 11h to 21h
+NOT_MIDDAY = [21, 22, 23, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+NO_DATA_SENTENCE = Sentence(kind=Kind.NO_DATA, text="아직 기록이 충분하지 않아요", highlight=None)
+OUT_OF_SERVICE_CONCLUSION = Conclusion(
+    all=Sentence(
+        kind=Kind.OUT_OF_SERVICE, text="지금은 충전기가 모두 고장 상태예요", highlight=None
+    ),
+    weekday=None,
+    weekend=None,
+)
+BUSY_NIGHT = Sentence(
+    kind=Kind.BUSY, text="밤 10시부터 아침 8시까지 붐벼요", highlight="밤 10시부터 아침 8시까지"
+)
+QUIET_MIDDAY = Sentence(
+    kind=Kind.QUIET, text="낮 11시부터 밤 9시까지 한가해요", highlight="낮 11시부터 밤 9시까지"
+)
+MOSTLY_FREE = Sentence(kind=Kind.MOSTLY_FREE, text="거의 늘 여유 있어요", highlight=None)
+MOSTLY_FULL = Sentence(kind=Kind.MOSTLY_FULL, text="거의 늘 차 있어요", highlight=None)
+
+
+def _occupied(hour: int, high_hours: list[int], high: int, low: int) -> int:
+    return high if hour in high_hours else low
+
+
+def _day_rows(
+    dows: Iterable[int], high_hours: list[int], *, high: int = 2_520, low: int = 720
+) -> list[AggStationHourly]:
+    """Every hour of the days, occupied `high` of 3,600 s in high_hours and `low` otherwise."""
+    return [
+        _row(dow, hour, occupied_seconds=_occupied(hour, high_hours, high, low))
+        for dow in dows
+        for hour in range(24)
+    ]
+
+
+def _speed_day_rows(
+    speed: Charger.Speed,
+    dows: Iterable[int],
+    high_hours: list[int],
+    *,
+    high: int = 2_520,
+    low: int = 720,
+) -> list[AggStationSpeedHourly]:
+    """_day_rows for one speed."""
+    return [
+        _speed_row(speed, dow, hour, occupied_seconds=_occupied(hour, high_hours, high, low))
+        for dow in dows
+        for hour in range(24)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("period", "rows"),
+    [(None, []), (None, [_row(1, 0)]), (_period(), [])],
+    ids=["no-period-no-rows", "no-period-with-rows", "period-no-rows"],
+)
+def test_without_an_aggregate_the_conclusion_is_no_data_and_days_are_none(
+    period: AggPeriod | None, rows: list[AggStationHourly]
+) -> None:
+    # GIVEN a station in service with no period, no rows, or both missing
+    # WHEN the detail is assembled
+    detail = _assemble(_station(), [_charger("01")], [], period, rows, [], now=NOW)
+
+    # THEN the conclusion is still there and says there is not enough record, and days is None
+    assert detail.conclusion == Conclusion(all=NO_DATA_SENTENCE, weekday=None, weekend=None)
+    assert detail.days is None
+
+
+@pytest.mark.parametrize(
+    ("period", "rows"),
+    [(None, []), (_period(), _day_rows(WEEK, [], high=0, low=0))],
+    ids=["no-aggregate", "never-occupied"],
+)
+def test_out_of_service_station_has_the_out_of_service_conclusion(
+    period: AggPeriod | None, rows: list[AggStationHourly]
+) -> None:
+    # GIVEN chargers all in status 4 or 9, and no aggregate or rows that were never occupied
+    chargers = [_charger("01"), _charger("02")]
+    states = [_state("01", "4"), _state("02", "9")]
+
+    # WHEN the detail is assembled
+    detail = _assemble(_station(), chargers, states, period, rows, [], now=NOW)
+
+    # THEN the conclusion is the out_of_service one, not a pattern or no_data
+    assert detail.out_of_service is True
+    assert detail.conclusion == OUT_OF_SERVICE_CONCLUSION
+
+
+def test_days_are_seven_in_dow_order_from_1_to_7_even_with_a_single_row() -> None:
+    # GIVEN a period and one Wednesday row
+    rows = [_row(3, 14)]
+
+    # WHEN the detail is assembled
+    detail = _assemble(_station(), [], [], _period(), rows, [], now=NOW)
+
+    # THEN there is a sentence for each day from Monday (1) to Sunday (7)
+    assert detail.days is not None
+    assert [day.dow for day in detail.days] == [1, 2, 3, 4, 5, 6, 7]
+
+
+def test_weekday_sentence_comes_from_monday_to_friday_and_weekend_from_saturday_and_sunday() -> (
+    None
+):
+    # GIVEN Monday to Friday busy from 22h to 8h, and Saturday and Sunday quiet from 11h to 21h
+    rows = _day_rows(range(1, 6), NIGHT) + _day_rows([6, 7], NOT_MIDDAY)
+
+    # WHEN the detail is assembled
+    detail = _assemble(_station(), [], [], _period(), rows, [], now=NOW)
+
+    # THEN each group is said from its own days
+    assert detail.conclusion == Conclusion(
+        all=None,
+        weekday=Sentence(
+            kind=Kind.BUSY,
+            text="평일은 밤 10시부터 아침 8시까지 붐벼요",
+            highlight="밤 10시부터 아침 8시까지",
+        ),
+        weekend=Sentence(
+            kind=Kind.QUIET,
+            text="주말은 낮 11시부터 밤 9시까지 한가해요",
+            highlight="낮 11시부터 밤 9시까지",
+        ),
+    )
+
+
+def test_each_day_sentence_comes_from_that_days_rows_only() -> None:
+    # GIVEN Monday busy from 22h to 8h, Wednesday quiet from 11h to 21h, and no other day
+    rows = _day_rows([1], NIGHT) + _day_rows([3], NOT_MIDDAY)
+
+    # WHEN the detail is assembled
+    detail = _assemble(_station(), [], [], _period(), rows, [], now=NOW)
+
+    # THEN Monday and Wednesday have their own sentence and the other days have no data
+    assert detail.days is not None
+    assert [(day.dow, day.sentence) for day in detail.days] == [
+        (1, BUSY_NIGHT),
+        (2, NO_DATA_SENTENCE),
+        (3, QUIET_MIDDAY),
+        (4, NO_DATA_SENTENCE),
+        (5, NO_DATA_SENTENCE),
+        (6, NO_DATA_SENTENCE),
+        (7, NO_DATA_SENTENCE),
+    ]
+
+
+def test_speed_conclusion_and_days_come_from_the_rows_of_that_speed() -> None:
+    # GIVEN every hour at 0.1 overall, fast busy from 22h to 8h and slow at 0.7, on every day
+    rows = _day_rows(WEEK, [], low=360)
+    speed_rows = _speed_day_rows(Charger.Speed.FAST, WEEK, NIGHT) + _speed_day_rows(
+        Charger.Speed.SLOW, WEEK, [], low=2_520
+    )
+
+    # WHEN the detail is assembled
+    detail = _assemble(_station(), [], [], _period(), rows, speed_rows, now=NOW)
+
+    # THEN the station is mostly free, fast is busy at night and slow is mostly full
+    fast = detail.by_speed.fast
+    slow = detail.by_speed.slow
+    assert fast is not None
+    assert slow is not None
+    assert detail.conclusion == Conclusion(all=MOSTLY_FREE, weekday=None, weekend=None)
+    assert fast.conclusion == Conclusion(all=BUSY_NIGHT, weekday=None, weekend=None)
+    assert slow.conclusion == Conclusion(all=MOSTLY_FULL, weekday=None, weekend=None)
+    assert [(day.dow, day.sentence) for day in fast.days] == [(dow, BUSY_NIGHT) for dow in WEEK]
+    assert [(day.dow, day.sentence) for day in slow.days] == [(dow, MOSTLY_FULL) for dow in WEEK]
+
+
+def test_speed_conclusion_of_an_out_of_service_station_is_out_of_service() -> None:
+    # GIVEN a fast charger in status 4, and overall and fast rows never occupied
+    chargers = [_charger("01", speed=Charger.Speed.FAST)]
+    states = [_state("01", "4")]
+    rows = _day_rows(WEEK, [], high=0, low=0)
+    speed_rows = _speed_day_rows(Charger.Speed.FAST, WEEK, [], high=0, low=0)
+
+    # WHEN the detail is assembled
+    detail = _assemble(_station(), chargers, states, _period(), rows, speed_rows, now=NOW)
+
+    # THEN the fast conclusion is the out_of_service one too
+    assert detail.by_speed.fast is not None
+    assert detail.by_speed.fast.conclusion == OUT_OF_SERVICE_CONCLUSION
+
+
 # --- station_detail (DB) ---
 
 # The pipeline (eonje) writes charger_state and the backend only reads it, so its rows are written
@@ -617,6 +807,32 @@ def test_station_with_everything_is_read_in_six_queries(
     assert detail.occupancy is not None
     assert detail.by_speed.fast is not None
     assert detail.by_speed.slow is not None
+
+
+@pytest.mark.django_db
+def test_station_with_a_whole_week_of_rows_is_still_read_in_six_queries_with_its_sentences(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN a station with a fast charger, a period, and overall and fast rows for all 168 hours,
+    # busy from 22h to 8h
+    _save_station()
+    _save_charger("01", speed=Charger.Speed.FAST)
+    _insert_state(STAT_ID, "01", "2")
+    _period().save()
+    AggStationHourly.objects.bulk_create(_day_rows(WEEK, NIGHT))
+    AggStationSpeedHourly.objects.bulk_create(_speed_day_rows(Charger.Speed.FAST, WEEK, NIGHT))
+
+    # WHEN its detail is read
+    with django_assert_num_queries(6):
+        detail = station_detail(STAT_ID, now=NOW)
+
+    # THEN the conclusion and the days are made without another query
+    assert detail is not None
+    assert detail.conclusion == Conclusion(all=BUSY_NIGHT, weekday=None, weekend=None)
+    assert detail.days is not None
+    assert len(detail.days) == 7
+    assert detail.by_speed.fast is not None
+    assert detail.by_speed.fast.conclusion == Conclusion(all=BUSY_NIGHT, weekday=None, weekend=None)
 
 
 @pytest.mark.django_db

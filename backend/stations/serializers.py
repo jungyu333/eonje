@@ -112,10 +112,37 @@ class OccupancySerializer(_ReadOnlySerializer):
     cells = CellSerializer(many=True)
 
 
+class SentenceSerializer(_ReadOnlySerializer):
+    """문장 하나 (sentences.Sentence). kind로 갈라 쓰고 text를 그대로 보여 준다."""
+
+    kind = serializers.CharField()
+    text = serializers.CharField()
+    highlight = serializers.CharField()
+
+
+class ConclusionSerializer(_ReadOnlySerializer):
+    """결론 문장의 세 자리. all이 있으면 나머지 둘이 null이고, 없으면 둘이 있다."""
+
+    all = SentenceSerializer()
+    weekday = SentenceSerializer()
+    weekend = SentenceSerializer()
+
+
+class DaySentenceSerializer(_ReadOnlySerializer):
+    """한 요일의 문장 (sentences.DaySentence)."""
+
+    dow = serializers.IntegerField()
+    kind = serializers.CharField(source="sentence.kind")
+    text = serializers.CharField(source="sentence.text")
+    highlight = serializers.CharField(source="sentence.highlight")
+
+
 class SpeedPatternSerializer(_ReadOnlySerializer):
     """한 종류(급속 또는 완속)의 패턴. charger_count는 전체와 달리 정수 하나다."""
 
     charger_count = serializers.IntegerField()
+    conclusion = ConclusionSerializer()
+    days = DaySentenceSerializer(many=True)
     occupancy = OccupancySerializer()
 
 
@@ -151,6 +178,8 @@ class StationDetailSerializer(_ReadOnlySerializer):
     out_of_service = serializers.BooleanField()
     chargers = ChargerSerializer(many=True)
     now = SlotSerializer()
+    conclusion = ConclusionSerializer()
+    days = DaySentenceSerializer(many=True)
     occupancy = OccupancySerializer()
     by_speed = BySpeedSerializer()
 

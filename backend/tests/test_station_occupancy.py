@@ -14,6 +14,7 @@ from stations.occupancy import (
     is_out_of_service,
     level,
     levels,
+    profile,
     summarize_sessions,
     to_cell,
 )
@@ -672,3 +673,139 @@ def test_station_without_chargers_is_not_out_of_service() -> None:
 
     # THEN it is not out of service: there is nothing to show, not a dead station
     assert result is False
+
+
+# --- profile ---
+
+# The hourly values of a group of weekdays that the conclusion sentence reads (web-design.md
+# section 7 "결론 문장", rule 3): per hour, the occupied seconds summed over the group's sufficient
+# cells divided by their observable seconds summed. Not the mean of the cells' rates.
+
+WEEKDAYS = {1, 2, 3, 4, 5}
+
+
+def test_profile_has_24_values_ordered_from_hour_0_to_23_whatever_the_row_order() -> None:
+    # GIVEN Monday rows for every hour, each occupied hour + 1 of 100 seconds, shuffled
+    rows = _rows_on(1, HOURS_OF_DAY)
+    random.Random(20261222).shuffle(rows)
+    assert [row.hour for row in rows] != HOURS_OF_DAY
+
+    # WHEN the weekday profile is built
+    values = profile(rows, days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN value i is the value of hour i: (i + 1) / 100
+    assert values == [(hour + 1) / 100 for hour in HOURS_OF_DAY]
+
+
+def test_profile_value_is_summed_occupied_over_summed_observable_not_the_mean_of_rates() -> None:
+    # GIVEN 5h on Monday full for 1,000 of 1,000 s (rate 1.0) and on Tuesday empty for
+    # 3,000 s (rate 0.0)
+    rows = [
+        Row(dow=1, hour=5, occupied_seconds=1_000, observable_seconds=1_000),
+        Row(dow=2, hour=5, occupied_seconds=0, observable_seconds=3_000),
+    ]
+
+    # WHEN the weekday profile is built
+    values = profile(rows, days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN 5h is 1,000 / 4,000 = 0.25, not the mean of the rates (0.5)
+    assert values[5] == 0.25
+
+
+def test_profile_leaves_out_a_cell_observed_for_fewer_weeks_than_the_minimum() -> None:
+    # GIVEN 5h on Monday at 1,000 of 4,000 s for 4 weeks, and on Tuesday full for 3,000 s but
+    # observed for 1 week only
+    rows = [
+        Row(dow=1, hour=5, occupied_seconds=1_000, observable_seconds=4_000, observable_weeks=4),
+        Row(dow=2, hour=5, occupied_seconds=3_000, observable_seconds=3_000, observable_weeks=1),
+    ]
+
+    # WHEN the weekday profile is built with a minimum of 2 weeks
+    values = profile(rows, days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN only Monday counts: 0.25, not 4,000 / 7,000
+    assert values[5] == 0.25
+
+
+def test_profile_leaves_out_a_cell_without_observable_seconds() -> None:
+    # GIVEN 5h on Monday at 1,000 of 4,000 s, and on Tuesday 500 occupied but 0 observable seconds
+    rows = [
+        Row(dow=1, hour=5, occupied_seconds=1_000, observable_seconds=4_000),
+        Row(dow=2, hour=5, occupied_seconds=500, observable_seconds=0),
+    ]
+
+    # WHEN the weekday profile is built
+    values = profile(rows, days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN Tuesday's occupied seconds are not added: 0.25, not 1,500 / 4,000
+    assert values[5] == 0.25
+
+
+def test_profile_hour_without_a_cell_to_add_is_none() -> None:
+    # GIVEN a sufficient Monday row at 3h and an insufficient one at 4h, nothing else
+    rows = [
+        Row(dow=1, hour=3, occupied_seconds=1_800, observable_seconds=3_600),
+        Row(dow=1, hour=4, observable_weeks=1),
+    ]
+
+    # WHEN the weekday profile is built
+    values = profile(rows, days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN 3h has a value and every other hour, the insufficient 4h included, is None
+    assert values[3] == 0.5
+    assert [hour for hour, value in enumerate(values) if value is not None] == [3]
+
+
+def test_profile_without_rows_is_none_in_all_24_hours() -> None:
+    # GIVEN no rows
+    # WHEN the weekday profile is built
+    values = profile([], days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN it has 24 hours, all None
+    assert values == [None] * 24
+
+
+def test_profile_does_not_use_rows_of_days_outside_the_group() -> None:
+    # GIVEN 5h at 1,000 of 4,000 s on Monday and full on Saturday, and 6h full on Sunday only
+    rows = [
+        Row(dow=1, hour=5, occupied_seconds=1_000, observable_seconds=4_000),
+        Row(dow=6, hour=5, occupied_seconds=4_000, observable_seconds=4_000),
+        Row(dow=7, hour=6, occupied_seconds=4_000, observable_seconds=4_000),
+    ]
+
+    # WHEN the weekday profile is built
+    values = profile(rows, days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN 5h is Monday's alone and 6h, which only the weekend has, is None
+    assert values[5] == 0.25
+    assert values[6] is None
+
+
+def test_profile_of_a_single_day_uses_that_day_only() -> None:
+    # GIVEN 5h at 1,000 of 4,000 s on Monday and full on Tuesday
+    rows = [
+        Row(dow=1, hour=5, occupied_seconds=1_000, observable_seconds=4_000),
+        Row(dow=2, hour=5, occupied_seconds=4_000, observable_seconds=4_000),
+    ]
+
+    # WHEN the profile of Tuesday alone is built
+    values = profile(rows, days=[2], min_observable_weeks=MIN_WEEKS)
+
+    # THEN 5h is Tuesday's value
+    assert values[5] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("occupied", "expected"),
+    [(1_200, 0.3333), (2_400, 0.6667)],
+    ids=["one-third", "two-thirds"],
+)
+def test_profile_value_is_rounded_to_four_places(occupied: int, expected: float) -> None:
+    # GIVEN 9h on Monday occupied for one or two thirds of 3,600 s
+    rows = [Row(dow=1, hour=9, occupied_seconds=occupied, observable_seconds=3_600)]
+
+    # WHEN the weekday profile is built
+    values = profile(rows, days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN the value is rounded to four places
+    assert values[9] == expected
