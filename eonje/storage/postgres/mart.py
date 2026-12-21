@@ -15,12 +15,16 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+
+log = logging.getLogger(__name__)
 
 _STAGING_SUFFIX = "__stg"
 _FRESH_SUFFIX = "__new"
@@ -148,10 +152,16 @@ def replace_tables(
     스키마의 테이블(워터마크 등)을 쓸 수 있다. lock_timeout은 되돌리지 않는다. 트랜잭션이 끝날
     때까지 남아 뒤따르는 문장에도 걸린다. DB 오류로 끝나면 트랜잭션이 이미 깨져 있어 되돌리는
     문장을 돌릴 수 없다. 그때는 부르는 쪽의 롤백이 두 값을 모두 원래대로 돌린다.
+
+    끝나면 걸린 시간을 셋으로 나눠 로그에 남긴다: 행 수를 센 시간, 바꿔 끼울 테이블의 잠금을
+    기다린 시간, 그 나머지(잠근 채 비교하고 바꾸고 넣은 시간). 조회는 세는 동안에만 영향이
+    없다. 잠금을 기다리는 동안에도 새 조회는 그 뒤에 줄을 선다. 커밋은 부르는 쪽이 하므로
+    여기에 들어 있지 않다 (design.md 6장 "큰 테이블의 교체").
     """
     if not tables:
         raise ValueError("tables is empty")
 
+    started = time.monotonic()
     caller_path = _caller_path(session)
     _set_search_path(session, schema)
     rows: dict[str, int] = {}
@@ -161,6 +171,7 @@ def replace_tables(
         if rows[table.name] == 0:
             _set_search_path(session, caller_path)
             raise EmptyStagingError(f"{source} is empty: {table.name} is left unchanged")
+    counted = time.monotonic()
 
     # 트랜잭션이 끝나면 원래 값으로 돌아간다 (is_local = true)
     timeout_ms = int(lock_timeout.total_seconds() * 1000)
@@ -169,9 +180,10 @@ def replace_tables(
     )
     # 바꿔 끼울 테이블을 먼저 잠근다. 그 잠금은 오래 걸리는 조회 뒤에서 lock_timeout까지 기다릴
     # 수 있다. 작은 테이블을 먼저 비우면 그동안 그 테이블의 조회까지 함께 막힌다
+    waited = 0.0
     for table in tables:
         if table.swap:
-            _swap(session, table)
+            waited += _swap(session, table)
     cleared = [t for t in tables if not t.swap]
     if cleared:
         session.execute(text(_clear_sql(cleared)))
@@ -184,10 +196,17 @@ def replace_tables(
     for table in cleared:
         session.execute(text(f"DROP TABLE {table.staging}"))
     _set_search_path(session, caller_path)
+    finished = time.monotonic()
+    log.info(
+        "mart replace: counted in %.1f s, waited %.1f s for locks, worked %.1f s under them",
+        counted - started,
+        waited,
+        finished - counted - waited,
+    )
     return rows
 
 
-def _swap(session: Session, table: MartTable) -> None:
+def _swap(session: Session, table: MartTable) -> float:
     """새 테이블에 대상의 이름을 주고 옛 테이블을 지운다. 딸린 이름도 원래대로 되돌린다.
 
     LIKE로 베낀 테이블은 인덱스와 시퀀스의 이름이 새로 지어져 있다 (체크 제약의 이름은 그대로
@@ -197,8 +216,11 @@ def _swap(session: Session, table: MartTable) -> None:
     바꾸기 전에 대상을 잠그고 새 테이블과 구조를 비교한다: 컬럼, 체크 제약, 인덱스. 새 테이블을
     만든 뒤에 대상이 바뀌었으면 (그 사이에 마이그레이션이 돌았다) MartShapeError를 낸다. 잠근
     뒤에 읽어야 비교와 교체 사이에 대상이 다시 바뀌지 않는다. 잠금에도 lock_timeout이 걸린다.
+    잠금을 기다린 시간(초)을 돌려준다.
     """
+    lock_started = time.monotonic()
     session.execute(text(f"LOCK TABLE {table.name} IN ACCESS EXCLUSIVE MODE"))
+    waited = time.monotonic() - lock_started
     want_indexes = _indexes(session, table.name)
     want_sequences = _sequences(session, table.name)
     if _shape(session, table.fresh) != _shape(session, table.name):
@@ -236,6 +258,7 @@ def _swap(session: Session, table: MartTable) -> None:
         raise MartShapeError(f"index or constraint names of {table.name} changed in the swap")
     if _sequences(session, table.name) != want_sequences:
         raise MartShapeError(f"sequence names of {table.name} changed in the swap")
+    return waited
 
 
 def _indexes(session: Session, table: str) -> dict[str, tuple[str, str | None]]:

@@ -10,6 +10,8 @@ rolled-back `connection` fixture) because the lock tests need a second Postgres 
 lock them; the fixtures drop them after each test.
 """
 
+import logging
+import re
 import time
 from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -59,6 +61,25 @@ AGG_PLAIN_INDEX = "agg_hourly_hour_idx"
 # What a migration adds to the swapped target between prepare and replace
 ADDED_COLUMN = "region"
 ADDED_CHECK = "agg_hourly_seconds_nonnegative"
+# What gets attached to the fresh table between prepare and replace: a sequence owned by a column
+# that owns none on the target
+EXTRA_SEQUENCE = "agg_hourly_extra_seq"
+EXTRA_SEQUENCE_COLUMN = "occupied_seconds"
+
+MART_LOGGER = replace_tables.__module__
+# The line a finished replace logs, and the three times in it (seconds, one decimal)
+TIMING_PREFIX = "mart replace:"
+TIMING_SECONDS = re.compile(
+    r"counted in (?P<counted>-?\d+\.\d+) s.*"
+    r"waited (?P<waited>-?\d+\.\d+) s.*"
+    r"worked (?P<worked>-?\d+\.\d+) s"
+)
+# How long the other session keeps its lock once the replace waits for it; well inside
+# WAITING_LOCK_TIMEOUT, so the replace gets the lock instead of giving up
+HELD_LOCK = timedelta(seconds=1)
+# The logged wait may differ from the hold the test measures by the polling that sees the replace
+# waiting, the round trip of the release and the line's rounding to one decimal
+WAIT_TOLERANCE_SECONDS = 0.25
 
 
 @pytest.fixture
@@ -332,6 +353,26 @@ def _collation(engine: Engine, name: str, column: str) -> str | None:
             {"t": name, "c": column},
         )
         return found.scalar_one()
+
+
+def _timing_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    """Every timing line of a replace that the test has logged so far."""
+    return [r for r in caplog.records if r.getMessage().startswith(TIMING_PREFIX)]
+
+
+def _seconds(record: logging.LogRecord) -> dict[str, float]:
+    """The counted, waited and worked seconds of a timing line."""
+    found = TIMING_SECONDS.search(record.getMessage())
+    assert found is not None, record.getMessage()
+    return {name: float(value) for name, value in found.groupdict().items()}
+
+
+def _the_timing(caplog: pytest.LogCaptureFixture) -> dict[str, float]:
+    """The seconds of the one timing line logged at INFO; fails on none or more than one."""
+    records = _timing_records(caplog)
+    assert len(records) == 1, [r.getMessage() for r in records]
+    assert records[0].levelno == logging.INFO
+    return _seconds(records[0])
 
 
 @pytest.mark.usefixtures("tables")
@@ -1029,6 +1070,35 @@ def test_a_column_collation_changed_on_the_target_after_prepare_raises_and_leave
     assert _collation(engine, AGG.name, ADDED_COLUMN) == "C"
 
 
+@pytest.mark.usefixtures("agg")
+def test_a_sequence_attached_to_a_fresh_table_column_after_prepare_raises_and_leaves_the_target(
+    engine: Engine, schema: str
+) -> None:
+    # GIVEN a prepared fresh table
+    _stage(engine, AGG, NEW_AGG)
+    _prepare_and_commit(engine, schema, [AGG])
+    before = _shape(engine, AGG.name)
+    # AND a sequence attached afterwards to one of its columns that owns none, which changes
+    # neither its columns nor its indexes, so that only the sequence comparison can see it
+    with engine.begin() as conn:
+        conn.execute(
+            text(f"CREATE SEQUENCE {EXTRA_SEQUENCE} OWNED BY {AGG.fresh}.{EXTRA_SEQUENCE_COLUMN}")
+        )
+    assert _columns(engine, AGG.fresh) == _columns(engine, AGG.name)
+    target_owners = {sequence[0] for sequence in before["sequences"]}
+    fresh_owners = {sequence[0] for sequence in _shape(engine, AGG.fresh)["sequences"]}
+    assert fresh_owners == target_owners | {EXTRA_SEQUENCE_COLUMN}
+
+    # WHEN the table is replaced
+    # THEN MartShapeError is raised
+    with Session(engine) as session, pytest.raises(MartShapeError):
+        replace_tables(session, [AGG], schema=schema, lock_timeout=LOCK_TIMEOUT)
+
+    # AND the target still holds its old rows, indexes, constraints and sequences
+    assert _content(engine, AGG) == OLD_AGG
+    assert _shape(engine, AGG.name) == before
+
+
 # A target with a dropped column
 
 
@@ -1218,3 +1288,111 @@ def test_the_next_prepare_drops_the_fresh_table_left_by_a_failed_swap_and_builds
     assert _rows(engine, AGG.fresh, AGG.columns) == OTHER_AGG
     # AND it has the target's current columns, the added one included
     assert _columns(engine, AGG.fresh) == _columns(engine, AGG.name)
+
+
+# The timing line of a replace
+
+
+@pytest.mark.usefixtures("agg")
+def test_a_swap_logs_one_info_line_with_the_seconds_counted_waited_and_worked(
+    engine: Engine, schema: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # GIVEN a swapped target with a prepared fresh table
+    _stage(engine, AGG, NEW_AGG)
+    _prepare_and_commit(engine, schema, [AGG])
+    caplog.set_level(logging.INFO, logger=MART_LOGGER)
+
+    # WHEN the table is replaced and committed
+    _replace_and_commit(engine, schema, [AGG])
+
+    # THEN exactly one timing line is logged, at INFO
+    records = _timing_records(caplog)
+    assert len(records) == 1, [r.getMessage() for r in records]
+    assert records[0].levelno == logging.INFO
+    # AND none of its three times is negative
+    seconds = _seconds(records[0])
+    assert min(seconds.values()) >= 0, seconds
+
+
+@pytest.mark.usefixtures("tables")
+def test_replacing_only_cleared_tables_logs_one_timing_line_with_no_lock_wait(
+    engine: Engine, schema: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # GIVEN two cleared targets with filled staging tables, and no swapped table
+    _stage(engine, STATION, NEW_STATIONS)
+    _stage(engine, CHARGER, NEW_CHARGERS)
+    caplog.set_level(logging.INFO, logger=MART_LOGGER)
+
+    # WHEN both are replaced in one call
+    _replace_and_commit(engine, schema, [STATION, CHARGER])
+
+    # THEN one timing line is logged, and its wait for swap locks is 0.0
+    assert _the_timing(caplog)["waited"] == 0.0
+
+
+@pytest.mark.usefixtures("agg")
+def test_the_logged_lock_wait_is_how_long_another_session_held_the_swapped_target(
+    engine: Engine, schema: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # GIVEN a prepared fresh table
+    _stage(engine, AGG, NEW_AGG)
+    _prepare_and_commit(engine, schema, [AGG])
+    caplog.set_level(logging.INFO, logger=MART_LOGGER)
+    other = _other_engine(engine, schema)
+    try:
+        with other.connect() as holder:
+            # AND another Postgres session holding a read lock on the target, as a long query
+            # would
+            holder.execute(text(f"LOCK TABLE {AGG.name} IN ACCESS SHARE MODE"))
+
+            # WHEN the table is replaced in another thread
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                replacing = pool.submit(_replace_waiting, engine, schema, [AGG])
+                # AND the other session lets go of its lock HELD_LOCK after the replace starts
+                # waiting for it
+                _wait_until_a_session_waits_for(engine, AGG.name, replacing)
+                waiting_since = time.monotonic()
+                time.sleep(HELD_LOCK.total_seconds())
+                holder.rollback()
+                held = time.monotonic() - waiting_since
+                replacing.result()
+    finally:
+        other.dispose()
+
+    # THEN the logged wait for locks is the time the other session held the lock
+    waited = _the_timing(caplog)["waited"]
+    assert waited == pytest.approx(held, abs=WAIT_TOLERANCE_SECONDS)
+
+
+@pytest.mark.usefixtures("tables")
+def test_an_empty_staging_error_logs_no_timing_line(
+    engine: Engine, schema: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # GIVEN an empty station staging table
+    caplog.set_level(logging.INFO, logger=MART_LOGGER)
+
+    # WHEN the replace fails on it
+    with Session(engine) as session, pytest.raises(EmptyStagingError):
+        replace_tables(session, [STATION], schema=schema, lock_timeout=LOCK_TIMEOUT)
+
+    # THEN no timing line is logged
+    assert _timing_records(caplog) == []
+
+
+@pytest.mark.usefixtures("agg")
+def test_a_shape_error_logs_no_timing_line(
+    engine: Engine, schema: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # GIVEN a prepared fresh table
+    _stage(engine, AGG, NEW_AGG)
+    _prepare_and_commit(engine, schema, [AGG])
+    # AND a column added to the target afterwards, which the fresh table does not have
+    _alter_target(engine, f"ADD COLUMN {ADDED_COLUMN} text")
+    caplog.set_level(logging.INFO, logger=MART_LOGGER)
+
+    # WHEN the replace fails on the changed shape
+    with Session(engine) as session, pytest.raises(MartShapeError):
+        replace_tables(session, [AGG], schema=schema, lock_timeout=LOCK_TIMEOUT)
+
+    # THEN no timing line is logged
+    assert _timing_records(caplog) == []
