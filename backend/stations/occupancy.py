@@ -4,6 +4,7 @@
 점유율과 "부족" 판정은 여기서 한다 (design.md 6장, 9장 "조회 API의 규칙").
 """
 
+from bisect import bisect_right
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,6 +18,11 @@ DAYS = range(1, 8)
 HOURS = range(24)
 
 _RATE_DIGITS = 4
+
+# 단계를 가르는 점유율. 넷이 다섯 단계를 만든다: 10% 미만이 1이고 80% 이상이 5다.
+# 설정이 아니라 설계다. 바꾸면 화면의 색이 뜻하는 것이 바뀐다
+# (web-design.md 7장 "데이터 그림의 규칙")
+LEVEL_BOUNDS = (0.1, 0.3, 0.6, 0.8)
 
 
 class Measures(Protocol):
@@ -56,13 +62,14 @@ class Slot:
 class Cell:
     """응답의 칸 하나.
 
-    insufficient이면 rate는 None이다: 믿을 수 없는 값은 내보내지 않는다 (FR-11).
+    insufficient이면 rate와 level은 None이다: 믿을 수 없는 값은 내보내지 않는다 (FR-11).
     session_count는 그 시간에 시작한 세션의 수다. 점유된 시간이 있어도 0일 수 있다.
     """
 
     dow: int
     hour: int
     rate: float | None
+    level: int | None
     insufficient: bool
     observable_weeks: int
     session_count: int
@@ -85,6 +92,21 @@ def current_slot(now: datetime) -> Slot:
     return Slot(dow=local.isoweekday(), hour=local.hour)
 
 
+def level(rate: float | None) -> int | None:
+    """점유율이 속한 단계 1~5. 기준값과 같은 점유율은 위 단계다. None은 None이다.
+
+    응답에 나가는 반올림한 점유율로 가른다: 받은 쪽이 rate로 다시 갈라도 같은 단계가 나온다.
+    """
+    if rate is None:
+        return None
+    return bisect_right(LEVEL_BOUNDS, rate) + 1
+
+
+def levels(rates: Iterable[float | None]) -> list[int | None]:
+    """점유율들의 단계. 순서와 개수가 받은 것과 같다. 하루 띠의 단계다."""
+    return [level(rate) for rate in rates]
+
+
 def to_cell(row: Measures, *, min_observable_weeks: int) -> Cell:
     """집계 행 하나를 칸으로 바꾼다.
 
@@ -99,6 +121,7 @@ def to_cell(row: Measures, *, min_observable_weeks: int) -> Cell:
         dow=row.dow,
         hour=row.hour,
         rate=rate,
+        level=level(rate),
         insufficient=insufficient,
         observable_weeks=row.observable_weeks,
         session_count=row.session_count,
@@ -165,6 +188,7 @@ def _unseen(dow: int, hour: int) -> Cell:
         dow=dow,
         hour=hour,
         rate=None,
+        level=None,
         insufficient=True,
         observable_weeks=0,
         session_count=0,

@@ -11,6 +11,8 @@ from stations.occupancy import (
     current_slot,
     day_strip,
     grid,
+    level,
+    levels,
     summarize_sessions,
     to_cell,
 )
@@ -46,6 +48,7 @@ def _cell(
         dow=1,
         hour=hour,
         rate=None if insufficient else 0.5,
+        level=None if insufficient else 3,
         insufficient=insufficient,
         observable_weeks=1 if insufficient else 4,
         session_count=session_count,
@@ -107,6 +110,91 @@ def test_naive_datetime_is_rejected() -> None:
     # THEN it is rejected
     with pytest.raises(ValueError):
         current_slot(now)
+
+
+# --- level, levels ---
+
+
+@pytest.mark.parametrize("rate", [0.0, 0.0999], ids=["zero", "just-under-0.1"])
+def test_rate_below_ten_percent_is_level_1(rate: float) -> None:
+    # GIVEN a rate below 0.1
+    # WHEN its level is taken
+    result = level(rate)
+
+    # THEN it is level 1
+    assert result == 1
+
+
+@pytest.mark.parametrize(
+    ("rate", "expected"),
+    [
+        (0.1, 2),
+        (0.2999, 2),
+        (0.3, 3),
+        (0.5999, 3),
+        (0.6, 4),
+        (0.7999, 4),
+        (0.8, 5),
+        (1.0, 5),
+    ],
+    ids=[
+        "0.1-is-2",
+        "0.2999-is-2",
+        "0.3-is-3",
+        "0.5999-is-3",
+        "0.6-is-4",
+        "0.7999-is-4",
+        "0.8-is-5",
+        "1.0-is-5",
+    ],
+)
+def test_rate_on_a_bound_is_the_upper_level_and_just_under_it_the_lower(
+    rate: float, expected: int
+) -> None:
+    # GIVEN a rate on a bound (0.1, 0.3, 0.6, 0.8), just under the next one, or 1.0
+    # WHEN its level is taken
+    result = level(rate)
+
+    # THEN a bound belongs to the level above it
+    assert result == expected
+
+
+def test_rate_above_one_is_level_5() -> None:
+    # GIVEN a rate above 1
+    # WHEN its level is taken
+    result = level(1.5)
+
+    # THEN it is still the top level
+    assert result == 5
+
+
+def test_level_of_none_is_none() -> None:
+    # GIVEN no rate
+    # WHEN its level is taken
+    result = level(None)
+
+    # THEN there is no level
+    assert result is None
+
+
+def test_levels_keep_the_count_the_order_and_the_places_of_none() -> None:
+    # GIVEN rates of five bands mixed with None
+    rates = [0.9, None, 0.05, 0.45, None, 0.2, 0.65]
+
+    # WHEN their levels are taken
+    result = levels(rates)
+
+    # THEN there is one level per rate, in the same order, with None where the rate was None
+    assert result == [5, None, 1, 3, None, 2, 4]
+
+
+def test_levels_of_no_rates_are_empty() -> None:
+    # GIVEN no rates
+    # WHEN their levels are taken
+    result = levels([])
+
+    # THEN there are no levels
+    assert result == []
 
 
 # --- to_cell ---
@@ -195,6 +283,48 @@ def test_insufficient_cell_still_gives_observable_weeks_and_session_count() -> N
     assert cell.session_count == 5
 
 
+def test_sufficient_cell_has_the_level_of_its_rate() -> None:
+    # GIVEN a row occupied 2,700 of 3,600 observable seconds over enough weeks (rate 0.75)
+    row = Row(occupied_seconds=2_700, observable_seconds=3_600, observable_weeks=4)
+
+    # WHEN it becomes a cell
+    cell = to_cell(row, min_observable_weeks=MIN_WEEKS)
+
+    # THEN its level is 4, the band from 0.6 to under 0.8
+    assert cell.rate == 0.75
+    assert cell.level == 4
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        Row(occupied_seconds=2_700, observable_seconds=3_600, observable_weeks=MIN_WEEKS - 1),
+        Row(occupied_seconds=0, observable_seconds=0, observable_weeks=4),
+    ],
+    ids=["too-few-weeks", "no-observable-seconds"],
+)
+def test_insufficient_cell_has_no_level(row: Row) -> None:
+    # GIVEN a row that is insufficient
+    # WHEN it becomes a cell
+    cell = to_cell(row, min_observable_weeks=MIN_WEEKS)
+
+    # THEN it has no level
+    assert cell.insufficient is True
+    assert cell.level is None
+
+
+def test_rate_rounded_up_to_a_bound_is_in_the_upper_level() -> None:
+    # GIVEN a row occupied 9,996 of 100,000 seconds: 0.09996, which rounds to 0.1
+    row = Row(occupied_seconds=9_996, observable_seconds=100_000, observable_weeks=4)
+
+    # WHEN it becomes a cell
+    cell = to_cell(row, min_observable_weeks=MIN_WEEKS)
+
+    # THEN the level follows the rounded rate 0.1: level 2, not 1
+    assert cell.rate == 0.1
+    assert cell.level == 2
+
+
 # --- grid ---
 
 
@@ -246,12 +376,26 @@ def test_slot_without_a_row_is_an_insufficient_empty_cell() -> None:
             dow=2,
             hour=8,
             rate=None,
+            level=None,
             insufficient=True,
             observable_weeks=0,
             session_count=0,
             avg_session_seconds=None,
         )
     ]
+
+
+def test_slot_without_a_row_has_no_level_while_slots_with_rows_have_one() -> None:
+    # GIVEN rows (rate 6,000 / 14,400 = 0.4167) for every slot except Friday 17h
+    rows = [Row(dow=dow, hour=hour) for dow, hour in WEEK_ORDER if (dow, hour) != (5, 17)]
+
+    # WHEN the grid is built
+    cells = grid(rows, min_observable_weeks=MIN_WEEKS)
+
+    # THEN Friday 17h has no level and every other cell is level 3
+    by_slot = {(cell.dow, cell.hour): cell.level for cell in cells}
+    assert by_slot.pop((5, 17)) is None
+    assert set(by_slot.values()) == {3}
 
 
 def test_grid_without_rows_is_insufficient_in_all_168_cells() -> None:

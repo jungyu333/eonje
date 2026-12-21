@@ -95,6 +95,7 @@ class CellSerializer(_ReadOnlySerializer):
     dow = serializers.IntegerField()
     hour = serializers.IntegerField()
     rate = serializers.FloatField()
+    level = serializers.IntegerField()
     insufficient = serializers.BooleanField()
     observable_weeks = serializers.IntegerField()
     session_count = serializers.IntegerField()
@@ -145,6 +146,7 @@ class DayOccupancySerializer(_ReadOnlySerializer):
     """목록 한 줄의 점유. 집계가 없는 충전소는 객체가 아니라 null이다."""
 
     today = serializers.ListField(child=serializers.FloatField(allow_null=True))
+    today_levels = serializers.ListField(child=serializers.IntegerField(allow_null=True))
 
     def get_attribute(self, instance: Any) -> Any:
         # DRF는 여기서 None을 받으면 필드를 null로 내보낸다. today만 null인 객체가 되지 않게 한다

@@ -89,13 +89,17 @@ class StationDetail:
 
 @dataclass(frozen=True, slots=True)
 class StationRow:
-    """목록의 한 줄. today는 오늘 요일의 0시~23시 점유율 24개이고, 집계가 없는 충전소는 None이다."""
+    """목록의 한 줄. today는 오늘 요일의 0시~23시 점유율 24개이고 today_levels는 그 단계다.
+
+    집계가 없는 충전소는 둘 다 None이다.
+    """
 
     station: Station
     facility_label: str | None
     restricted: bool | None
     charger_count: ChargerCount
     today: list[float | None] | None
+    today_levels: list[int | None] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -344,6 +348,7 @@ def _station_row(
             slow=chargers_by_speed.get(Charger.Speed.SLOW, 0),
         ),
         today=today,
+        today_levels=None if today is None else occupancy.levels(today),
     )
 
 

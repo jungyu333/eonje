@@ -47,6 +47,7 @@ CELL_KEYS = {
     "dow",
     "hour",
     "rate",
+    "level",
     "insufficient",
     "observable_weeks",
     "session_count",
@@ -546,6 +547,26 @@ def test_cell_with_too_few_observable_weeks_is_insufficient_with_a_null_rate(
     assert cell["insufficient"] is True
     assert cell["rate"] is None
     assert cell["observable_weeks"] == 1
+
+
+def test_every_cell_has_a_level_that_is_null_exactly_where_the_rate_is_null(
+    client: Client,
+) -> None:
+    # GIVEN a period needing 2 weeks, a Monday 0h row at 0.5 over 4 weeks and 1h over 1 week
+    _save_full_station()
+    _save_period(min_observable_weeks=2)
+    _save_row(1, 0, occupied_seconds=1800, observable_seconds=3600, observable_weeks=4)
+    _save_row(1, 1, occupied_seconds=1800, observable_seconds=3600, observable_weeks=1)
+
+    # WHEN the station is requested
+    body = _get(client)
+
+    # THEN 0h is level 3, 1h and the cells without rows have a null level, like their rate
+    cells = body["occupancy"]["cells"]
+    assert all("level" in cell for cell in cells)
+    assert (cells[0]["rate"], cells[0]["level"]) == (0.5, 3)
+    assert (cells[1]["rate"], cells[1]["level"]) == (None, None)
+    assert all((cell["rate"] is None) == (cell["level"] is None) for cell in cells)
 
 
 def test_cell_with_no_sessions_has_a_null_average_session_length(client: Client) -> None:

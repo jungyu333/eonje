@@ -192,7 +192,7 @@ def test_nested_objects_have_exactly_their_response_fields(client: Client) -> No
     # THEN every nested object has exactly its fields
     row = body["results"][0]
     assert set(row["charger_count"]) == {"total", "fast", "slow"}
-    assert set(row["occupancy"]) == {"today"}
+    assert set(row["occupancy"]) == {"today", "today_levels"}
     assert set(body["now"]) == {"dow", "hour"}
     assert set(body["period"]) == PERIOD_KEYS
 
@@ -324,6 +324,37 @@ def test_hour_with_too_few_observable_weeks_is_null_in_today(client: Client) -> 
     today = body["results"][0]["occupancy"]["today"]
     assert today[4] is None
     assert today[5] == 0.5
+
+
+def test_hour_with_too_few_observable_weeks_is_null_in_today_levels(client: Client) -> None:
+    # GIVEN a period needing 2 weeks, a row today at 4h observable for 1 week, and one at 5h for 4
+    _save_full_station()
+    _save_period(min_observable_weeks=2)
+    _save_row("ME000001", NOW_DOW, 4, observable_weeks=1)
+    _save_row("ME000001", NOW_DOW, 5, observable_weeks=4)
+
+    # WHEN the list is requested
+    body = _get(client)
+
+    # THEN today_levels has 24 values: 4h is null and 5h is the level of 0.5, which is 3
+    today_levels = body["results"][0]["occupancy"]["today_levels"]
+    assert len(today_levels) == 24
+    assert today_levels[4] is None
+    assert today_levels[5] == 3
+
+
+def test_station_without_aggregate_rows_has_null_occupancy_not_an_object_of_nulls(
+    client: Client,
+) -> None:
+    # GIVEN a period and a station with no aggregate rows
+    _save_full_station()
+    _save_period()
+
+    # WHEN the list is requested
+    body = _get(client)
+
+    # THEN its occupancy is null itself, not an object holding null today and today_levels
+    assert body["results"][0]["occupancy"] is None
 
 
 def test_station_without_aggregate_rows_has_null_occupancy_and_stays_listed(

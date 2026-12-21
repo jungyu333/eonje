@@ -557,6 +557,35 @@ def test_row_without_aggregate_rows_has_no_today_even_with_a_period() -> None:
     assert row.today is None
 
 
+def test_row_today_levels_are_24_levels_of_the_today_rates() -> None:
+    # GIVEN Tuesday rows at 0h-4h in each band and a 5h row observable for too few weeks
+    rows = [
+        _row(2, 0, occupied_seconds=180, observable_seconds=3600),
+        _row(2, 1, occupied_seconds=900, observable_seconds=3600),
+        _row(2, 2, occupied_seconds=1800, observable_seconds=3600),
+        _row(2, 3, occupied_seconds=2520, observable_seconds=3600),
+        _row(2, 4, occupied_seconds=3240, observable_seconds=3600),
+        _row(2, 5, occupied_seconds=1800, observable_seconds=3600, observable_weeks=1),
+    ]
+
+    # WHEN the row of Tuesday is assembled with a period needing 2 weeks
+    row = _station_row(_station(), {}, rows, _period(min_observable_weeks=2), dow=2)
+
+    # THEN today holds the rates and today_levels their levels, hour by hour, 24 each
+    assert row.today == [0.05, 0.25, 0.5, 0.7, 0.9] + [None] * 19
+    assert row.today_levels == [1, 2, 3, 4, 5] + [None] * 19
+
+
+def test_row_without_aggregate_rows_has_neither_today_nor_today_levels() -> None:
+    # GIVEN an aggregation period but no rows for this station
+    # WHEN the row is assembled
+    row = _station_row(_station(), {}, [], _period(), dow=2)
+
+    # THEN both the day strip and its levels are None
+    assert row.today is None
+    assert row.today_levels is None
+
+
 @pytest.mark.parametrize(
     ("limit_yn", "expected"),
     [("Y", True), ("N", False), (None, None)],
