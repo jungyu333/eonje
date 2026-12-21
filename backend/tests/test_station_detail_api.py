@@ -38,6 +38,8 @@ TOP_KEYS = {
     "note",
     "charger_count",
     "output_kw",
+    "abnormal_count",
+    "out_of_service",
     "chargers",
     "now",
     "occupancy",
@@ -226,7 +228,7 @@ def test_existing_station_answers_200_with_json(client: Client) -> None:
     assert response["Content-Type"] == "application/json"
 
 
-def test_top_level_keys_are_exactly_the_21_response_fields(client: Client) -> None:
+def test_top_level_keys_are_exactly_the_23_response_fields(client: Client) -> None:
     # GIVEN a station with everything
     _save_everything()
 
@@ -389,6 +391,8 @@ def test_empty_columns_are_null_and_keep_their_keys(client: Client) -> None:
     assert body["facility"] == {"code": None, "label": None, "detail_code": None}
     assert body["operator"] == {"id": None, "name": None, "phone": None}
     assert body["output_kw"] == {"min": None, "max": None}
+    assert body["abnormal_count"] == 0
+    assert body["out_of_service"] is False
     assert body["chargers"] == [
         {
             "id": "01",
@@ -598,6 +602,41 @@ def test_now_is_a_day_from_1_to_7_and_an_hour_from_0_to_23(client: Client) -> No
 
 
 # --- chargers ---
+
+
+def test_detail_gives_abnormal_count_as_an_integer_and_out_of_service_as_a_boolean(
+    client: Client,
+) -> None:
+    # GIVEN a station with everything whose chargers are in status 5 and 3
+    _save_everything()
+    _save_full_charger("02")
+    _insert_state("02", "5")
+
+    # WHEN the station is requested
+    body = _get(client)
+
+    # THEN one charger is abnormal and the station is in service, as JSON number and boolean
+    assert type(body["abnormal_count"]) is int
+    assert body["abnormal_count"] == 1
+    assert body["out_of_service"] is False
+
+
+def test_station_without_aggregate_rows_still_gives_both_abnormal_fields(
+    client: Client,
+) -> None:
+    # GIVEN a period and a station with no aggregate rows whose only charger is in status 1
+    _save_full_station()
+    _save_full_charger("01")
+    _insert_state("01", "1")
+    _save_period()
+
+    # WHEN the station is requested
+    body = _get(client)
+
+    # THEN occupancy is null but the two fields are not: the station is out of service
+    assert body["occupancy"] is None
+    assert body["abnormal_count"] == 1
+    assert body["out_of_service"] is True
 
 
 def test_charger_never_observed_has_a_null_status(client: Client) -> None:

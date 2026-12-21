@@ -167,6 +167,16 @@ def day_strip(
     return strip
 
 
+def is_out_of_service(*, charger_count: int, abnormal_count: int, occupied_seconds: int) -> bool:
+    """죽은 충전소인가: 충전기가 모두 비정상이고 집계 기간 안에 찬 시간이 없다.
+
+    모두 비정상이어도 기간 안에 쓰인 곳은 아니다: 패턴을 그대로 보여 준다. 집계가 없는 곳은
+    찬 시간이 0이다. 충전기가 없는 충전소는 죽은 것이 아니라 보여 줄 것이 없는 것이다
+    (design.md 9장 "패턴에 더한 것").
+    """
+    return charger_count > 0 and abnormal_count == charger_count and occupied_seconds == 0
+
+
 def summarize_sessions(cells: Sequence[Cell]) -> SessionSummary:
     """칸의 세션 수를 더하고, 칸의 평균 길이를 세션 수로 가중해 평균한다.
 

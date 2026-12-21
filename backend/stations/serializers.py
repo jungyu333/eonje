@@ -130,6 +130,8 @@ class StationDetailSerializer(_ReadOnlySerializer):
     note = serializers.CharField(source="station.note")
     charger_count = ChargerCountSerializer()
     output_kw = OutputRangeSerializer()
+    abnormal_count = serializers.IntegerField()
+    out_of_service = serializers.BooleanField()
     chargers = ChargerSerializer(many=True)
     now = SlotSerializer()
     occupancy = OccupancySerializer()
@@ -165,6 +167,8 @@ class StationRowSerializer(_ReadOnlySerializer):
     facility = StationRowFacilitySerializer(source="*")
     restricted = serializers.BooleanField()
     charger_count = ChargerCountSerializer()
+    abnormal_count = serializers.IntegerField()
+    out_of_service = serializers.BooleanField()
     occupancy = DayOccupancySerializer(source="*")
 
 

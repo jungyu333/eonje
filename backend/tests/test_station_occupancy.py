@@ -11,6 +11,7 @@ from stations.occupancy import (
     current_slot,
     day_strip,
     grid,
+    is_out_of_service,
     level,
     levels,
     summarize_sessions,
@@ -632,3 +633,42 @@ def test_summary_counts_sessions_of_insufficient_cells() -> None:
 
     # THEN the insufficient cell's sessions count: 4 sessions averaging 600 s
     assert summary == SessionSummary(session_count=4, avg_session_seconds=600)
+
+
+# --- is_out_of_service ---
+
+
+def test_all_chargers_abnormal_and_zero_occupied_seconds_is_out_of_service() -> None:
+    # GIVEN 3 chargers, all 3 abnormal, and no occupied time in the period
+    # WHEN the station is judged
+    result = is_out_of_service(charger_count=3, abnormal_count=3, occupied_seconds=0)
+
+    # THEN it is out of service
+    assert result is True
+
+
+def test_all_chargers_abnormal_but_one_occupied_second_is_not_out_of_service() -> None:
+    # GIVEN 3 chargers, all 3 abnormal, and 1 s of occupied time in the period
+    # WHEN the station is judged
+    result = is_out_of_service(charger_count=3, abnormal_count=3, occupied_seconds=1)
+
+    # THEN it is still in service
+    assert result is False
+
+
+def test_one_charger_short_of_all_abnormal_is_not_out_of_service() -> None:
+    # GIVEN 3 chargers of which 2 are abnormal, and no occupied time
+    # WHEN the station is judged
+    result = is_out_of_service(charger_count=3, abnormal_count=2, occupied_seconds=0)
+
+    # THEN it is in service
+    assert result is False
+
+
+def test_station_without_chargers_is_not_out_of_service() -> None:
+    # GIVEN no chargers, so no abnormal one, and no occupied time
+    # WHEN the station is judged
+    result = is_out_of_service(charger_count=0, abnormal_count=0, occupied_seconds=0)
+
+    # THEN it is not out of service: there is nothing to show, not a dead station
+    assert result is False

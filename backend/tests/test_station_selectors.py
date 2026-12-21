@@ -522,7 +522,9 @@ def test_counts_by_speed_give_total_fast_and_slow() -> None:
     }
 
     # WHEN the row is assembled
-    row = _station_row(_station(), chargers_by_speed, [], None, dow=2)
+    row = _station_row(
+        _station(), chargers_by_speed, [], None, dow=2, abnormal_count=0, occupied_seconds=0
+    )
 
     # THEN the unknown one counts only in the total
     assert row.charger_count == ChargerCount(total=6, fast=2, slow=3)
@@ -531,7 +533,7 @@ def test_counts_by_speed_give_total_fast_and_slow() -> None:
 def test_empty_counts_give_all_zero() -> None:
     # GIVEN no charger counts
     # WHEN the row is assembled
-    row = _station_row(_station(), {}, [], _period(), dow=2)
+    row = _station_row(_station(), {}, [], _period(), dow=2, abnormal_count=0, occupied_seconds=0)
 
     # THEN every count is zero
     assert row.charger_count == ChargerCount(total=0, fast=0, slow=0)
@@ -542,7 +544,7 @@ def test_row_without_a_period_has_no_today_even_with_rows() -> None:
     rows = [_row(2, 0), _row(2, 1)]
 
     # WHEN the row is assembled
-    row = _station_row(_station(), {}, rows, None, dow=2)
+    row = _station_row(_station(), {}, rows, None, dow=2, abnormal_count=0, occupied_seconds=0)
 
     # THEN there is no day strip
     assert row.today is None
@@ -551,7 +553,7 @@ def test_row_without_a_period_has_no_today_even_with_rows() -> None:
 def test_row_without_aggregate_rows_has_no_today_even_with_a_period() -> None:
     # GIVEN an aggregation period but no rows for this station
     # WHEN the row is assembled
-    row = _station_row(_station(), {}, [], _period(), dow=2)
+    row = _station_row(_station(), {}, [], _period(), dow=2, abnormal_count=0, occupied_seconds=0)
 
     # THEN there is no day strip
     assert row.today is None
@@ -569,7 +571,15 @@ def test_row_today_levels_are_24_levels_of_the_today_rates() -> None:
     ]
 
     # WHEN the row of Tuesday is assembled with a period needing 2 weeks
-    row = _station_row(_station(), {}, rows, _period(min_observable_weeks=2), dow=2)
+    row = _station_row(
+        _station(),
+        {},
+        rows,
+        _period(min_observable_weeks=2),
+        dow=2,
+        abnormal_count=0,
+        occupied_seconds=0,
+    )
 
     # THEN today holds the rates and today_levels their levels, hour by hour, 24 each
     assert row.today == [0.05, 0.25, 0.5, 0.7, 0.9] + [None] * 19
@@ -579,7 +589,7 @@ def test_row_today_levels_are_24_levels_of_the_today_rates() -> None:
 def test_row_without_aggregate_rows_has_neither_today_nor_today_levels() -> None:
     # GIVEN an aggregation period but no rows for this station
     # WHEN the row is assembled
-    row = _station_row(_station(), {}, [], _period(), dow=2)
+    row = _station_row(_station(), {}, [], _period(), dow=2, abnormal_count=0, occupied_seconds=0)
 
     # THEN both the day strip and its levels are None
     assert row.today is None
@@ -598,7 +608,7 @@ def test_row_restricted_is_true_for_y_false_for_n_and_none_for_null(
     station = _station(limit_yn=limit_yn)
 
     # WHEN the row is assembled
-    row = _station_row(station, {}, [], None, dow=2)
+    row = _station_row(station, {}, [], None, dow=2, abnormal_count=0, occupied_seconds=0)
 
     # THEN restricted is the translated value
     assert row.restricted is expected
@@ -1321,7 +1331,7 @@ def test_now_is_the_kst_slot_of_the_request_time() -> None:
 
 
 @pytest.mark.django_db
-def test_page_with_rows_is_read_in_five_queries(
+def test_page_with_rows_is_read_in_six_queries(
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
     # GIVEN a station with a charger, a period and a row for today
@@ -1331,7 +1341,7 @@ def test_page_with_rows_is_read_in_five_queries(
     _save_row(2, 0, _sid(1))
 
     # WHEN the list is read
-    with django_assert_num_queries(5):
+    with django_assert_num_queries(6):
         page = station_list(now=NOW)
 
     # THEN the row is complete
@@ -1339,7 +1349,7 @@ def test_page_with_rows_is_read_in_five_queries(
 
 
 @pytest.mark.django_db
-def test_page_of_100_rows_is_still_read_in_five_queries(
+def test_page_of_100_rows_is_still_read_in_six_queries(
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
     # GIVEN 100 stations, each with two chargers and a row for today, and a period
@@ -1354,7 +1364,7 @@ def test_page_of_100_rows_is_still_read_in_five_queries(
     _period().save()
 
     # WHEN a page of 100 is read
-    with django_assert_num_queries(5):
+    with django_assert_num_queries(6):
         page = station_list(page_size=100, now=NOW)
 
     # THEN all 100 rows are there with their counts
@@ -1363,7 +1373,7 @@ def test_page_of_100_rows_is_still_read_in_five_queries(
 
 
 @pytest.mark.django_db
-def test_page_without_a_period_is_read_in_four_queries(
+def test_page_without_a_period_is_read_in_five_queries(
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
     # GIVEN a station with a charger and a row, but an empty agg_period
@@ -1372,7 +1382,7 @@ def test_page_without_a_period_is_read_in_four_queries(
     _save_row(2, 0, _sid(1))
 
     # WHEN the list is read
-    with django_assert_num_queries(4):
+    with django_assert_num_queries(5):
         page = station_list(now=NOW)
 
     # THEN the station is listed without a period
@@ -1414,7 +1424,7 @@ def test_filter_without_matches_is_read_in_two_queries(
 
 
 @pytest.mark.django_db
-def test_page_filtered_by_every_parameter_is_still_read_in_five_queries(
+def test_page_filtered_by_every_parameter_is_still_read_in_six_queries(
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
     # GIVEN an unrestricted H0 station with a fast charger, a period and a row for today
@@ -1423,7 +1433,7 @@ def test_page_filtered_by_every_parameter_is_still_read_in_five_queries(
     _save_row(2, 0, _sid(1))
 
     # WHEN the list is read with every filter set
-    with django_assert_num_queries(5):
+    with django_assert_num_queries(6):
         page = station_list(
             zscodes=[ZSCODE], kinds=["H0"], speed=Charger.Speed.FAST, restricted=False, now=NOW
         )
@@ -1658,7 +1668,7 @@ def test_count_is_the_number_of_stations_left_after_the_search() -> None:
 
 
 @pytest.mark.django_db
-def test_search_with_two_terms_is_still_read_in_five_queries(
+def test_search_with_two_terms_is_still_read_in_six_queries(
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
     # GIVEN 이마트 역삼점 in 강남구, a period and a row for today
@@ -1667,7 +1677,7 @@ def test_search_with_two_terms_is_still_read_in_five_queries(
     _save_row(2, 0, _sid(1))
 
     # WHEN the list is searched for 강남 이마트
-    with django_assert_num_queries(5):
+    with django_assert_num_queries(6):
         page = station_list(terms=["강남", "이마트"], now=NOW)
 
     # THEN the station is listed with its day strip
@@ -1911,3 +1921,359 @@ def test_facility_count_does_not_depend_on_the_district() -> None:
 
     # THEN 공공 counts all three
     assert result == [CodeCount(code="A0", label="공공", station_count=3)]
+
+
+# --- abnormal_count and out_of_service (design.md section 9, "패턴에 더한 것") ---
+
+# A charger is abnormal when the group of its last status is abnormal (codes 1, 4, 5 and 9). Only
+# chargers in the mart and not marked deleted count, and a charger never observed is not abnormal.
+# A station is out of service when it has chargers, all of them abnormal, and no occupied time in
+# the period. The detail and the list must agree, so most cases run through both.
+
+
+def _flags_from_detail(stat_id: str) -> tuple[int, bool]:
+    detail = station_detail(stat_id, now=NOW)
+    assert detail is not None
+    return detail.abnormal_count, detail.out_of_service
+
+
+def _flags_from_list(stat_id: str) -> tuple[int, bool]:
+    page = station_list(now=NOW)
+    rows = [row for row in page.stations if row.station.stat_id == stat_id]
+    assert len(rows) == 1
+    return rows[0].abnormal_count, rows[0].out_of_service
+
+
+Reader = Callable[[str], tuple[int, bool]]
+
+by_detail_and_list = pytest.mark.parametrize(
+    "read", [_flags_from_detail, _flags_from_list], ids=["detail", "list"]
+)
+
+
+def _save_observed(charger_id: str, status_code: str | None, stat_id: str = STAT_ID) -> None:
+    _save_charger(charger_id, stat_id)
+    _insert_state(stat_id, charger_id, status_code)
+
+
+@by_detail_and_list
+@pytest.mark.django_db
+def test_status_1_4_5_and_9_count_as_abnormal_and_2_3_and_6_do_not(read: Reader) -> None:
+    # GIVEN seven chargers whose last status is 1, 4, 5, 9, 2, 3 and 6
+    _save_station()
+    for n, code in enumerate(["1", "4", "5", "9", "2", "3", "6"], start=1):
+        _save_observed(f"{n:02d}", code)
+
+    # WHEN the station is read
+    abnormal_count, out_of_service = read(STAT_ID)
+
+    # THEN the four abnormal ones are counted and the station is in service
+    assert abnormal_count == 4
+    assert out_of_service is False
+
+
+@by_detail_and_list
+@pytest.mark.django_db
+def test_status_0_an_unknown_code_and_a_null_status_are_not_counted(read: Reader) -> None:
+    # GIVEN one charger in status 4 and others in status 0, an unknown code 77, "" and NULL
+    _save_station()
+    _save_observed("01", "4")
+    _save_observed("02", "0")
+    _save_observed("03", "77")
+    _save_observed("04", "")
+    _save_observed("05", None)
+
+    # WHEN the station is read
+    abnormal_count, out_of_service = read(STAT_ID)
+
+    # THEN only the status 4 charger is counted
+    assert abnormal_count == 1
+    assert out_of_service is False
+
+
+@by_detail_and_list
+@pytest.mark.django_db
+def test_charger_never_observed_is_not_counted_and_keeps_the_station_in_service(
+    read: Reader,
+) -> None:
+    # GIVEN a charger in status 4 and one without a charger_state row, and no period
+    _save_station()
+    _save_observed("01", "4")
+    _save_charger("02")
+
+    # WHEN the station is read
+    abnormal_count, out_of_service = read(STAT_ID)
+
+    # THEN only the observed one is counted, so not every charger is abnormal
+    assert abnormal_count == 1
+    assert out_of_service is False
+
+
+@by_detail_and_list
+@pytest.mark.django_db
+def test_abnormal_state_of_a_charger_marked_deleted_is_not_counted(read: Reader) -> None:
+    # GIVEN a charger marked deleted in status 4 and a kept one in status 2
+    _save_station()
+    _save_charger("01", del_yn="Y")
+    _insert_state(STAT_ID, "01", "4")
+    _save_observed("02", "2")
+
+    # WHEN the station is read
+    abnormal_count, out_of_service = read(STAT_ID)
+
+    # THEN no charger is counted as abnormal
+    assert abnormal_count == 0
+    assert out_of_service is False
+
+
+@by_detail_and_list
+@pytest.mark.django_db
+def test_state_row_of_a_charger_missing_from_the_mart_is_not_counted(read: Reader) -> None:
+    # GIVEN a charger in status 2 and a status 4 state row of charger 99, which the mart lacks
+    _save_station()
+    _save_observed("01", "2")
+    _insert_state(STAT_ID, "99", "4")
+
+    # WHEN the station is read
+    abnormal_count, out_of_service = read(STAT_ID)
+
+    # THEN the row of charger 99 is not counted
+    assert abnormal_count == 0
+    assert out_of_service is False
+
+
+@pytest.mark.django_db
+def test_list_does_not_mix_in_the_state_of_the_same_charger_id_at_another_station() -> None:
+    # GIVEN station 1 with chargers 01 (status 2) and 02 (never observed), and station 2 with
+    # charger 01 in status 4 plus a status 4 state row of its charger 02, which its mart lacks
+    _save_listed(_sid(1), "A", charger=False)
+    _save_listed(_sid(2), "B", charger=False)
+    _save_observed("01", "2", _sid(1))
+    _save_charger("02", _sid(1))
+    _save_observed("01", "4", _sid(2))
+    _insert_state(_sid(2), "02", "4")
+
+    # WHEN the list is read
+    page = station_list(now=NOW)
+
+    # THEN each station counts only its own chargers' states
+    assert _ids(page) == [_sid(1), _sid(2)]
+    assert [(row.abnormal_count, row.out_of_service) for row in page.stations] == [
+        (0, False),
+        (1, True),
+    ]
+
+
+@by_detail_and_list
+@pytest.mark.django_db
+def test_all_abnormal_without_aggregate_rows_is_out_of_service(read: Reader) -> None:
+    # GIVEN a period, two chargers in status 4 and 9 and no aggregate rows for the station
+    _save_station()
+    _save_observed("01", "4")
+    _save_observed("02", "9")
+    _period().save()
+
+    # WHEN the station is read
+    abnormal_count, out_of_service = read(STAT_ID)
+
+    # THEN it is out of service
+    assert abnormal_count == 2
+    assert out_of_service is True
+
+
+@by_detail_and_list
+@pytest.mark.django_db
+def test_all_abnormal_with_zero_occupied_seconds_in_total_is_out_of_service(
+    read: Reader,
+) -> None:
+    # GIVEN a period, a charger in status 5 and rows on Tuesday and Monday occupied for 0 s
+    _save_station()
+    _save_observed("01", "5")
+    _period().save()
+    _save_row(2, 0, occupied_seconds=0)
+    _save_row(1, 3, occupied_seconds=0)
+
+    # WHEN the station is read on Tuesday
+    abnormal_count, out_of_service = read(STAT_ID)
+
+    # THEN it is out of service
+    assert abnormal_count == 1
+    assert out_of_service is True
+
+
+@by_detail_and_list
+@pytest.mark.django_db
+def test_all_abnormal_but_occupied_on_another_weekday_is_not_out_of_service(
+    read: Reader,
+) -> None:
+    # GIVEN a period, a charger in status 5, a Tuesday row occupied for 0 s and a Monday row
+    # occupied for 60 s (NOW is Tuesday KST, so the list's day strip holds only the 0 s row)
+    _save_station()
+    _save_observed("01", "5")
+    _period().save()
+    _save_row(2, 0, occupied_seconds=0)
+    _save_row(1, 3, occupied_seconds=60)
+
+    # WHEN the station is read on Tuesday
+    abnormal_count, out_of_service = read(STAT_ID)
+
+    # THEN the occupied time of the whole period keeps it in service
+    assert abnormal_count == 1
+    assert out_of_service is False
+
+
+@by_detail_and_list
+@pytest.mark.django_db
+def test_all_abnormal_without_a_period_is_out_of_service_whatever_the_rows(
+    read: Reader,
+) -> None:
+    # GIVEN an empty agg_period, a charger in status 1 and a leftover row occupied for 1800 s
+    _save_station()
+    _save_observed("01", "1")
+    _save_row(2, 0, occupied_seconds=1800)
+
+    # WHEN the station is read
+    abnormal_count, out_of_service = read(STAT_ID)
+
+    # THEN without a period there is no occupied time, so it is out of service
+    assert abnormal_count == 1
+    assert out_of_service is True
+
+
+@pytest.mark.django_db
+def test_detail_of_a_station_without_chargers_has_no_abnormal_charger_and_is_in_service() -> None:
+    # GIVEN a station without chargers, a period and no aggregate rows
+    _save_station()
+    _period().save()
+
+    # WHEN its detail is read
+    abnormal_count, out_of_service = _flags_from_detail(STAT_ID)
+
+    # THEN nothing is abnormal and it is not out of service
+    assert abnormal_count == 0
+    assert out_of_service is False
+
+
+@pytest.mark.django_db
+def test_list_and_detail_give_the_same_values_for_each_station() -> None:
+    # GIVEN a period and three stations: mixed states, all abnormal without rows, and all
+    # abnormal with occupied rows; plus a deleted charger and a never observed one
+    _period().save()
+    _save_listed(_sid(1), "A", charger=False)
+    _save_observed("01", "4", _sid(1))
+    _save_observed("02", "2", _sid(1))
+    _save_charger("03", _sid(1))
+    _save_listed(_sid(2), "B", charger=False)
+    _save_observed("01", "9", _sid(2))
+    _save_charger("02", _sid(2), del_yn="Y")
+    _insert_state(_sid(2), "02", "2")
+    _save_listed(_sid(3), "C", charger=False)
+    _save_observed("01", "1", _sid(3))
+    _save_observed("02", "5", _sid(3))
+    _save_row(4, 10, _sid(3), occupied_seconds=600)
+
+    # WHEN the list and each detail are read
+    page = station_list(now=NOW)
+    from_list = [(row.abnormal_count, row.out_of_service) for row in page.stations]
+    from_detail = [_flags_from_detail(_sid(n)) for n in (1, 2, 3)]
+
+    # THEN they agree station by station
+    assert _ids(page) == [_sid(1), _sid(2), _sid(3)]
+    assert from_list == from_detail
+    assert from_list == [(1, False), (1, True), (2, False)]
+
+
+@pytest.mark.django_db
+def test_speed_filter_keeps_the_whole_station_abnormal_count() -> None:
+    # GIVEN a station with a fast charger in status 4 and slow chargers in status 4 and 2
+    _save_listed(_sid(1), "A", charger=False)
+    _save_observed("01", "4", _sid(1))
+    _save_charger("02", _sid(1), speed=Charger.Speed.SLOW)
+    _insert_state(_sid(1), "02", "4")
+    _save_charger("03", _sid(1), speed=Charger.Speed.SLOW)
+    _insert_state(_sid(1), "03", "2")
+
+    # WHEN the list is filtered by fast
+    page = station_list(speed=Charger.Speed.FAST, now=NOW)
+
+    # THEN the slow abnormal charger is counted too
+    assert page.stations[0].abnormal_count == 2
+    assert page.stations[0].out_of_service is False
+
+
+@pytest.mark.django_db
+def test_page_with_states_but_no_station_all_abnormal_is_read_in_six_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN a period and a station with chargers in status 4 and 2 and a row for today
+    _save_listed(_sid(1), "A", charger=False)
+    _save_observed("01", "4", _sid(1))
+    _save_observed("02", "2", _sid(1))
+    _period().save()
+    _save_row(2, 0, _sid(1))
+
+    # WHEN the list is read
+    with django_assert_num_queries(6):
+        page = station_list(now=NOW)
+
+    # THEN the station is not all abnormal
+    assert page.stations[0].abnormal_count == 1
+
+
+@pytest.mark.django_db
+def test_page_with_a_station_all_abnormal_is_read_in_seven_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN a period, a station all abnormal and one in service, each with a row for today
+    _save_listed(_sid(1), "A", charger=False)
+    _save_observed("01", "4", _sid(1))
+    _save_listed(_sid(2), "B", charger=False)
+    _save_observed("01", "2", _sid(2))
+    _period().save()
+    _save_row(2, 0, _sid(1), occupied_seconds=0)
+    _save_row(2, 0, _sid(2))
+
+    # WHEN the list is read
+    with django_assert_num_queries(7):
+        page = station_list(now=NOW)
+
+    # THEN the occupied time was read once more, for the all abnormal station
+    assert [row.out_of_service for row in page.stations] == [True, False]
+
+
+@pytest.mark.parametrize("all_abnormal", [False, True], ids=["in-service", "all-abnormal"])
+@pytest.mark.django_db
+def test_page_without_a_period_is_read_in_five_queries_whatever_the_states(
+    all_abnormal: bool, django_assert_num_queries: DjangoAssertNumQueries
+) -> None:
+    # GIVEN an empty agg_period and a station whose only charger is in status 4 or 2
+    _save_listed(_sid(1), "A", charger=False)
+    _save_observed("01", "4" if all_abnormal else "2", _sid(1))
+    _save_row(2, 0, _sid(1))
+
+    # WHEN the list is read
+    with django_assert_num_queries(5):
+        page = station_list(now=NOW)
+
+    # THEN no occupied time was read and the flag follows the states alone
+    assert page.stations[0].out_of_service is all_abnormal
+
+
+@pytest.mark.django_db
+def test_detail_of_a_station_all_abnormal_is_still_read_in_five_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN a period, a station whose chargers are in status 4 and 9, and a row occupied for 0 s
+    _save_station()
+    _save_observed("01", "4")
+    _save_observed("02", "9")
+    _period().save()
+    _save_row(1, 0, occupied_seconds=0)
+
+    # WHEN its detail is read
+    with django_assert_num_queries(5):
+        detail = station_detail(STAT_ID, now=NOW)
+
+    # THEN it is out of service
+    assert detail is not None
+    assert detail.out_of_service is True
