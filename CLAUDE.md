@@ -65,7 +65,8 @@ backend/      # Django + DRF. Owns the serving (mart) tables: models and migrati
               #   pipeline/ (models.py: unmanaged, read-only models of pipeline tables: charger_state),
               #   stations/ (GET /v1/stations, /v1/stations/{stat_id}, /v1/districts, /v1/facilities: urls.py, views.py, selectors.py,
               #   serializers.py (responses, and the query serializer that maps parameter names to model
-              #   names), and the rule modules occupancy.py and codes.py; no models),
+              #   names), and the rule modules occupancy.py, codes.py and sentences.py (the Korean sentences the
+              #   screens show as they are); no models),
               #   tests/ (pytest-django; conftest.py runs DB tests in a throwaway schema). No auth/admin apps yet.
 web/          # Next (TypeScript, App Router). Calls the API only; no business logic. Separate Node project (pnpm).
               #   Runs as a container on node A behind the `web` compose profile. Skeleton only: no screens yet.
@@ -105,8 +106,12 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   because there is no `auth` app: with DRF's defaults every DRF view answers 500 (design.md section 9).
 - **Backend layers go one way: view -> selector -> rules; view -> serializer.** `views.py` does HTTP only (read
   the URL values, call a selector, answer through a serializer, raise a DRF exception). `selectors.py` holds every
-  ORM query of the app and returns plain result objects. Rule modules (`stations/occupancy.py`, `stations/codes.py`)
-  never touch the database or import Django models: they take a `Protocol`. `serializers.py` is the only place
+  ORM query of the app and returns plain result objects. Rule modules (`stations/occupancy.py`, `stations/codes.py`,
+  `stations/sentences.py`) never touch the database or import Django models: they take a `Protocol` or plain
+  numbers. `sentences.py` and `occupancy.py` never import each other: the selector takes
+  numbers from one and passes them to the other. A sentence's `kind` once served is never renamed (the web
+  app branches on it, like an error `code`); its thresholds are constants in the rule modules, not settings, and
+  change together with `docs/web-design.md` section 7. `serializers.py` is the only place
   where a column name meets a response name; a serializer never queries and never computes. Response and query
   parameter names are chosen for the API, not copied from columns. A query that sorts by a name a user will see
   states its collation (`Collate(..., NAME_COLLATION)` in `stations/selectors.py`, `ko-x-icu`): the database

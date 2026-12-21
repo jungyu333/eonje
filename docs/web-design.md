@@ -544,7 +544,7 @@ v1의 그림은 히트맵과 그 한 줄(하루 띠)뿐이다. v1에 든 요구�
 
 실제 데이터에서 본 것에 적은 후보 가운데 "마지막으로 확인한 시각"과 "커넥터의 이름"은 필요 없어졌다: 충전기의 지금 상태와 충전기마다의 줄을 보여 주지 않는다.
 
-위의 둘은 만들었다 (`restricted`, 충전기가 없는 충전소 빼기. 2026.12.21, design.md 9장 "찾기에 더한 것"). 나머지 넷의 필드 이름과 모양은 정했다 (2026.12.21, design.md 9장 "패턴에 더한 것"): 단계는 `level`, 문장은 `kind`·`text`·`highlight`, 결론은 `conclusion`(`all`, `weekday`, `weekend`. 오늘 쪽은 화면이 고른다), 요일별 글은 `days`, 칸의 빈 자리 문장은 `free_text`, 목록의 한마디는 `summary`, 속도별은 `by_speed`, 고장은 `abnormal_count`와 `out_of_service`다. 화면은 이 이름으로 받는다.
+위의 둘은 만들었다 (`restricted`, 충전기가 없는 충전소 빼기. 2026.12.21, design.md 9장 "찾기에 더한 것"). 나머지 넷의 필드 이름과 모양은 정했다 (2026.12.21, design.md 9장 "패턴에 더한 것"): 단계는 `level`, 문장은 `kind`·`text`·`highlight`, 결론은 `conclusion`(`all`, `weekday`, `weekend`. 오늘 쪽은 화면이 고른다), 요일별 글은 `days`, 칸의 빈 자리 문장은 `free_text`, 목록의 한마디는 `summary`, 속도별은 `by_speed`, 고장은 `abnormal_count`와 `out_of_service`다. 화면은 이 이름으로 받는다. 만들었다 (2026.12.22, design.md 9장 "패턴에 더한 것으로 만든 것"). 시안의 계산과 다르게 한 넷도 거기에 있다. 문장의 종류마다 충전소가 몇 곳인지는 머지 뒤 운영에서 센다 (design.md 12장).
 
 
 ### 시안 (2026.12.20)

@@ -174,7 +174,9 @@ make lake-remove-orphans  # 위 목록 중 3일 넘은 파일을 지운다
 
 `backend/`는 조회 API의 Django 프로젝트다. 마트 테이블(모델·마이그레이션), `GET /healthz`,
 API의 기반(로그 설정, 한 가지 모양의 오류 응답), 그리고 충전소 목록 `GET /v1/stations`와 상세 `GET /v1/stations/{stat_id}`,
-목록을 거르는 선택지 `GET /v1/districts`(시군구)와 `GET /v1/facilities`(시설 유형)가 있다
+목록을 거르는 선택지 `GET /v1/districts`(시군구)와 `GET /v1/facilities`(시설 유형)가 있다.
+목록과 상세는 점유율과 함께 화면에 그대로 쓰는 값도 준다: 짙기의 단계(`level`), 빈 자리 문장(`free_text`, `summary`),
+결론 문장(`conclusion`, `days`), 급속과 완속을 나눈 패턴(`by_speed`), 고장난 충전기의 수(`abnormal_count`, `out_of_service`)
 ([설계 §9](docs/design.md#9-서빙-초안)). `eonje/`와 의존성이 따로라 가상환경도 따로 쓴다 (`backend/.venv`).
 
 ```bash
@@ -284,7 +286,8 @@ Iceberg 테이블은 매일 정리한다(`lake_maintenance_daily`). 서빙 쪽�
 웹 프로젝트의 골격(`web/`)까지 있다. 마트 테이블은 운영 DB에도 만들어져 있다 (배포가 마이그레이션을 적용한다).
 충전소·충전기 정보의 복사와 점유 집계는 DAG(`ev_aggregate_daily`, KST 04:00)가 매일 돌린다 (2026.12.15에 켰다).
 조회 API는 충전소 목록(`GET /v1/stations`)과 상세(`GET /v1/stations/{stat_id}`), 목록을 거르는 선택지(`GET /v1/districts`, `GET /v1/facilities`)가 있고, 운영에서는 Tailscale 주소로만 연다.
-디자인 검토는 끝났다 ([화면 디자인](docs/web-design.md)). 다음은 화면 전에 API에 더할 나머지(속도별 하루 띠, 결론 문장, 고장 표시)다
+디자인 검토는 끝났다 ([화면 디자인](docs/web-design.md)). 화면 전에 API에 더할 것(속도별 패턴, 문장, 고장 표시)도 넣었다.
+다음은 운영에서 문장의 종류를 세어 기준값을 정하는 것이고, 그 뒤가 화면이다
 ([설계 §11](docs/design.md#11-구현-순서-우선순위)).
 
 ## 데이터 출처
