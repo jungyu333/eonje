@@ -51,6 +51,7 @@ CELL_KEYS = {
     "hour",
     "rate",
     "level",
+    "free_text",
     "insufficient",
     "observable_weeks",
     "session_count",
@@ -589,6 +590,29 @@ def test_every_cell_has_a_level_that_is_null_exactly_where_the_rate_is_null(
     assert (cells[0]["rate"], cells[0]["level"]) == (0.5, 3)
     assert (cells[1]["rate"], cells[1]["level"]) == (None, None)
     assert all((cell["rate"] is None) == (cell["level"] is None) for cell in cells)
+
+
+def test_sufficient_cell_has_a_free_text_and_an_insufficient_one_has_null(
+    client: Client,
+) -> None:
+    # GIVEN 4 chargers, a period needing 2 weeks, a Monday 0h row at 25% over 4 weeks and a
+    # Monday 1h row over 1 week
+    _save_full_station()
+    for charger_id in ("01", "02", "03", "04"):
+        _save_full_charger(charger_id)
+    _save_period(min_observable_weeks=2)
+    _save_row(1, 0, occupied_seconds=900, observable_seconds=3600, observable_weeks=4)
+    _save_row(1, 1, observable_weeks=1)
+
+    # WHEN the station is requested
+    body = _get(client)
+
+    # THEN 0h says 3 of 4 are free, and 1h and the cells without rows have a null free_text
+    cells = body["occupancy"]["cells"]
+    assert cells[0]["free_text"] == "보통 4대 중 3대가 비어 있어요"
+    assert cells[1]["insufficient"] is True
+    assert cells[1]["free_text"] is None
+    assert all(cell["free_text"] is None for cell in cells[1:])
 
 
 def test_cell_with_no_sessions_has_a_null_average_session_length(client: Client) -> None:

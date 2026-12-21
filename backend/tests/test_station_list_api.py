@@ -35,10 +35,13 @@ ROW_KEYS = {
     "charger_count",
     "abnormal_count",
     "out_of_service",
+    "summary",
     "occupancy",
 }
 PERIOD_KEYS = {"start", "end", "weeks", "min_observable_weeks", "computed_at"}
-COLUMN_NAMES = {"stat_id", "stat_nm", "addr", "zscode", "kind", "limit_yn", "stations", "zscodes"}
+# "kind" is not here: the API's `kind` is the kind of a sentence (summary.kind), not a column. The
+# facility code goes out as facility.code, which the exact key set tests pin down.
+COLUMN_NAMES = {"stat_id", "stat_nm", "addr", "zscode", "limit_yn", "stations", "zscodes"}
 
 pytestmark = pytest.mark.django_db
 
@@ -176,14 +179,14 @@ def test_top_level_keys_are_exactly_the_six_response_fields(client: Client) -> N
     assert set(body) == TOP_KEYS
 
 
-def test_row_keys_are_exactly_the_twelve_response_fields(client: Client) -> None:
+def test_row_keys_are_exactly_the_thirteen_response_fields(client: Client) -> None:
     # GIVEN a station with everything
     _save_everything()
 
     # WHEN the list is requested
     body = _get(client)
 
-    # THEN its row has exactly the twelve fields
+    # THEN its row has exactly the thirteen fields
     assert len(body["results"]) == 1
     assert set(body["results"][0]) == ROW_KEYS
 
@@ -209,6 +212,7 @@ def test_nested_objects_have_exactly_their_response_fields(client: Client) -> No
     # THEN every nested object has exactly its fields
     row = body["results"][0]
     assert set(row["charger_count"]) == {"total", "fast", "slow"}
+    assert set(row["summary"]) == {"kind", "text"}
     assert set(row["occupancy"]) == {"today", "today_levels"}
     assert set(body["now"]) == {"dow", "hour"}
     assert set(body["period"]) == PERIOD_KEYS
@@ -281,6 +285,7 @@ def test_empty_columns_are_null_and_keep_their_keys(client: Client) -> None:
     assert row["facility"] == {"code": None, "label": None}
     assert row["abnormal_count"] == 0
     assert row["out_of_service"] is False
+    assert row["summary"] == {"kind": "no_data", "text": "아직 기록이 충분하지 않아요"}
 
 
 def test_row_gives_abnormal_count_as_an_integer_and_out_of_service_as_a_boolean(
@@ -316,6 +321,46 @@ def test_station_without_aggregate_rows_still_gives_both_abnormal_fields(
     assert row["occupancy"] is None
     assert row["abnormal_count"] == 1
     assert row["out_of_service"] is True
+
+
+def test_row_summary_has_exactly_kind_and_text_and_no_highlight(client: Client) -> None:
+    # GIVEN a station with everything: one charger, its current hour at 50%
+    _save_everything()
+
+    # WHEN the list is requested
+    row = _get(client)["results"][0]
+
+    # THEN the summary is the free-seat sentence of the current hour, without a highlight key
+    assert row["summary"] == {"kind": "free", "text": "절반쯤 비어 있어요"}
+
+
+def test_station_without_aggregate_rows_has_a_no_data_summary_not_null(client: Client) -> None:
+    # GIVEN a period and a station in service with no aggregate rows
+    _save_full_station()
+    _save_period()
+
+    # WHEN the list is requested
+    row = _get(client)["results"][0]
+
+    # THEN occupancy is null but the summary is an object saying there is not enough record
+    assert row["occupancy"] is None
+    assert row["summary"] == {"kind": "no_data", "text": "아직 기록이 충분하지 않아요"}
+
+
+def test_out_of_service_station_has_an_out_of_service_summary(client: Client) -> None:
+    # GIVEN a period and a station with no aggregate rows whose only charger is in status 9
+    _save_full_station()
+    _insert_state("ME000001", "01", "9")
+    _save_period()
+
+    # WHEN the list is requested
+    row = _get(client)["results"][0]
+
+    # THEN the summary says every charger is broken
+    assert row["summary"] == {
+        "kind": "out_of_service",
+        "text": "지금은 충전기가 모두 고장 상태예요",
+    }
 
 
 def test_unknown_facility_code_is_given_as_received_with_a_null_label(client: Client) -> None:

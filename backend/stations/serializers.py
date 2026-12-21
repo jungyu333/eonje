@@ -92,14 +92,17 @@ class PeriodSerializer(_ReadOnlySerializer):
 
 
 class CellSerializer(_ReadOnlySerializer):
-    dow = serializers.IntegerField()
-    hour = serializers.IntegerField()
-    rate = serializers.FloatField()
-    level = serializers.IntegerField()
-    insufficient = serializers.BooleanField()
-    observable_weeks = serializers.IntegerField()
-    session_count = serializers.IntegerField()
-    avg_session_seconds = serializers.IntegerField()
+    """칸 하나 (selectors.PatternCell). 값은 cell에, 문장은 그 옆에 있다."""
+
+    dow = serializers.IntegerField(source="cell.dow")
+    hour = serializers.IntegerField(source="cell.hour")
+    rate = serializers.FloatField(source="cell.rate")
+    level = serializers.IntegerField(source="cell.level")
+    free_text = serializers.CharField()
+    insufficient = serializers.BooleanField(source="cell.insufficient")
+    observable_weeks = serializers.IntegerField(source="cell.observable_weeks")
+    session_count = serializers.IntegerField(source="cell.session_count")
+    avg_session_seconds = serializers.IntegerField(source="cell.avg_session_seconds")
 
 
 class OccupancySerializer(_ReadOnlySerializer):
@@ -159,6 +162,16 @@ class StationRowFacilitySerializer(_ReadOnlySerializer):
     label = serializers.CharField(source="facility_label")  # type: ignore[assignment]
 
 
+class SummarySerializer(_ReadOnlySerializer):
+    """목록 한 줄의 한마디 (sentences.Sentence).
+
+    밑줄을 칠 부분이 없는 문장이라 highlight는 내보내지 않는다.
+    """
+
+    kind = serializers.CharField()
+    text = serializers.CharField()
+
+
 class DayOccupancySerializer(_ReadOnlySerializer):
     """목록 한 줄의 점유. 집계가 없는 충전소는 객체가 아니라 null이다."""
 
@@ -184,6 +197,7 @@ class StationRowSerializer(_ReadOnlySerializer):
     charger_count = ChargerCountSerializer()
     abnormal_count = serializers.IntegerField()
     out_of_service = serializers.BooleanField()
+    summary = SummarySerializer()
     occupancy = DayOccupancySerializer(source="*")
 
 

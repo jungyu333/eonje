@@ -19,7 +19,7 @@ from django.db.models.functions import Collate
 
 from mart.models import AggPeriod, AggStationHourly, AggStationSpeedHourly, Charger, Station
 from pipeline.models import ChargerState
-from stations import codes, occupancy
+from stations import codes, occupancy, sentences
 
 # 이름을 비교하는 정렬 규칙. DB의 기본 규칙(en_US.utf8)은 한글을 가나다순으로 놓지 않고
 # 1만 3천 행의 정렬에 1.7초가 걸린다. 순서는 기호, 숫자, 한글, 영문이다
@@ -64,12 +64,20 @@ class OutputRange:
 
 
 @dataclass(frozen=True, slots=True)
+class PatternCell:
+    """칸 하나와 그 칸의 빈 자리 문장. "부족"인 칸은 문장이 None이다."""
+
+    cell: occupancy.Cell
+    free_text: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class Occupancy:
     """충전소의 점유 패턴. cells는 언제나 168칸이고 요일, 시간 순서다."""
 
     period: AggPeriod
     sessions: occupancy.SessionSummary
-    cells: list[occupancy.Cell]
+    cells: list[PatternCell]
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +122,8 @@ class StationDetail:
 class StationRow:
     """목록의 한 줄. today는 오늘 요일의 0시~23시 점유율 24개이고 today_levels는 그 단계다.
 
-    집계가 없는 충전소는 둘 다 None이다. speed로 거른 목록에서는 그 종류의 충전기만의 값이다.
+    집계가 없는 충전소는 둘 다 None이다. summary는 지금 칸의 한마디이고 언제나 있다.
+    speed로 거른 목록에서는 셋 다 그 종류의 충전기만의 값이다.
     abnormal_count와 out_of_service의 뜻은 상세와 같다.
     """
 
@@ -124,6 +133,7 @@ class StationRow:
     charger_count: ChargerCount
     abnormal_count: int
     out_of_service: bool
+    summary: sentences.Sentence
     today: list[float | None] | None
     today_levels: list[int | None] | None
 
@@ -224,7 +234,7 @@ def _assemble(
             occupied_seconds=sum(row.occupied_seconds for row in rows),
         ),
         now=occupancy.current_slot(now),
-        occupancy=_occupancy(period, rows),
+        occupancy=_occupancy(period, rows, charger_count.total),
         by_speed=BySpeed(
             fast=_speed_pattern(period, speed_rows, Charger.Speed.FAST, charger_count.fast),
             slow=_speed_pattern(period, speed_rows, Charger.Speed.SLOW, charger_count.slow),
@@ -275,21 +285,29 @@ def _speed_pattern(
     charger_count: int,
 ) -> SpeedPattern | None:
     """종류별 집계 행에서 한 종류의 패턴을 만든다. 그 종류의 행이 없으면 None이다."""
-    pattern = _occupancy(period, [row for row in speed_rows if row.speed == speed])
+    pattern = _occupancy(period, [row for row in speed_rows if row.speed == speed], charger_count)
     if pattern is None:
         return None
     return SpeedPattern(charger_count=charger_count, occupancy=pattern)
 
 
-def _occupancy(period: AggPeriod | None, rows: Sequence[occupancy.Measures]) -> Occupancy | None:
-    """집계 기간이 없거나 집계 행이 없으면 None이다. 충전소 전체와 종류별 집계가 함께 쓴다."""
+def _occupancy(
+    period: AggPeriod | None, rows: Sequence[occupancy.Measures], charger_count: int
+) -> Occupancy | None:
+    """집계 기간이 없거나 집계 행이 없으면 None이다. 충전소 전체와 종류별 집계가 함께 쓴다.
+
+    charger_count는 rows가 합친 충전기의 수다. 칸의 빈 자리 문장이 "몇 대 중"에 쓴다.
+    """
     if period is None or not rows:
         return None
     cells = occupancy.grid(rows, min_observable_weeks=period.min_observable_weeks)
     return Occupancy(
         period=period,
         sessions=occupancy.summarize_sessions(cells),
-        cells=cells,
+        cells=[
+            PatternCell(cell=cell, free_text=sentences.free_text(cell.rate, charger_count))
+            for cell in cells
+        ],
     )
 
 
@@ -314,7 +332,8 @@ def station_list(
     않는다) 모든 낱말이 그래야 한다. 낱말이 있으면 모든 낱말이 이름에 들어 있는 충전소가 먼저
     나오고, 그 안에서와 나머지에서는 위의 순서다.
 
-    speed를 주면 today와 today_levels는 그 종류의 충전기만의 패턴이다 (종류별 집계에서 읽는다).
+    speed를 주면 today, today_levels, summary는 그 종류의 충전기만의 것이다
+    (종류별 집계에서 읽는다).
     charger_count, abnormal_count, out_of_service는 걸러도 충전소 전체의 값이다.
 
     쿼리는 여섯 번이다: 수 세기, 충전소 한 페이지, 그 충전소들의 충전기, 그 충전소들의 충전기 상태,
@@ -424,7 +443,8 @@ def station_list(
                 counts.get(station.stat_id, {}),
                 rows.get(station.stat_id, []),
                 period,
-                dow=slot.dow,
+                slot=slot,
+                speed=speed,
                 abnormal_count=abnormal.get(station.stat_id, 0),
                 occupied_seconds=occupied.get(station.stat_id, 0),
             )
@@ -439,7 +459,8 @@ def _station_row(
     rows: Sequence[occupancy.Measures],
     period: AggPeriod | None,
     *,
-    dow: int,
+    slot: occupancy.Slot,
+    speed: Charger.Speed | None,
     abnormal_count: int,
     occupied_seconds: int,
 ) -> StationRow:
@@ -447,7 +468,8 @@ def _station_row(
 
     chargers_by_speed는 speed별 충전기 수다 (speed를 모르는 충전기는 None 아래에 있다).
     집계 기간이 없거나 이 충전소의 오늘 요일 집계 행이 없으면 today는 None이다.
-    rows는 충전소 전체의 행이거나 한 종류의 행이다 (speed로 거른 목록).
+    rows는 충전소 전체의 행이거나 한 종류의 행이다 (speed로 거른 목록). speed는 rows가 어느 쪽인지를
+    말한다: 한마디의 "몇 대 중"이 그 종류의 충전기 수가 된다. slot은 지금 칸이다.
     occupied_seconds는 집계 기간 전체에서 찬 시간이다 (rows는 오늘 요일뿐이다). 충전기가 모두
     비정상일 때만 쓰이므로 그 밖의 충전소는 0을 줘도 된다.
     """
@@ -458,17 +480,27 @@ def _station_row(
     )
     today = None
     if period is not None and rows:
-        today = occupancy.day_strip(rows, dow=dow, min_observable_weeks=period.min_observable_weeks)
+        today = occupancy.day_strip(
+            rows, dow=slot.dow, min_observable_weeks=period.min_observable_weeks
+        )
+    out_of_service = occupancy.is_out_of_service(
+        charger_count=charger_count.total,
+        abnormal_count=abnormal_count,
+        occupied_seconds=occupied_seconds,
+    )
     return StationRow(
         station=station,
         facility_label=codes.facility_label(station.kind),
         restricted=codes.yes_no(station.limit_yn),
         charger_count=charger_count,
         abnormal_count=abnormal_count,
-        out_of_service=occupancy.is_out_of_service(
-            charger_count=charger_count.total,
-            abnormal_count=abnormal_count,
-            occupied_seconds=occupied_seconds,
+        out_of_service=out_of_service,
+        summary=sentences.summary(
+            out_of_service=out_of_service,
+            rate=None if today is None else today[slot.hour],
+            charger_count=(
+                charger_count.total if speed is None else chargers_by_speed.get(speed, 0)
+            ),
         ),
         today=today,
         today_levels=None if today is None else occupancy.levels(today),
