@@ -8,7 +8,7 @@ from django.db import connection
 from django.test import Client
 from pytest_django import DjangoAssertNumQueries
 
-from mart.models import AggPeriod, AggStationHourly, Charger, Station
+from mart.models import AggPeriod, AggStationHourly, AggStationSpeedHourly, Charger, Station
 
 # The selector's filtering and arithmetic are covered by test_station_selectors.py and the query
 # parameters by test_station_list_query.py. These tests call GET /v1/stations over HTTP and look at
@@ -544,6 +544,34 @@ def test_speed_fast_gives_stations_with_a_fast_charger_counting_all_their_charge
     # THEN only the first station is given, and its count includes the slow chargers
     assert _ids(body) == ["ME000001"]
     assert body["results"][0]["charger_count"] == {"total": 3, "fast": 1, "slow": 2}
+
+
+def test_speed_fast_gives_today_from_the_fast_rows(client: Client) -> None:
+    # GIVEN a period and a station with a fast and a slow charger whose current hour is at 50%
+    # overall, 25% for fast and 75% for slow
+    _save_full_station("ME000001", charger=False)
+    _save_charger("ME000001", "01", speed=Charger.Speed.FAST, del_yn="N")
+    _save_charger("ME000001", "02", speed=Charger.Speed.SLOW, del_yn="N")
+    _save_period()
+    _save_row("ME000001", NOW_DOW, NOW_HOUR, occupied_seconds=1800, observable_seconds=3600)
+    for speed, occupied in ((Charger.Speed.FAST, 900), (Charger.Speed.SLOW, 2700)):
+        AggStationSpeedHourly(
+            station_id="ME000001",
+            speed=speed,
+            dow=NOW_DOW,
+            hour=NOW_HOUR,
+            occupied_seconds=occupied,
+            observable_seconds=3600,
+            observable_weeks=4,
+            session_count=2,
+            avg_session_seconds=900,
+        ).save()
+
+    # WHEN speed=fast is asked for
+    body = _get(client, f"{URL}?speed=fast")
+
+    # THEN today at the current hour is the fast rate
+    assert body["results"][0]["occupancy"]["today"][NOW_HOUR] == 0.25
 
 
 def _save_limit_n_null_and_y() -> None:

@@ -7,11 +7,12 @@ import pytest
 from django.db import connection
 from pytest_django import DjangoAssertNumQueries
 
-from mart.models import AggPeriod, AggStationHourly, Charger, Station
+from mart.models import AggPeriod, AggStationHourly, AggStationSpeedHourly, Charger, Station
 from pipeline.models import ChargerState
 from stations.codes import StatusGroup, district_label, facility_label
 from stations.occupancy import SessionSummary, Slot
 from stations.selectors import (
+    BySpeed,
     ChargerCount,
     CodeCount,
     OutputRange,
@@ -88,6 +89,24 @@ def _row(dow: int = 1, hour: int = 0, **overrides: Any) -> AggStationHourly:
     return AggStationHourly(**values)
 
 
+def _speed_row(
+    speed: Charger.Speed, dow: int = 1, hour: int = 0, **overrides: Any
+) -> AggStationSpeedHourly:
+    values: dict[str, Any] = {
+        "station_id": STAT_ID,
+        "speed": speed,
+        "dow": dow,
+        "hour": hour,
+        "occupied_seconds": 1800,
+        "observable_seconds": 3600,
+        "observable_weeks": 4,
+        "session_count": 2,
+        "avg_session_seconds": 900,
+    }
+    values.update(overrides)
+    return AggStationSpeedHourly(**values)
+
+
 # --- _assemble (no DB, unsaved model objects) ---
 
 
@@ -96,7 +115,7 @@ def test_chargers_keep_the_order_they_were_passed_in() -> None:
     chargers = [_charger("03"), _charger("01"), _charger("02")]
 
     # WHEN the detail is assembled
-    detail = _assemble(_station(), chargers, [], None, [], now=NOW)
+    detail = _assemble(_station(), chargers, [], None, [], [], now=NOW)
 
     # THEN the chargers come out in that same order
     assert [c.charger.charger_id for c in detail.chargers] == ["03", "01", "02"]
@@ -108,7 +127,7 @@ def test_charger_with_a_state_row_has_code_label_group_and_observed_at() -> None
     states = [_state("01", "3")]
 
     # WHEN the detail is assembled
-    detail = _assemble(_station(), chargers, states, None, [], now=NOW)
+    detail = _assemble(_station(), chargers, states, None, [], [], now=NOW)
 
     # THEN its status carries the code, its name, its group and the observed time
     status = detail.chargers[0].status
@@ -124,7 +143,7 @@ def test_charger_without_a_state_row_has_no_status() -> None:
     chargers = [_charger("01")]
 
     # WHEN the detail is assembled
-    detail = _assemble(_station(), chargers, [], None, [], now=NOW)
+    detail = _assemble(_station(), chargers, [], None, [], [], now=NOW)
 
     # THEN its status is None
     assert detail.chargers[0].status is None
@@ -136,7 +155,7 @@ def test_state_row_of_a_charger_missing_from_the_mart_is_ignored() -> None:
     states = [_state("01", "2"), _state("99", "3")]
 
     # WHEN the detail is assembled
-    detail = _assemble(_station(), chargers, states, None, [], now=NOW)
+    detail = _assemble(_station(), chargers, states, None, [], [], now=NOW)
 
     # THEN only the mart charger is listed, with its own state
     assert [c.charger.charger_id for c in detail.chargers] == ["01"]
@@ -151,7 +170,7 @@ def test_unknown_status_code_has_no_label_is_unknown_and_keeps_its_code() -> Non
     states = [_state("01", "7")]
 
     # WHEN the detail is assembled
-    detail = _assemble(_station(), chargers, states, None, [], now=NOW)
+    detail = _assemble(_station(), chargers, states, None, [], [], now=NOW)
 
     # THEN the code is kept as received, with no name and the unknown group
     status = detail.chargers[0].status
@@ -167,7 +186,7 @@ def test_state_row_with_null_status_code_still_gives_a_status_in_the_unknown_gro
     states = [_state("01", None)]
 
     # WHEN the detail is assembled
-    detail = _assemble(_station(), chargers, states, None, [], now=NOW)
+    detail = _assemble(_station(), chargers, states, None, [], [], now=NOW)
 
     # THEN it has a status (it was observed) whose group is unknown
     status = detail.chargers[0].status
@@ -187,7 +206,7 @@ def test_two_fast_one_slow_and_one_unknown_speed_count_as_four_two_and_one() -> 
     ]
 
     # WHEN the detail is assembled
-    detail = _assemble(_station(), chargers, [], None, [], now=NOW)
+    detail = _assemble(_station(), chargers, [], None, [], [], now=NOW)
 
     # THEN the unknown one counts only in the total
     assert detail.charger_count == ChargerCount(total=4, fast=2, slow=1)
@@ -203,7 +222,7 @@ def test_output_range_is_the_lowest_and_highest_known_output() -> None:
     ]
 
     # WHEN the detail is assembled
-    detail = _assemble(_station(), chargers, [], None, [], now=NOW)
+    detail = _assemble(_station(), chargers, [], None, [], [], now=NOW)
 
     # THEN the range spans the known outputs and skips the missing one
     assert detail.output_kw == OutputRange(lowest=7, highest=100)
@@ -214,7 +233,7 @@ def test_output_range_is_empty_when_no_charger_has_a_known_output() -> None:
     chargers = [_charger("01", output_kw=None), _charger("02", output_kw=None)]
 
     # WHEN the detail is assembled
-    detail = _assemble(_station(), chargers, [], None, [], now=NOW)
+    detail = _assemble(_station(), chargers, [], None, [], [], now=NOW)
 
     # THEN both ends of the range are None
     assert detail.output_kw == OutputRange(lowest=None, highest=None)
@@ -223,7 +242,7 @@ def test_output_range_is_empty_when_no_charger_has_a_known_output() -> None:
 def test_station_without_chargers_has_zero_total_and_an_empty_range() -> None:
     # GIVEN a station with no chargers
     # WHEN the detail is assembled
-    detail = _assemble(_station(), [], [], None, [], now=NOW)
+    detail = _assemble(_station(), [], [], None, [], [], now=NOW)
 
     # THEN nothing is counted and the output range is empty
     assert detail.chargers == []
@@ -239,7 +258,7 @@ def test_facility_code_is_named_from_the_code_table(kind: str, label: str | None
     station = _station(kind=kind)
 
     # WHEN the detail is assembled
-    detail = _assemble(station, [], [], None, [], now=NOW)
+    detail = _assemble(station, [], [], None, [], [], now=NOW)
 
     # THEN the known code has its name and the unknown one has none
     assert detail.facility_label == label
@@ -257,7 +276,7 @@ def test_parking_free_and_limit_yn_are_read_as_yes_no(
     station = _station(parking_free=value, limit_yn=value)
 
     # WHEN the detail is assembled
-    detail = _assemble(station, [], [], None, [], now=NOW)
+    detail = _assemble(station, [], [], None, [], [], now=NOW)
 
     # THEN both are translated: Y true, N false, anything else unknown
     assert detail.free_parking is expected
@@ -267,7 +286,7 @@ def test_parking_free_and_limit_yn_are_read_as_yes_no(
 def test_now_is_the_kst_slot_of_the_given_time() -> None:
     # GIVEN Tuesday 11:30 UTC, which is Tuesday 20:30 KST
     # WHEN the detail is assembled
-    detail = _assemble(_station(), [], [], None, [], now=NOW)
+    detail = _assemble(_station(), [], [], None, [], [], now=NOW)
 
     # THEN the current slot is Tuesday (dow 2), hour 20
     assert detail.now == Slot(dow=2, hour=20)
@@ -278,7 +297,7 @@ def test_missing_period_gives_no_occupancy_but_keeps_now() -> None:
     rows = [_row(1, 0)]
 
     # WHEN the detail is assembled
-    detail = _assemble(_station(), [], [], None, rows, now=NOW)
+    detail = _assemble(_station(), [], [], None, rows, [], now=NOW)
 
     # THEN there is no occupancy, and the current slot is still there
     assert detail.occupancy is None
@@ -288,7 +307,7 @@ def test_missing_period_gives_no_occupancy_but_keeps_now() -> None:
 def test_period_without_rows_gives_no_occupancy() -> None:
     # GIVEN an aggregation period but no rows for this station
     # WHEN the detail is assembled
-    detail = _assemble(_station(), [], [], _period(), [], now=NOW)
+    detail = _assemble(_station(), [], [], _period(), [], [], now=NOW)
 
     # THEN there is no occupancy
     assert detail.occupancy is None
@@ -299,7 +318,7 @@ def test_single_row_still_gives_all_168_cells() -> None:
     rows = [_row(3, 14)]
 
     # WHEN the detail is assembled
-    detail = _assemble(_station(), [], [], _period(), rows, now=NOW)
+    detail = _assemble(_station(), [], [], _period(), rows, [], now=NOW)
 
     # THEN the occupancy has a cell for every hour of the week
     assert detail.occupancy is not None
@@ -317,7 +336,7 @@ def test_insufficiency_uses_the_periods_min_observable_weeks(
     period = _period(min_observable_weeks=min_weeks)
 
     # WHEN the detail is assembled
-    detail = _assemble(_station(), [], [], period, rows, now=NOW)
+    detail = _assemble(_station(), [], [], period, rows, [], now=NOW)
 
     # THEN the Monday 0h cell is insufficient only when the threshold is above one week
     assert detail.occupancy is not None
@@ -334,11 +353,145 @@ def test_sessions_sum_the_cells() -> None:
     ]
 
     # WHEN the detail is assembled
-    detail = _assemble(_station(), [], [], _period(), rows, now=NOW)
+    detail = _assemble(_station(), [], [], _period(), rows, [], now=NOW)
 
     # THEN there are 5 sessions averaging (2*600 + 3*1200) / 5 = 960 s
     assert detail.occupancy is not None
     assert detail.occupancy.sessions == SessionSummary(session_count=5, avg_session_seconds=960)
+
+
+# --- _assemble: by_speed (no DB, unsaved model objects) ---
+
+
+def test_with_fast_and_slow_rows_each_pattern_takes_its_cells_from_its_own_rows() -> None:
+    # GIVEN Monday 0h at 50% overall, 25% for fast chargers and 75% for slow ones
+    rows = [_row(1, 0, occupied_seconds=1800, observable_seconds=3600)]
+    speed_rows = [
+        _speed_row(Charger.Speed.FAST, 1, 0, occupied_seconds=900, observable_seconds=3600),
+        _speed_row(Charger.Speed.SLOW, 1, 0, occupied_seconds=2700, observable_seconds=3600),
+    ]
+
+    # WHEN the detail is assembled
+    detail = _assemble(_station(), [], [], _period(), rows, speed_rows, now=NOW)
+
+    # THEN both speeds have a pattern and neither mixes in the other's or the overall rate
+    fast = detail.by_speed.fast
+    slow = detail.by_speed.slow
+    assert fast is not None
+    assert slow is not None
+    assert (fast.occupancy.cells[0].dow, fast.occupancy.cells[0].hour) == (1, 0)
+    assert fast.occupancy.cells[0].rate == 0.25
+    assert (slow.occupancy.cells[0].dow, slow.occupancy.cells[0].hour) == (1, 0)
+    assert slow.occupancy.cells[0].rate == 0.75
+
+
+def test_speed_pattern_has_168_cells_and_the_ones_without_a_row_are_insufficient() -> None:
+    # GIVEN a single fast row, Wednesday 14h, observable for 4 weeks
+    speed_rows = [_speed_row(Charger.Speed.FAST, 3, 14)]
+
+    # WHEN the detail is assembled
+    detail = _assemble(_station(), [], [], _period(), [], speed_rows, now=NOW)
+
+    # THEN the fast pattern has every hour of the week, and only Wednesday 14h is sufficient
+    fast = detail.by_speed.fast
+    assert fast is not None
+    cells = fast.occupancy.cells
+    assert [(c.dow, c.hour) for c in cells] == [(d, h) for d in range(1, 8) for h in range(24)]
+    assert [(c.dow, c.hour) for c in cells if not c.insufficient] == [(3, 14)]
+
+
+def test_speed_charger_count_is_the_number_of_chargers_of_that_speed() -> None:
+    # GIVEN two fast chargers, one slow and one of unknown speed, with rows of both speeds
+    chargers = [
+        _charger("01", speed=Charger.Speed.FAST),
+        _charger("02", speed=Charger.Speed.FAST),
+        _charger("03", speed=Charger.Speed.SLOW),
+        _charger("04", speed=None),
+    ]
+    speed_rows = [_speed_row(Charger.Speed.FAST), _speed_row(Charger.Speed.SLOW)]
+
+    # WHEN the detail is assembled
+    detail = _assemble(_station(), chargers, [], _period(), [], speed_rows, now=NOW)
+
+    # THEN fast counts 2 and slow 1: the charger of unknown speed is in neither
+    assert detail.by_speed.fast is not None
+    assert detail.by_speed.slow is not None
+    assert detail.by_speed.fast.charger_count == 2
+    assert detail.by_speed.slow.charger_count == 1
+
+
+def test_with_rows_of_one_speed_only_the_other_speed_is_none() -> None:
+    # GIVEN a fast and a slow charger, but rows of the fast speed only
+    chargers = [_charger("01", speed=Charger.Speed.FAST), _charger("02", speed=Charger.Speed.SLOW)]
+    speed_rows = [_speed_row(Charger.Speed.FAST, 1, 0), _speed_row(Charger.Speed.FAST, 1, 1)]
+
+    # WHEN the detail is assembled
+    detail = _assemble(_station(), chargers, [], _period(), [_row(1, 0)], speed_rows, now=NOW)
+
+    # THEN fast has a pattern and slow has none
+    assert detail.by_speed.fast is not None
+    assert detail.by_speed.slow is None
+
+
+def test_without_speed_rows_both_speeds_are_none_and_the_overall_occupancy_stays() -> None:
+    # GIVEN a period and overall rows, but no rows by speed
+    rows = [_row(1, 0), _row(1, 1)]
+
+    # WHEN the detail is assembled
+    detail = _assemble(_station(), [_charger("01")], [], _period(), rows, [], now=NOW)
+
+    # THEN there is no pattern by speed, and the overall occupancy is still there
+    assert detail.by_speed == BySpeed(fast=None, slow=None)
+    assert detail.occupancy is not None
+    assert len(detail.occupancy.cells) == 7 * 24
+
+
+def test_speed_pattern_is_there_even_without_overall_rows() -> None:
+    # GIVEN a period and slow rows, but no overall rows
+    speed_rows = [_speed_row(Charger.Speed.SLOW, 1, 0)]
+
+    # WHEN the detail is assembled
+    detail = _assemble(_station(), [], [], _period(), [], speed_rows, now=NOW)
+
+    # THEN there is no overall occupancy but the slow pattern is there
+    assert detail.occupancy is None
+    assert detail.by_speed.slow is not None
+    assert detail.by_speed.slow.occupancy.cells[0].rate == 0.5
+
+
+def test_without_a_period_both_speeds_are_none_even_with_speed_rows() -> None:
+    # GIVEN rows of both speeds but no aggregation period
+    speed_rows = [_speed_row(Charger.Speed.FAST), _speed_row(Charger.Speed.SLOW)]
+
+    # WHEN the detail is assembled
+    detail = _assemble(_station(), [], [], None, [_row(1, 0)], speed_rows, now=NOW)
+
+    # THEN neither speed has a pattern
+    assert detail.by_speed == BySpeed(fast=None, slow=None)
+
+
+def test_speed_sessions_are_summed_from_the_rows_of_that_speed() -> None:
+    # GIVEN overall rows with 9 sessions, fast rows with 2 sessions of 600 s and 3 of 1200 s,
+    # and a slow row with 1 session of 3000 s
+    rows = [_row(1, 0, session_count=9, avg_session_seconds=100)]
+    speed_rows = [
+        _speed_row(Charger.Speed.FAST, 1, 0, session_count=2, avg_session_seconds=600),
+        _speed_row(Charger.Speed.FAST, 1, 1, session_count=3, avg_session_seconds=1200),
+        _speed_row(Charger.Speed.SLOW, 1, 0, session_count=1, avg_session_seconds=3000),
+    ]
+
+    # WHEN the detail is assembled
+    detail = _assemble(_station(), [], [], _period(), rows, speed_rows, now=NOW)
+
+    # THEN fast has 5 sessions averaging (2*600 + 3*1200) / 5 = 960 s, and slow its own one
+    assert detail.by_speed.fast is not None
+    assert detail.by_speed.slow is not None
+    assert detail.by_speed.fast.occupancy.sessions == SessionSummary(
+        session_count=5, avg_session_seconds=960
+    )
+    assert detail.by_speed.slow.occupancy.sessions == SessionSummary(
+        session_count=1, avg_session_seconds=3000
+    )
 
 
 # --- station_detail (DB) ---
@@ -368,43 +521,58 @@ def _save_row(dow: int, hour: int, stat_id: str = STAT_ID, **overrides: Any) -> 
     _row(dow, hour, station_id=stat_id, **overrides).save()
 
 
+def _save_speed_row(
+    speed: Charger.Speed, dow: int, hour: int, stat_id: str = STAT_ID, **overrides: Any
+) -> None:
+    _speed_row(speed, dow, hour, station_id=stat_id, **overrides).save()
+
+
 @pytest.mark.django_db
-def test_station_with_everything_is_read_in_five_queries(
+def test_station_with_everything_is_read_in_six_queries(
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
-    # GIVEN a station with a charger, its state, a period and an aggregate row
+    # GIVEN a station with a fast and a slow charger, their states, a period, an aggregate row
+    # and an aggregate row of each speed
     _save_station()
-    _save_charger("01")
+    _save_charger("01", speed=Charger.Speed.FAST)
+    _save_charger("02", speed=Charger.Speed.SLOW)
     _insert_state(STAT_ID, "01", "2")
+    _insert_state(STAT_ID, "02", "2")
     _period().save()
     _save_row(1, 0)
+    _save_speed_row(Charger.Speed.FAST, 1, 0)
+    _save_speed_row(Charger.Speed.SLOW, 1, 0)
 
     # WHEN its detail is read
-    with django_assert_num_queries(5):
+    with django_assert_num_queries(6):
         detail = station_detail(STAT_ID, now=NOW)
 
-    # THEN it is complete
+    # THEN it is complete, with a pattern of each speed
     assert detail is not None
     assert detail.occupancy is not None
+    assert detail.by_speed.fast is not None
+    assert detail.by_speed.slow is not None
 
 
 @pytest.mark.django_db
 def test_station_without_a_period_is_read_in_four_queries_with_no_occupancy(
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
-    # GIVEN a station with a charger and an aggregate row, but an empty agg_period
+    # GIVEN a station with a charger, an aggregate row and a fast row, but an empty agg_period
     _save_station()
     _save_charger("01")
     _insert_state(STAT_ID, "01", "2")
     _save_row(1, 0)
+    _save_speed_row(Charger.Speed.FAST, 1, 0)
 
     # WHEN its detail is read
     with django_assert_num_queries(4):
         detail = station_detail(STAT_ID, now=NOW)
 
-    # THEN there is a result without occupancy
+    # THEN there is a result without occupancy, overall or by speed
     assert detail is not None
     assert detail.occupancy is None
+    assert detail.by_speed == BySpeed(fast=None, slow=None)
 
 
 @pytest.mark.django_db
@@ -508,6 +676,30 @@ def test_chargers_states_and_rows_of_another_station_are_not_mixed_in() -> None:
     assert status.status_code == "2"
     assert detail.occupancy is not None
     assert detail.occupancy.sessions == SessionSummary(session_count=1, avg_session_seconds=600)
+
+
+@pytest.mark.django_db
+def test_speed_rows_of_another_station_are_not_mixed_in() -> None:
+    # GIVEN two stations, each with a fast Monday 0h row of its own
+    _save_station(STAT_ID)
+    _save_station(OTHER_STAT_ID)
+    _period().save()
+    _save_speed_row(Charger.Speed.FAST, 1, 0, STAT_ID, session_count=1, avg_session_seconds=600)
+    _save_speed_row(
+        Charger.Speed.FAST, 1, 0, OTHER_STAT_ID, session_count=9, avg_session_seconds=3000
+    )
+    _save_speed_row(Charger.Speed.SLOW, 1, 0, OTHER_STAT_ID)
+
+    # WHEN the first station's detail is read
+    detail = station_detail(STAT_ID, now=NOW)
+
+    # THEN its fast pattern holds only its own row, and the other station's slow row is not its
+    assert detail is not None
+    assert detail.by_speed.fast is not None
+    assert detail.by_speed.fast.occupancy.sessions == SessionSummary(
+        session_count=1, avg_session_seconds=600
+    )
+    assert detail.by_speed.slow is None
 
 
 # --- _station_row (no DB, unsaved model objects) ---
@@ -1427,10 +1619,12 @@ def test_filter_without_matches_is_read_in_two_queries(
 def test_page_filtered_by_every_parameter_is_still_read_in_six_queries(
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
-    # GIVEN an unrestricted H0 station with a fast charger, a period and a row for today
+    # GIVEN an unrestricted H0 station with a fast charger, a period, and a row and a fast row
+    # for today
     _save_listed(_sid(1), "A", zscode=ZSCODE, kind="H0", limit_yn="N")
     _period().save()
     _save_row(2, 0, _sid(1))
+    _save_speed_row(Charger.Speed.FAST, 2, 0, _sid(1))
 
     # WHEN the list is read with every filter set
     with django_assert_num_queries(6):
@@ -2260,7 +2454,7 @@ def test_page_without_a_period_is_read_in_five_queries_whatever_the_states(
 
 
 @pytest.mark.django_db
-def test_detail_of_a_station_all_abnormal_is_still_read_in_five_queries(
+def test_detail_of_a_station_all_abnormal_is_still_read_in_six_queries(
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
     # GIVEN a period, a station whose chargers are in status 4 and 9, and a row occupied for 0 s
@@ -2271,9 +2465,139 @@ def test_detail_of_a_station_all_abnormal_is_still_read_in_five_queries(
     _save_row(1, 0, occupied_seconds=0)
 
     # WHEN its detail is read
-    with django_assert_num_queries(5):
+    with django_assert_num_queries(6):
         detail = station_detail(STAT_ID, now=NOW)
 
     # THEN it is out of service
     assert detail is not None
     assert detail.out_of_service is True
+
+
+# --- station_list: today by speed (design.md section 9, "패턴에 더한 것") ---
+
+
+def _save_mixed_station_with_rows_today(stat_id: str) -> None:
+    # A station with a fast and a slow charger, and Tuesday 5h rows at 50% overall, 25% for
+    # the fast charger and 75% for the slow one (NOW is Tuesday KST)
+    _save_listed(stat_id, "A", charger=False)
+    _save_charger("01", stat_id, speed=Charger.Speed.FAST)
+    _save_charger("02", stat_id, speed=Charger.Speed.SLOW)
+    _save_row(2, 5, stat_id, occupied_seconds=1800, observable_seconds=3600)
+    _save_speed_row(Charger.Speed.FAST, 2, 5, stat_id, occupied_seconds=900)
+    _save_speed_row(Charger.Speed.SLOW, 2, 5, stat_id, occupied_seconds=2700)
+
+
+@pytest.mark.parametrize(
+    ("speed", "rate", "level"),
+    [(Charger.Speed.FAST, 0.25, 2), (Charger.Speed.SLOW, 0.75, 4)],
+    ids=["fast", "slow"],
+)
+@pytest.mark.django_db
+def test_speed_filter_takes_today_and_its_levels_from_the_rows_of_that_speed(
+    speed: Charger.Speed, rate: float, level: int
+) -> None:
+    # GIVEN a period and a station with overall, fast and slow rows for today at 5h
+    _period().save()
+    _save_mixed_station_with_rows_today(_sid(1))
+
+    # WHEN the list is filtered by the speed
+    page = station_list(speed=speed, now=NOW)
+
+    # THEN today and today_levels hold that speed's rate at 5h, not the overall 0.5
+    row = page.stations[0]
+    assert row.today is not None
+    assert row.today_levels is not None
+    assert row.today[5] == rate
+    assert row.today_levels[5] == level
+
+
+@pytest.mark.django_db
+def test_without_a_speed_filter_today_comes_from_the_overall_rows() -> None:
+    # GIVEN a period and a station with overall, fast and slow rows for today at 5h
+    _period().save()
+    _save_mixed_station_with_rows_today(_sid(1))
+
+    # WHEN the list is read without a speed
+    page = station_list(now=NOW)
+
+    # THEN today holds the overall rate at 5h
+    row = page.stations[0]
+    assert row.today is not None
+    assert row.today_levels is not None
+    assert row.today[5] == 0.5
+    assert row.today_levels[5] == 3
+
+
+@pytest.mark.django_db
+def test_without_a_speed_filter_speed_rows_alone_give_no_today() -> None:
+    # GIVEN a period and a station with fast rows for today but no overall rows
+    _save_listed(_sid(1), "A")
+    _period().save()
+    _save_speed_row(Charger.Speed.FAST, 2, 5, _sid(1))
+
+    # WHEN the list is read without a speed
+    page = station_list(now=NOW)
+
+    # THEN the station has no day strip
+    assert page.stations[0].today is None
+    assert page.stations[0].today_levels is None
+
+
+@pytest.mark.django_db
+def test_speed_filter_without_rows_of_that_speed_today_has_no_today_despite_overall_rows() -> None:
+    # GIVEN a period and a station with an overall row for today, a fast row for Wednesday
+    # only and a slow row for today (NOW is Tuesday KST)
+    _save_listed(_sid(1), "A", charger=False)
+    _save_charger("01", _sid(1), speed=Charger.Speed.FAST)
+    _save_charger("02", _sid(1), speed=Charger.Speed.SLOW)
+    _period().save()
+    _save_row(2, 5, _sid(1))
+    _save_speed_row(Charger.Speed.FAST, 3, 5, _sid(1))
+    _save_speed_row(Charger.Speed.SLOW, 2, 5, _sid(1))
+
+    # WHEN the list is filtered by fast
+    page = station_list(speed=Charger.Speed.FAST, now=NOW)
+
+    # THEN the station is listed with neither today nor today_levels
+    assert _ids(page) == [_sid(1)]
+    assert page.stations[0].today is None
+    assert page.stations[0].today_levels is None
+
+
+@pytest.mark.django_db
+def test_speed_filter_keeps_the_whole_station_counts_and_out_of_service() -> None:
+    # GIVEN a station whose fast and slow chargers are both in status 4, occupied 600 s on a
+    # Thursday overall, while the fast row for today was never occupied
+    _save_listed(_sid(1), "A", charger=False)
+    _save_observed("01", "4", _sid(1))
+    _save_charger("02", _sid(1), speed=Charger.Speed.SLOW)
+    _insert_state(_sid(1), "02", "4")
+    _period().save()
+    _save_row(4, 10, _sid(1), occupied_seconds=600)
+    _save_speed_row(Charger.Speed.FAST, 2, 0, _sid(1), occupied_seconds=0)
+
+    # WHEN the list is filtered by fast
+    page = station_list(speed=Charger.Speed.FAST, now=NOW)
+
+    # THEN the counts and the flag are those of the whole station: in service, as it was used
+    row = page.stations[0]
+    assert row.charger_count == ChargerCount(total=2, fast=1, slow=1)
+    assert row.abnormal_count == 2
+    assert row.out_of_service is False
+
+
+@pytest.mark.django_db
+def test_page_filtered_by_slow_is_read_in_six_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    # GIVEN a period and two stations with overall, fast and slow rows for today
+    _period().save()
+    _save_mixed_station_with_rows_today(_sid(1))
+    _save_mixed_station_with_rows_today(_sid(2))
+
+    # WHEN the list is filtered by slow
+    with django_assert_num_queries(6):
+        page = station_list(speed=Charger.Speed.SLOW, now=NOW)
+
+    # THEN both stations are listed with the slow day strip
+    assert [row.today[5] if row.today else None for row in page.stations] == [0.75, 0.75]

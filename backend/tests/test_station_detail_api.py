@@ -7,7 +7,7 @@ from django.db import connection
 from django.test import Client
 from pytest_django import DjangoAssertNumQueries
 
-from mart.models import AggPeriod, AggStationHourly, Charger, Station
+from mart.models import AggPeriod, AggStationHourly, AggStationSpeedHourly, Charger, Station
 
 # The query counts and the selector's arithmetic (counts, output range, current slot) are covered
 # by test_station_selectors.py. These tests look at HTTP and the shape of the response.
@@ -43,6 +43,7 @@ TOP_KEYS = {
     "chargers",
     "now",
     "occupancy",
+    "by_speed",
 }
 CHARGER_KEYS = {"id", "connector", "output_kw", "speed", "charging_method", "floor", "status"}
 CELL_KEYS = {
@@ -184,12 +185,29 @@ def _save_row(dow: int = 1, hour: int = 0, **overrides: Any) -> None:
     _row(dow, hour, **overrides).save()
 
 
+def _save_speed_row(speed: Charger.Speed, dow: int = 1, hour: int = 0, **overrides: Any) -> None:
+    values: dict[str, Any] = {
+        "station_id": STAT_ID,
+        "speed": speed,
+        "dow": dow,
+        "hour": hour,
+        "occupied_seconds": 1800,
+        "observable_seconds": 3600,
+        "observable_weeks": 4,
+        "session_count": 2,
+        "avg_session_seconds": 900,
+    }
+    values.update(overrides)
+    AggStationSpeedHourly(**values).save()
+
+
 def _save_everything() -> None:
     _save_full_station()
     _save_full_charger("01")
     _insert_state("01", "3")
     _save_period()
     _save_row(1, 0)
+    _save_speed_row(Charger.Speed.FAST, 1, 0)
 
 
 def _get(client: Client, url: str = URL) -> dict[str, Any]:
@@ -228,7 +246,7 @@ def test_existing_station_answers_200_with_json(client: Client) -> None:
     assert response["Content-Type"] == "application/json"
 
 
-def test_top_level_keys_are_exactly_the_23_response_fields(client: Client) -> None:
+def test_top_level_keys_are_exactly_the_24_response_fields(client: Client) -> None:
     # GIVEN a station with everything
     _save_everything()
 
@@ -694,7 +712,7 @@ def test_chargers_are_in_id_order(client: Client) -> None:
     assert [c["id"] for c in body["chargers"]] == ["01", "02", "03"]
 
 
-def test_one_request_sends_five_queries(
+def test_one_request_sends_six_queries(
     client: Client, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
     # GIVEN a station with chargers, their states, a period and aggregate rows
@@ -706,14 +724,82 @@ def test_one_request_sends_five_queries(
     _save_period()
     _save_row(1, 0)
     _save_row(1, 1)
+    _save_speed_row(Charger.Speed.FAST, 1, 0)
 
     # WHEN it is requested
-    with django_assert_num_queries(5):
+    with django_assert_num_queries(6):
         response = client.get(URL)
 
-    # THEN the full response was built from the five selector queries alone
+    # THEN the full response was built from the six selector queries alone
     assert response.status_code == 200
     assert len(response.json()["chargers"]) == 2
+
+
+# --- by_speed ---
+
+
+def test_by_speed_has_exactly_the_keys_fast_and_slow(client: Client) -> None:
+    # GIVEN a station with everything
+    _save_everything()
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN by_speed is an object with the two speeds as its keys
+    assert set(body["by_speed"]) == {"fast", "slow"}
+
+
+def test_speed_pattern_has_a_charger_count_and_an_occupancy_shaped_like_the_overall_one(
+    client: Client,
+) -> None:
+    # GIVEN a station with two fast chargers, a period, an overall row and a fast row
+    _save_full_station()
+    _save_full_charger("01", speed=Charger.Speed.FAST)
+    _save_full_charger("02", speed=Charger.Speed.FAST)
+    _save_period()
+    _save_row(1, 0)
+    _save_speed_row(Charger.Speed.FAST, 1, 0)
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN the fast pattern holds the fast charger count and an occupancy with the same keys,
+    # period and cell fields as the overall occupancy
+    fast = body["by_speed"]["fast"]
+    assert set(fast) == {"charger_count", "occupancy"}
+    assert fast["charger_count"] == 2
+    overall = body["occupancy"]
+    assert set(fast["occupancy"]) == set(overall)
+    assert set(fast["occupancy"]["period"]) == set(overall["period"])
+    assert len(fast["occupancy"]["cells"]) == 168
+    assert all(set(cell) == CELL_KEYS for cell in fast["occupancy"]["cells"])
+
+
+def test_speed_without_aggregate_rows_is_null(client: Client) -> None:
+    # GIVEN a station with a period and fast rows but no slow rows
+    _save_full_station()
+    _save_period()
+    _save_speed_row(Charger.Speed.FAST, 1, 0)
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN fast is an object and slow is null
+    assert body["by_speed"]["fast"] is not None
+    assert body["by_speed"]["slow"] is None
+
+
+def test_without_any_speed_rows_by_speed_is_still_an_object_of_two_nulls(client: Client) -> None:
+    # GIVEN a station with a period and an overall row, but no rows by speed
+    _save_full_station()
+    _save_period()
+    _save_row(1, 0)
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN by_speed is an object whose two speeds are null
+    assert body["by_speed"] == {"fast": None, "slow": None}
 
 
 # --- errors ---

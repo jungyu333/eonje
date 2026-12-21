@@ -109,6 +109,20 @@ class OccupancySerializer(_ReadOnlySerializer):
     cells = CellSerializer(many=True)
 
 
+class SpeedPatternSerializer(_ReadOnlySerializer):
+    """한 종류(급속 또는 완속)의 패턴. charger_count는 전체와 달리 정수 하나다."""
+
+    charger_count = serializers.IntegerField()
+    occupancy = OccupancySerializer()
+
+
+class BySpeedSerializer(_ReadOnlySerializer):
+    """종류별 패턴. 그 종류의 집계가 없으면 null이다. 키는 언제나 둘 다 있다."""
+
+    fast = SpeedPatternSerializer()
+    slow = SpeedPatternSerializer()
+
+
 class StationDetailSerializer(_ReadOnlySerializer):
     """GET /v1/stations/{stat_id}의 본문."""
 
@@ -135,6 +149,7 @@ class StationDetailSerializer(_ReadOnlySerializer):
     chargers = ChargerSerializer(many=True)
     now = SlotSerializer()
     occupancy = OccupancySerializer()
+    by_speed = BySpeedSerializer()
 
 
 class StationRowFacilitySerializer(_ReadOnlySerializer):
