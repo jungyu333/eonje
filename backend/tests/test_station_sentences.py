@@ -407,6 +407,25 @@ def test_spread_below_15_points_is_all_day_with_the_word_of_the_mean(
     assert sentence == _all_day(word)
 
 
+@pytest.mark.parametrize(
+    ("low", "high", "word"),
+    [(0.25, 0.35, "보통이에요"), (0.55, 0.65, "붐벼요")],
+    ids=["mean-0.3", "mean-0.6"],
+)
+def test_all_day_mean_exactly_on_a_bound_takes_the_word_above_it(
+    low: float, high: float, word: str
+) -> None:
+    # GIVEN hours alternating between two values 0.1 apart, averaging exactly 0.3 or 0.6 (added up
+    # in floating point the mean can fall just below the bound)
+    profile = [low if hour % 2 == 0 else high for hour in range(24)]
+
+    # WHEN its sentence is made
+    sentence = day_sentence(profile)
+
+    # THEN it is all day, the bound belonging to the word above it
+    assert sentence == _all_day(word)
+
+
 def test_spread_of_exactly_15_points_is_not_all_day() -> None:
     # GIVEN 20 hours at 0.4 and 20h-23h at 0.55: the spread is exactly 0.15
     profile = _high_at(_hours(20, 4), high=0.55, low=0.4)

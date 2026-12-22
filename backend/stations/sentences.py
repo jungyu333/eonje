@@ -194,7 +194,9 @@ def _shape(profile: Profile) -> _Shape:
         return _Shape(Kind.NO_DATA)
     low = known[_TRIMMED_HOURS]
     high = known[-_TRIMMED_HOURS - 1]
-    mean = sum(known) / len(known)
+    # 하루의 평균. 점유율과 같은 자리로 맞춘다: 30%와 60%의 경계가 소수 계산의 오차로
+    # 흔들리지 않는다
+    mean = round(sum(known) / len(known), 4)
     if high < _FREE_BELOW:
         return _Shape(Kind.MOSTLY_FREE)
     if low >= _FULL_FROM:
