@@ -19,7 +19,7 @@ NOW = datetime(2026, 12, 15, 11, 30, tzinfo=UTC)
 OBSERVED_AT = datetime(2026, 12, 15, 11, 9, 57, 185035, tzinfo=UTC)
 COMPUTED_AT = datetime(2026, 12, 14, 18, 30, 12, 654321, tzinfo=UTC)
 
-TOP_KEYS = {
+DATA_KEYS = {
     "id",
     "name",
     "address",
@@ -217,10 +217,11 @@ def _save_everything() -> None:
 
 
 def _get(client: Client, url: str = URL) -> dict[str, Any]:
+    # The answer is what the envelope holds in data. The envelope itself has its own test below.
     response = client.get(url)
     assert response.status_code == 200
-    body: dict[str, Any] = response.json()
-    return body
+    data: dict[str, Any] = response.json()["data"]
+    return data
 
 
 def _all_keys(value: Any) -> set[str]:
@@ -252,15 +253,30 @@ def test_existing_station_answers_200_with_json(client: Client) -> None:
     assert response["Content-Type"] == "application/json"
 
 
-def test_top_level_keys_are_exactly_the_26_response_fields(client: Client) -> None:
+def test_answer_is_in_the_envelope_with_code_200_and_message_ok(client: Client) -> None:
+    # GIVEN a station
+    _save_full_station()
+
+    # WHEN it is requested
+    response = client.get(URL)
+
+    # THEN the top level holds code, message and data only, and data is the station
+    body = response.json()
+    assert set(body) == {"code", "message", "data"}
+    assert body["code"] == response.status_code == 200
+    assert body["message"] == "OK"
+    assert body["data"]["id"] == STAT_ID
+
+
+def test_data_keys_are_exactly_the_26_response_fields(client: Client) -> None:
     # GIVEN a station with everything
     _save_everything()
 
     # WHEN it is requested
     body = _get(client)
 
-    # THEN the top level has exactly the response fields
-    assert set(body) == TOP_KEYS
+    # THEN data has exactly the response fields
+    assert set(body) == DATA_KEYS
 
 
 def test_nested_objects_have_exactly_their_response_fields(client: Client) -> None:
@@ -394,7 +410,7 @@ def test_empty_columns_are_null_and_keep_their_keys(client: Client) -> None:
     body = _get(client)
 
     # THEN no key is dropped and every missing value is null
-    assert set(body) == TOP_KEYS
+    assert set(body) == DATA_KEYS
     for field in (
         "name",
         "address",
@@ -725,7 +741,7 @@ def test_station_whose_chargers_are_all_deleted_answers_200_with_no_chargers(
 
     # THEN it answers 200 with an empty charger list
     assert response.status_code == 200
-    assert response.json()["chargers"] == []
+    assert response.json()["data"]["chargers"] == []
 
 
 def test_chargers_are_in_id_order(client: Client) -> None:
@@ -761,7 +777,7 @@ def test_one_request_sends_six_queries(
 
     # THEN the full response was built from the six selector queries alone
     assert response.status_code == 200
-    assert len(response.json()["chargers"]) == 2
+    assert len(response.json()["data"]["chargers"]) == 2
 
 
 # --- conclusion and days ---

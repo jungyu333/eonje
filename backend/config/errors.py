@@ -14,6 +14,8 @@ from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import exception_handler as drf_exception_handler
 
+from config.envelope import envelope
+
 _INVALID = "invalid"
 _SERVER_ERROR_MESSAGE = "Internal server error."
 
@@ -28,7 +30,7 @@ def error_body(
     data: dict[str, Any] = {"reason": reason}
     if fields is not None:
         data["fields"] = fields
-    return {"code": status, "message": message, "data": data}
+    return envelope(status, message, data)
 
 
 def exception_handler(exc: Exception, context: dict[str, Any]) -> Response | None:

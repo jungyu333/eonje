@@ -22,7 +22,7 @@ NOW_HOUR = 1
 COMPUTED_AT = datetime(2026, 12, 14, 18, 30, 12, 654321, tzinfo=UTC)
 OBSERVED_AT = datetime(2026, 12, 15, 16, 9, 57, tzinfo=UTC)
 
-TOP_KEYS = {"count", "page", "page_size", "now", "period", "results"}
+DATA_KEYS = {"count", "page", "page_size", "now", "period", "results"}
 ROW_KEYS = {
     "id",
     "name",
@@ -129,10 +129,11 @@ def _save_everything(stat_id: str = "ME000001") -> None:
 
 
 def _get(client: Client, url: str = URL) -> dict[str, Any]:
+    # The answer is what the envelope holds in data. The envelope itself has its own test below.
     response = client.get(url)
     assert response.status_code == 200
-    body: dict[str, Any] = response.json()
-    return body
+    data: dict[str, Any] = response.json()["data"]
+    return data
 
 
 def _ids(body: dict[str, Any]) -> list[str]:
@@ -168,15 +169,30 @@ def test_list_with_stations_answers_200_with_json(client: Client) -> None:
     assert response["Content-Type"] == "application/json"
 
 
-def test_top_level_keys_are_exactly_the_six_response_fields(client: Client) -> None:
+def test_answer_is_in_the_envelope_with_code_200_and_message_ok(client: Client) -> None:
+    # GIVEN a station
+    _save_full_station()
+
+    # WHEN the list is requested
+    response = client.get(URL)
+
+    # THEN the top level holds code, message and data only, and data is the page
+    body = response.json()
+    assert set(body) == {"code", "message", "data"}
+    assert body["code"] == response.status_code == 200
+    assert body["message"] == "OK"
+    assert body["data"]["count"] == 1
+
+
+def test_data_keys_are_exactly_the_six_response_fields(client: Client) -> None:
     # GIVEN a station with everything
     _save_everything()
 
     # WHEN the list is requested
     body = _get(client)
 
-    # THEN the top level has exactly the six fields
-    assert set(body) == TOP_KEYS
+    # THEN data has exactly the six fields
+    assert set(body) == DATA_KEYS
 
 
 def test_row_keys_are_exactly_the_thirteen_response_fields(client: Client) -> None:
@@ -718,9 +734,9 @@ def test_page_past_the_end_answers_200_with_empty_results_and_the_count(
 
     # THEN the answer is 200 with no rows and the full count
     assert response.status_code == 200
-    body = response.json()
-    assert body["results"] == []
-    assert body["count"] == 2
+    data = response.json()["data"]
+    assert data["results"] == []
+    assert data["count"] == 2
 
 
 def test_rows_are_ordered_by_name_then_id(client: Client) -> None:
@@ -757,9 +773,9 @@ def test_no_stations_answers_200_with_count_zero_and_empty_results(client: Clien
 
     # THEN the answer is 200 with count 0 and no rows
     assert response.status_code == 200
-    body = response.json()
-    assert body["count"] == 0
-    assert body["results"] == []
+    data = response.json()["data"]
+    assert data["count"] == 0
+    assert data["results"] == []
 
 
 # --- query count ---
@@ -783,7 +799,7 @@ def test_request_with_rows_sends_six_queries(
 
     # THEN the full response was built from six queries, not one per station
     assert response.status_code == 200
-    assert len(response.json()["results"]) == 2
+    assert len(response.json()["data"]["results"]) == 2
 
 
 def test_invalid_input_sends_no_query(
@@ -972,4 +988,4 @@ def test_station_without_chargers_is_not_listed_but_its_detail_answers_200(
     # THEN the list leaves it out, and its detail still answers 200
     assert listed["results"] == []
     assert response.status_code == 200
-    assert response.json()["id"] == "ME000001"
+    assert response.json()["data"]["id"] == "ME000001"

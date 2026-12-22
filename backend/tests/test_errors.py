@@ -177,10 +177,10 @@ def test_drf_view_returns_200_json_under_current_settings(api: Client) -> None:
     # WHEN it is requested
     response = api.get("/drf/ok")
 
-    # THEN it answers 200 with JSON
+    # THEN it answers 200 with JSON, the view's data inside the envelope
     assert response.status_code == 200
     assert response["Content-Type"] == "application/json"
-    assert response.json() == {"ok": True}
+    assert response.json() == {"code": 200, "message": "OK", "data": {"ok": True}}
 
 
 def test_drf_not_found_returns_404_with_reason_not_found(api: Client) -> None:

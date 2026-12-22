@@ -150,7 +150,8 @@ LOGGING = logging_config(_env.log_level)
 # JSON만 주고받는다. 인증 클래스를 두지 않는다: DRF의 기본값은 auth 앱에 기대는데 그 앱이 없어,
 # 그대로 두면 모든 DRF 뷰가 500이다 (design.md 9장 "API의 기반"). 계정 기능에서 auth와 함께 넣는다
 REST_FRAMEWORK = {
-    "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    # 성공 응답을 code/message/data의 틀에 담는다 (design.md 9장 "응답의 틀")
+    "DEFAULT_RENDERER_CLASSES": ["config.envelope.EnvelopeRenderer"],
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "DEFAULT_AUTHENTICATION_CLASSES": [],
     "UNAUTHENTICATED_USER": None,
