@@ -23,7 +23,8 @@ class EnvelopeRenderer(JSONRenderer):
     """성공 응답의 본문을 틀에 담아 JSON으로 내보낸다 (REST_FRAMEWORK의 DEFAULT_RENDERER_CLASSES).
 
     예외로 만들어진 응답은 exception_handler가 이미 틀에 담았으므로 그대로 둔다.
-    본문이 없는 응답(data가 None)도 그대로 둔다: 204에는 본문이 없어야 한다.
+    204도 그대로 둔다: 본문이 없어야 하는 응답이다. 그 밖에는 data가 None이어도 담는다
+    ("data": null). 뷰가 실수로 None을 넘겨도 빈 본문이 나가지 않는다.
     """
 
     def render(
@@ -33,6 +34,6 @@ class EnvelopeRenderer(JSONRenderer):
         renderer_context: Mapping[str, Any] | None = None,
     ) -> Any:
         response = (renderer_context or {}).get("response")
-        if response is not None and data is not None and not response.exception:
+        if response is not None and response.status_code != 204 and not response.exception:
             data = envelope(response.status_code, _OK, data)
         return super().render(data, accepted_media_type, renderer_context)

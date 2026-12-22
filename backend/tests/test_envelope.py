@@ -39,6 +39,11 @@ class SameKeysView(APIView):
         return Response({"code": "H0", "message": "text", "data": [1]})
 
 
+class NoneView(APIView):
+    def get(self, request: Request) -> Response:
+        return Response(None)
+
+
 class NoContentView(APIView):
     def delete(self, request: Request) -> Response:
         return Response(status=204)
@@ -51,6 +56,7 @@ urlpatterns: list[URLPattern] = [
     path("empty-dict", EmptyDictView.as_view()),
     path("empty-list", EmptyListView.as_view()),
     path("same-keys", SameKeysView.as_view()),
+    path("none", NoneView.as_view()),
     path("no-content", NoContentView.as_view()),
 ]
 
@@ -106,6 +112,26 @@ def test_data_with_the_envelope_field_names_is_not_taken_for_an_envelope(client:
         "message": "OK",
         "data": {"code": "H0", "message": "text", "data": [1]},
     }
+
+
+def test_none_with_status_200_is_put_in_the_envelope_as_null(client: Client) -> None:
+    # GIVEN a view that answers 200 with None
+    # WHEN it is requested
+    response = client.get("/none")
+
+    # THEN the body is an envelope around null, not an empty body
+    assert response.status_code == 200
+    assert response.content != b""
+    assert response.json() == {"code": 200, "message": "OK", "data": None}
+
+
+def test_none_with_status_200_is_served_as_json(client: Client) -> None:
+    # GIVEN a view that answers 200 with None
+    # WHEN it is requested
+    response = client.get("/none")
+
+    # THEN the content type is JSON; DRF drops the header when the rendered body is empty
+    assert response.headers.get("Content-Type") == "application/json"
 
 
 def test_response_without_a_body_stays_empty(client: Client) -> None:
