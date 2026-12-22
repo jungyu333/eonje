@@ -61,7 +61,11 @@ STATION_SPEED_HOURLY = MartTable(
     "agg_station_speed_hourly", STATION_SPEED_HOURLY_COLUMNS, swap=True
 )
 PERIOD = MartTable("agg_period", PERIOD_COLUMNS)
-TABLES = (CHARGER_HOURLY, STATION_HOURLY, STATION_SPEED_HOURLY, PERIOD)
+# 교체는 이 순서대로 테이블을 잠근다. 먼저 잠근 테이블은 뒤의 잠금을 기다리는 동안에도 잠겨
+# 있으므로 덜 읽히는 것부터 둔다: 충전기별(API가 읽지 않는다), 속도별(상세와 speed로 거른 목록),
+# 충전소별(모든 목록과 상세). agg_period는 순서와 상관없이 바꿔 끼운 뒤에 비운다
+# (design.md 6장 "속도별 충전소 집계", 9장 "패턴에 더한 것")
+TABLES = (CHARGER_HOURLY, STATION_SPEED_HOURLY, STATION_HOURLY, PERIOD)
 
 
 class NothingObservedError(RuntimeError):

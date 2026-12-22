@@ -11,6 +11,10 @@ from stations.occupancy import (
     current_slot,
     day_strip,
     grid,
+    is_out_of_service,
+    level,
+    levels,
+    profile,
     summarize_sessions,
     to_cell,
 )
@@ -46,6 +50,7 @@ def _cell(
         dow=1,
         hour=hour,
         rate=None if insufficient else 0.5,
+        level=None if insufficient else 3,
         insufficient=insufficient,
         observable_weeks=1 if insufficient else 4,
         session_count=session_count,
@@ -107,6 +112,91 @@ def test_naive_datetime_is_rejected() -> None:
     # THEN it is rejected
     with pytest.raises(ValueError):
         current_slot(now)
+
+
+# --- level, levels ---
+
+
+@pytest.mark.parametrize("rate", [0.0, 0.0999], ids=["zero", "just-under-0.1"])
+def test_rate_below_ten_percent_is_level_1(rate: float) -> None:
+    # GIVEN a rate below 0.1
+    # WHEN its level is taken
+    result = level(rate)
+
+    # THEN it is level 1
+    assert result == 1
+
+
+@pytest.mark.parametrize(
+    ("rate", "expected"),
+    [
+        (0.1, 2),
+        (0.2999, 2),
+        (0.3, 3),
+        (0.5999, 3),
+        (0.6, 4),
+        (0.7999, 4),
+        (0.8, 5),
+        (1.0, 5),
+    ],
+    ids=[
+        "0.1-is-2",
+        "0.2999-is-2",
+        "0.3-is-3",
+        "0.5999-is-3",
+        "0.6-is-4",
+        "0.7999-is-4",
+        "0.8-is-5",
+        "1.0-is-5",
+    ],
+)
+def test_rate_on_a_bound_is_the_upper_level_and_just_under_it_the_lower(
+    rate: float, expected: int
+) -> None:
+    # GIVEN a rate on a bound (0.1, 0.3, 0.6, 0.8), just under the next one, or 1.0
+    # WHEN its level is taken
+    result = level(rate)
+
+    # THEN a bound belongs to the level above it
+    assert result == expected
+
+
+def test_rate_above_one_is_level_5() -> None:
+    # GIVEN a rate above 1
+    # WHEN its level is taken
+    result = level(1.5)
+
+    # THEN it is still the top level
+    assert result == 5
+
+
+def test_level_of_none_is_none() -> None:
+    # GIVEN no rate
+    # WHEN its level is taken
+    result = level(None)
+
+    # THEN there is no level
+    assert result is None
+
+
+def test_levels_keep_the_count_the_order_and_the_places_of_none() -> None:
+    # GIVEN rates of five bands mixed with None
+    rates = [0.9, None, 0.05, 0.45, None, 0.2, 0.65]
+
+    # WHEN their levels are taken
+    result = levels(rates)
+
+    # THEN there is one level per rate, in the same order, with None where the rate was None
+    assert result == [5, None, 1, 3, None, 2, 4]
+
+
+def test_levels_of_no_rates_are_empty() -> None:
+    # GIVEN no rates
+    # WHEN their levels are taken
+    result = levels([])
+
+    # THEN there are no levels
+    assert result == []
 
 
 # --- to_cell ---
@@ -195,6 +285,48 @@ def test_insufficient_cell_still_gives_observable_weeks_and_session_count() -> N
     assert cell.session_count == 5
 
 
+def test_sufficient_cell_has_the_level_of_its_rate() -> None:
+    # GIVEN a row occupied 2,700 of 3,600 observable seconds over enough weeks (rate 0.75)
+    row = Row(occupied_seconds=2_700, observable_seconds=3_600, observable_weeks=4)
+
+    # WHEN it becomes a cell
+    cell = to_cell(row, min_observable_weeks=MIN_WEEKS)
+
+    # THEN its level is 4, the band from 0.6 to under 0.8
+    assert cell.rate == 0.75
+    assert cell.level == 4
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        Row(occupied_seconds=2_700, observable_seconds=3_600, observable_weeks=MIN_WEEKS - 1),
+        Row(occupied_seconds=0, observable_seconds=0, observable_weeks=4),
+    ],
+    ids=["too-few-weeks", "no-observable-seconds"],
+)
+def test_insufficient_cell_has_no_level(row: Row) -> None:
+    # GIVEN a row that is insufficient
+    # WHEN it becomes a cell
+    cell = to_cell(row, min_observable_weeks=MIN_WEEKS)
+
+    # THEN it has no level
+    assert cell.insufficient is True
+    assert cell.level is None
+
+
+def test_rate_rounded_up_to_a_bound_is_in_the_upper_level() -> None:
+    # GIVEN a row occupied 9,996 of 100,000 seconds: 0.09996, which rounds to 0.1
+    row = Row(occupied_seconds=9_996, observable_seconds=100_000, observable_weeks=4)
+
+    # WHEN it becomes a cell
+    cell = to_cell(row, min_observable_weeks=MIN_WEEKS)
+
+    # THEN the level follows the rounded rate 0.1: level 2, not 1
+    assert cell.rate == 0.1
+    assert cell.level == 2
+
+
 # --- grid ---
 
 
@@ -246,12 +378,26 @@ def test_slot_without_a_row_is_an_insufficient_empty_cell() -> None:
             dow=2,
             hour=8,
             rate=None,
+            level=None,
             insufficient=True,
             observable_weeks=0,
             session_count=0,
             avg_session_seconds=None,
         )
     ]
+
+
+def test_slot_without_a_row_has_no_level_while_slots_with_rows_have_one() -> None:
+    # GIVEN rows (rate 6,000 / 14,400 = 0.4167) for every slot except Friday 17h
+    rows = [Row(dow=dow, hour=hour) for dow, hour in WEEK_ORDER if (dow, hour) != (5, 17)]
+
+    # WHEN the grid is built
+    cells = grid(rows, min_observable_weeks=MIN_WEEKS)
+
+    # THEN Friday 17h has no level and every other cell is level 3
+    by_slot = {(cell.dow, cell.hour): cell.level for cell in cells}
+    assert by_slot.pop((5, 17)) is None
+    assert set(by_slot.values()) == {3}
 
 
 def test_grid_without_rows_is_insufficient_in_all_168_cells() -> None:
@@ -488,3 +634,178 @@ def test_summary_counts_sessions_of_insufficient_cells() -> None:
 
     # THEN the insufficient cell's sessions count: 4 sessions averaging 600 s
     assert summary == SessionSummary(session_count=4, avg_session_seconds=600)
+
+
+# --- is_out_of_service ---
+
+
+def test_all_chargers_abnormal_and_zero_occupied_seconds_is_out_of_service() -> None:
+    # GIVEN 3 chargers, all 3 abnormal, and no occupied time in the period
+    # WHEN the station is judged
+    result = is_out_of_service(charger_count=3, abnormal_count=3, occupied_seconds=0)
+
+    # THEN it is out of service
+    assert result is True
+
+
+def test_all_chargers_abnormal_but_one_occupied_second_is_not_out_of_service() -> None:
+    # GIVEN 3 chargers, all 3 abnormal, and 1 s of occupied time in the period
+    # WHEN the station is judged
+    result = is_out_of_service(charger_count=3, abnormal_count=3, occupied_seconds=1)
+
+    # THEN it is still in service
+    assert result is False
+
+
+def test_one_charger_short_of_all_abnormal_is_not_out_of_service() -> None:
+    # GIVEN 3 chargers of which 2 are abnormal, and no occupied time
+    # WHEN the station is judged
+    result = is_out_of_service(charger_count=3, abnormal_count=2, occupied_seconds=0)
+
+    # THEN it is in service
+    assert result is False
+
+
+def test_station_without_chargers_is_not_out_of_service() -> None:
+    # GIVEN no chargers, so no abnormal one, and no occupied time
+    # WHEN the station is judged
+    result = is_out_of_service(charger_count=0, abnormal_count=0, occupied_seconds=0)
+
+    # THEN it is not out of service: there is nothing to show, not a dead station
+    assert result is False
+
+
+# --- profile ---
+
+# The hourly values of a group of weekdays that the conclusion sentence reads (web-design.md
+# section 7 "결론 문장", rule 3): per hour, the occupied seconds summed over the group's sufficient
+# cells divided by their observable seconds summed. Not the mean of the cells' rates.
+
+WEEKDAYS = {1, 2, 3, 4, 5}
+
+
+def test_profile_has_24_values_ordered_from_hour_0_to_23_whatever_the_row_order() -> None:
+    # GIVEN Monday rows for every hour, each occupied hour + 1 of 100 seconds, shuffled
+    rows = _rows_on(1, HOURS_OF_DAY)
+    random.Random(20261222).shuffle(rows)
+    assert [row.hour for row in rows] != HOURS_OF_DAY
+
+    # WHEN the weekday profile is built
+    values = profile(rows, days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN value i is the value of hour i: (i + 1) / 100
+    assert values == [(hour + 1) / 100 for hour in HOURS_OF_DAY]
+
+
+def test_profile_value_is_summed_occupied_over_summed_observable_not_the_mean_of_rates() -> None:
+    # GIVEN 5h on Monday full for 1,000 of 1,000 s (rate 1.0) and on Tuesday empty for
+    # 3,000 s (rate 0.0)
+    rows = [
+        Row(dow=1, hour=5, occupied_seconds=1_000, observable_seconds=1_000),
+        Row(dow=2, hour=5, occupied_seconds=0, observable_seconds=3_000),
+    ]
+
+    # WHEN the weekday profile is built
+    values = profile(rows, days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN 5h is 1,000 / 4,000 = 0.25, not the mean of the rates (0.5)
+    assert values[5] == 0.25
+
+
+def test_profile_leaves_out_a_cell_observed_for_fewer_weeks_than_the_minimum() -> None:
+    # GIVEN 5h on Monday at 1,000 of 4,000 s for 4 weeks, and on Tuesday full for 3,000 s but
+    # observed for 1 week only
+    rows = [
+        Row(dow=1, hour=5, occupied_seconds=1_000, observable_seconds=4_000, observable_weeks=4),
+        Row(dow=2, hour=5, occupied_seconds=3_000, observable_seconds=3_000, observable_weeks=1),
+    ]
+
+    # WHEN the weekday profile is built with a minimum of 2 weeks
+    values = profile(rows, days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN only Monday counts: 0.25, not 4,000 / 7,000
+    assert values[5] == 0.25
+
+
+def test_profile_leaves_out_a_cell_without_observable_seconds() -> None:
+    # GIVEN 5h on Monday at 1,000 of 4,000 s, and on Tuesday 500 occupied but 0 observable seconds
+    rows = [
+        Row(dow=1, hour=5, occupied_seconds=1_000, observable_seconds=4_000),
+        Row(dow=2, hour=5, occupied_seconds=500, observable_seconds=0),
+    ]
+
+    # WHEN the weekday profile is built
+    values = profile(rows, days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN Tuesday's occupied seconds are not added: 0.25, not 1,500 / 4,000
+    assert values[5] == 0.25
+
+
+def test_profile_hour_without_a_cell_to_add_is_none() -> None:
+    # GIVEN a sufficient Monday row at 3h and an insufficient one at 4h, nothing else
+    rows = [
+        Row(dow=1, hour=3, occupied_seconds=1_800, observable_seconds=3_600),
+        Row(dow=1, hour=4, observable_weeks=1),
+    ]
+
+    # WHEN the weekday profile is built
+    values = profile(rows, days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN 3h has a value and every other hour, the insufficient 4h included, is None
+    assert values[3] == 0.5
+    assert [hour for hour, value in enumerate(values) if value is not None] == [3]
+
+
+def test_profile_without_rows_is_none_in_all_24_hours() -> None:
+    # GIVEN no rows
+    # WHEN the weekday profile is built
+    values = profile([], days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN it has 24 hours, all None
+    assert values == [None] * 24
+
+
+def test_profile_does_not_use_rows_of_days_outside_the_group() -> None:
+    # GIVEN 5h at 1,000 of 4,000 s on Monday and full on Saturday, and 6h full on Sunday only
+    rows = [
+        Row(dow=1, hour=5, occupied_seconds=1_000, observable_seconds=4_000),
+        Row(dow=6, hour=5, occupied_seconds=4_000, observable_seconds=4_000),
+        Row(dow=7, hour=6, occupied_seconds=4_000, observable_seconds=4_000),
+    ]
+
+    # WHEN the weekday profile is built
+    values = profile(rows, days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN 5h is Monday's alone and 6h, which only the weekend has, is None
+    assert values[5] == 0.25
+    assert values[6] is None
+
+
+def test_profile_of_a_single_day_uses_that_day_only() -> None:
+    # GIVEN 5h at 1,000 of 4,000 s on Monday and full on Tuesday
+    rows = [
+        Row(dow=1, hour=5, occupied_seconds=1_000, observable_seconds=4_000),
+        Row(dow=2, hour=5, occupied_seconds=4_000, observable_seconds=4_000),
+    ]
+
+    # WHEN the profile of Tuesday alone is built
+    values = profile(rows, days=[2], min_observable_weeks=MIN_WEEKS)
+
+    # THEN 5h is Tuesday's value
+    assert values[5] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("occupied", "expected"),
+    [(1_200, 0.3333), (2_400, 0.6667)],
+    ids=["one-third", "two-thirds"],
+)
+def test_profile_value_is_rounded_to_four_places(occupied: int, expected: float) -> None:
+    # GIVEN 9h on Monday occupied for one or two thirds of 3,600 s
+    rows = [Row(dow=1, hour=9, occupied_seconds=occupied, observable_seconds=3_600)]
+
+    # WHEN the weekday profile is built
+    values = profile(rows, days=WEEKDAYS, min_observable_weeks=MIN_WEEKS)
+
+    # THEN the value is rounded to four places
+    assert values[9] == expected

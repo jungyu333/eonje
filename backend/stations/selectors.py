@@ -9,17 +9,17 @@ _station_row, _code_counts)로 나눈다.
 """
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from django.db.models import Case, Count, Exists, F, OuterRef, Q, QuerySet, When
+from django.db.models import Case, Count, Exists, F, OuterRef, Q, QuerySet, Sum, When
 from django.db.models.functions import Collate
 
-from mart.models import AggPeriod, AggStationHourly, Charger, Station
+from mart.models import AggPeriod, AggStationHourly, AggStationSpeedHourly, Charger, Station
 from pipeline.models import ChargerState
-from stations import codes, occupancy
+from stations import codes, occupancy, sentences
 
 # 이름을 비교하는 정렬 규칙. DB의 기본 규칙(en_US.utf8)은 한글을 가나다순으로 놓지 않고
 # 1만 3천 행의 정렬에 1.7초가 걸린다. 순서는 기호, 숫자, 한글, 영문이다
@@ -64,17 +64,51 @@ class OutputRange:
 
 
 @dataclass(frozen=True, slots=True)
+class PatternCell:
+    """칸 하나와 그 칸의 빈 자리 문장. "부족"인 칸은 문장이 None이다."""
+
+    cell: occupancy.Cell
+    free_text: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class Occupancy:
     """충전소의 점유 패턴. cells는 언제나 168칸이고 요일, 시간 순서다."""
 
     period: AggPeriod
     sessions: occupancy.SessionSummary
-    cells: list[occupancy.Cell]
+    cells: list[PatternCell]
+
+
+@dataclass(frozen=True, slots=True)
+class SpeedPattern:
+    """한 종류(급속 또는 완속)의 충전기만으로 만든 패턴. charger_count는 그 종류의 충전기 수다.
+
+    conclusion과 days는 충전소 전체의 것과 같은 규칙을 그 종류의 집계에 쓴 것이다.
+    """
+
+    charger_count: int
+    conclusion: sentences.Conclusion
+    days: list[sentences.DaySentence]
+    occupancy: Occupancy
+
+
+@dataclass(frozen=True, slots=True)
+class BySpeed:
+    """종류별 패턴. 그 종류의 집계가 없으면 None이다. 출력을 모르는 충전기는 어느 쪽에도 없다."""
+
+    fast: SpeedPattern | None
+    slow: SpeedPattern | None
 
 
 @dataclass(frozen=True, slots=True)
 class StationDetail:
-    """충전소 상세 응답 하나에 필요한 것 전부. 집계가 없는 충전소는 occupancy가 None이다."""
+    """충전소 상세 응답 하나에 필요한 것 전부. 집계가 없는 충전소는 occupancy가 None이다.
+
+    abnormal_count는 마지막 상태가 비정상인 충전기의 수이고, out_of_service는 죽은 충전소라는
+    뜻이다 (occupancy.is_out_of_service). conclusion은 언제나 있고 (죽은 충전소와 집계가 없는
+    충전소도 그 문장이 있다), days는 요일마다의 문장 일곱이며 집계가 없으면 None이다.
+    """
 
     station: Station
     facility_label: str | None
@@ -83,19 +117,33 @@ class StationDetail:
     chargers: list[ChargerDetail]
     charger_count: ChargerCount
     output_kw: OutputRange
+    abnormal_count: int
+    out_of_service: bool
     now: occupancy.Slot
+    conclusion: sentences.Conclusion
+    days: list[sentences.DaySentence] | None
     occupancy: Occupancy | None
+    by_speed: BySpeed
 
 
 @dataclass(frozen=True, slots=True)
 class StationRow:
-    """목록의 한 줄. today는 오늘 요일의 0시~23시 점유율 24개이고, 집계가 없는 충전소는 None이다."""
+    """목록의 한 줄. today는 오늘 요일의 0시~23시 점유율 24개이고 today_levels는 그 단계다.
+
+    집계가 없는 충전소는 둘 다 None이다. summary는 지금 칸의 한마디이고 언제나 있다.
+    speed로 거른 목록에서는 셋 다 그 종류의 충전기만의 값이다.
+    abnormal_count와 out_of_service의 뜻은 상세와 같다.
+    """
 
     station: Station
     facility_label: str | None
     restricted: bool | None
     charger_count: ChargerCount
+    abnormal_count: int
+    out_of_service: bool
+    summary: sentences.Sentence
     today: list[float | None] | None
+    today_levels: list[int | None] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,8 +176,9 @@ class CodeCount:
 def station_detail(stat_id: str, *, now: datetime) -> StationDetail | None:
     """충전소 하나의 상세. 없는 충전소는 None이다.
 
-    쿼리는 다섯 번이다: 충전소, 충전기, 충전기의 상태, 집계 기간, 집계 행. 집계 기간이 없으면
-    집계 행을 읽지 않아 네 번, 없는 충전소는 한 번이다. now는 "지금 칸"을 정하는 시각이다.
+    쿼리는 여섯 번이다: 충전소, 충전기, 충전기의 상태, 집계 기간, 집계 행, 종류별 집계 행.
+    집계 기간이 없으면 집계 행을 읽지 않아 네 번, 없는 충전소는 한 번이다.
+    now는 "지금 칸"을 정하는 시각이다.
     """
     # NUL 문자는 Postgres가 글자 값으로 받지 않는다. 그런 키의 충전소는 있을 수 없다
     if "\x00" in stat_id:
@@ -144,8 +193,12 @@ def station_detail(stat_id: str, *, now: datetime) -> StationDetail | None:
     # charger_state에는 마트에 없는 충전기도 있다. 충전소의 것을 다 읽고 엮을 때 맞춘다
     states = list(ChargerState.objects.filter(stat_id=stat_id))
     period = AggPeriod.objects.first()
-    rows = list(AggStationHourly.objects.filter(station_id=stat_id)) if period is not None else []
-    return _assemble(station, chargers, states, period, rows, now=now)
+    rows: list[AggStationHourly] = []
+    speed_rows: list[AggStationSpeedHourly] = []
+    if period is not None:
+        rows = list(AggStationHourly.objects.filter(station_id=stat_id))
+        speed_rows = list(AggStationSpeedHourly.objects.filter(station_id=stat_id))
+    return _assemble(station, chargers, states, period, rows, speed_rows, now=now)
 
 
 def _assemble(
@@ -154,11 +207,28 @@ def _assemble(
     states: Iterable[ChargerState],
     period: AggPeriod | None,
     rows: Sequence[AggStationHourly],
+    speed_rows: Sequence[AggStationSpeedHourly],
     *,
     now: datetime,
 ) -> StationDetail:
-    """읽은 행들을 결과 객체 하나로 엮는다. DB를 읽지 않는다. chargers의 순서를 지킨다."""
+    """읽은 행들을 결과 객체 하나로 엮는다. DB를 읽지 않는다. chargers의 순서를 지킨다.
+
+    speed_rows는 이 충전소의 종류별 집계 행 전부다 (급속과 완속이 섞여 있다).
+    """
+    charger_count = _count(chargers)
     state_by_charger = {state.charger_id: state for state in states}
+    # 마트에 있는(삭제 표시가 아닌) 충전기의 상태만 센다. 상태를 본 적이 없는 충전기는 세지 않는다
+    abnormal_count = _abnormal_count(
+        state_by_charger[charger.charger_id].status_code
+        for charger in chargers
+        if charger.charger_id in state_by_charger
+    )
+    out_of_service = occupancy.is_out_of_service(
+        charger_count=len(chargers),
+        abnormal_count=abnormal_count,
+        # 집계 기간이 없으면 rows가 비어 있다: 찬 시간은 0이다
+        occupied_seconds=sum(row.occupied_seconds for row in rows),
+    )
     return StationDetail(
         station=station,
         facility_label=codes.facility_label(station.kind),
@@ -168,10 +238,31 @@ def _assemble(
             _charger_detail(charger, state_by_charger.get(charger.charger_id))
             for charger in chargers
         ],
-        charger_count=_count(chargers),
+        charger_count=charger_count,
         output_kw=_output_range(chargers),
+        abnormal_count=abnormal_count,
+        out_of_service=out_of_service,
         now=occupancy.current_slot(now),
-        occupancy=_occupancy(period, rows),
+        conclusion=_conclusion(period, rows, out_of_service=out_of_service),
+        # 집계 기간이 없으면 rows가 비어 있다
+        days=_day_sentences(period, rows) if period is not None and rows else None,
+        occupancy=_occupancy(period, rows, charger_count.total),
+        by_speed=BySpeed(
+            fast=_speed_pattern(
+                period,
+                speed_rows,
+                Charger.Speed.FAST,
+                charger_count.fast,
+                out_of_service=out_of_service,
+            ),
+            slow=_speed_pattern(
+                period,
+                speed_rows,
+                Charger.Speed.SLOW,
+                charger_count.slow,
+                out_of_service=out_of_service,
+            ),
+        ),
     )
 
 
@@ -191,6 +282,11 @@ def _charger_detail(charger: Charger, state: ChargerState | None) -> ChargerDeta
     )
 
 
+def _abnormal_count(status_codes: Iterable[str | None]) -> int:
+    """상태 코드 가운데 묶음이 비정상인 것의 수. 충전기 한 대에 코드 하나를 받는다."""
+    return sum(1 for code in status_codes if codes.status_group(code) is codes.StatusGroup.ABNORMAL)
+
+
 def _count(chargers: Sequence[Charger]) -> ChargerCount:
     return ChargerCount(
         total=len(chargers),
@@ -206,15 +302,82 @@ def _output_range(chargers: Sequence[Charger]) -> OutputRange:
     return OutputRange(lowest=min(outputs), highest=max(outputs))
 
 
-def _occupancy(period: AggPeriod | None, rows: Sequence[AggStationHourly]) -> Occupancy | None:
-    """집계 기간이 없거나 이 충전소의 집계 행이 없으면 None이다."""
+def _speed_pattern(
+    period: AggPeriod | None,
+    speed_rows: Sequence[AggStationSpeedHourly],
+    speed: Charger.Speed,
+    charger_count: int,
+    *,
+    out_of_service: bool,
+) -> SpeedPattern | None:
+    """종류별 집계 행에서 한 종류의 패턴을 만든다. 그 종류의 행이 없으면 None이다.
+
+    out_of_service는 충전소 전체의 판정이다: 죽은 충전소는 어느 종류로 봐도 죽은 충전소다.
+    """
+    rows = [row for row in speed_rows if row.speed == speed]
+    pattern = _occupancy(period, rows, charger_count)
+    if pattern is None:
+        return None
+    return SpeedPattern(
+        charger_count=charger_count,
+        conclusion=_conclusion(pattern.period, rows, out_of_service=out_of_service),
+        days=_day_sentences(pattern.period, rows),
+        occupancy=pattern,
+    )
+
+
+def _conclusion(
+    period: AggPeriod | None, rows: Sequence[occupancy.Measures], *, out_of_service: bool
+) -> sentences.Conclusion:
+    """결론 문장. 집계 기간이 없거나 집계 행이 없어도 있다.
+
+    그때는 기록이 없다는 문장이거나 죽은 충전소라는 문장이다.
+    """
+    if period is None or not rows:
+        return sentences.conclusion(None, out_of_service=out_of_service)
+    profiles = sentences.Profiles(
+        weekday=_profile(period, rows, occupancy.WEEKDAYS),
+        weekend=_profile(period, rows, occupancy.WEEKEND),
+        week=_profile(period, rows, occupancy.DAYS),
+    )
+    return sentences.conclusion(profiles, out_of_service=out_of_service)
+
+
+def _day_sentences(
+    period: AggPeriod, rows: Sequence[occupancy.Measures]
+) -> list[sentences.DaySentence]:
+    """요일마다의 문장 일곱. 죽은 충전소인지는 보지 않는다: 그런 곳의 패턴은 화면이 쓰지 않는다."""
+    return [
+        sentences.DaySentence(
+            dow=dow, sentence=sentences.day_sentence(_profile(period, rows, [dow]))
+        )
+        for dow in occupancy.DAYS
+    ]
+
+
+def _profile(
+    period: AggPeriod, rows: Sequence[occupancy.Measures], days: Collection[int]
+) -> list[float | None]:
+    return occupancy.profile(rows, days=days, min_observable_weeks=period.min_observable_weeks)
+
+
+def _occupancy(
+    period: AggPeriod | None, rows: Sequence[occupancy.Measures], charger_count: int
+) -> Occupancy | None:
+    """집계 기간이 없거나 집계 행이 없으면 None이다. 충전소 전체와 종류별 집계가 함께 쓴다.
+
+    charger_count는 rows가 합친 충전기의 수다. 칸의 빈 자리 문장이 "몇 대 중"에 쓴다.
+    """
     if period is None or not rows:
         return None
     cells = occupancy.grid(rows, min_observable_weeks=period.min_observable_weeks)
     return Occupancy(
         period=period,
         sessions=occupancy.summarize_sessions(cells),
-        cells=cells,
+        cells=[
+            PatternCell(cell=cell, free_text=sentences.free_text(cell.rate, charger_count))
+            for cell in cells
+        ],
     )
 
 
@@ -239,9 +402,15 @@ def station_list(
     않는다) 모든 낱말이 그래야 한다. 낱말이 있으면 모든 낱말이 이름에 들어 있는 충전소가 먼저
     나오고, 그 안에서와 나머지에서는 위의 순서다.
 
-    쿼리는 다섯 번이다: 수 세기, 충전소 한 페이지, 그 충전소들의 충전기 수, 집계 기간, 그 충전소들의
-    오늘 요일 집계 행. 집계 기간이 없으면 집계 행을 읽지 않는다. 줄이 없는 페이지(끝을 넘었거나
-    거른 결과가 없다)는 수 세기와 집계 기간, 두 번이다. 충전소마다 묻지 않는다.
+    speed를 주면 today, today_levels, summary는 그 종류의 충전기만의 것이다
+    (종류별 집계에서 읽는다).
+    charger_count, abnormal_count, out_of_service는 걸러도 충전소 전체의 값이다.
+
+    쿼리는 여섯 번이다: 수 세기, 충전소 한 페이지, 그 충전소들의 충전기, 그 충전소들의 충전기 상태,
+    집계 기간, 그 충전소들의 오늘 요일 집계 행. 충전기가 모두 비정상인 충전소가 그 페이지에 있으면
+    그 충전소들의 찬 시간을 더하는 한 번이 더 든다. 집계 기간이 없으면 집계 행도 찬 시간도 읽지
+    않는다. 줄이 없는 페이지(끝을 넘었거나 거른 결과가 없다)는 수 세기와 집계 기간, 두 번이다.
+    충전소마다 묻지 않는다.
     값의 검사(page와 page_size의 범위, NUL 문자)는 부르는 쪽이 한다. now는 오늘 요일을 정한다.
     """
     slot = occupancy.current_slot(now)
@@ -283,21 +452,54 @@ def station_list(
 
     stat_ids = [station.stat_id for station in stations]
     counts: dict[str, dict[str | None, int]] = defaultdict(dict)
-    rows: dict[str, list[AggStationHourly]] = defaultdict(list)
+    alive_ids: dict[str, set[str]] = defaultdict(set)
+    abnormal: dict[str, int] = {}
+    occupied: dict[str, int] = {}
+    rows: dict[str, list[occupancy.Measures]] = defaultdict(list)
     if stat_ids:
-        # 삭제 표시인 충전기는 세지 않는다 (상세와 같다). order_by()는 묶는 컬럼만 남긴다
-        grouped = (
+        # 삭제 표시인 충전기는 세지 않는다 (상세와 같다). DB에서 묶어 세지 않고 키를 읽는다:
+        # 어느 상태가 이 충전기들의 것인지 맞춰야 한다
+        charger_keys = (
             Charger.objects.filter(station_id__in=stat_ids)
             .exclude(del_yn="Y")
-            .values_list("station_id", "speed")
-            .annotate(chargers=Count("id"))
-            .order_by()
+            .values_list("station_id", "charger_id", "speed")
         )
-        for stat_id, charger_speed, chargers in grouped:
-            counts[stat_id][charger_speed] = chargers
+        for stat_id, charger_id, charger_speed in charger_keys:
+            counts[stat_id][charger_speed] = counts[stat_id].get(charger_speed, 0) + 1
+            alive_ids[stat_id].add(charger_id)
+        # charger_state에는 마트에 없는 충전기도 있다. 위에서 읽은 충전기의 것만 센다
+        states = ChargerState.objects.filter(stat_id__in=stat_ids).values_list(
+            "stat_id", "charger_id", "status_code"
+        )
+        status_codes: dict[str, list[str | None]] = defaultdict(list)
+        for stat_id, charger_id, status_code in states:
+            if charger_id in alive_ids.get(stat_id, ()):
+                status_codes[stat_id].append(status_code)
+        abnormal = {stat_id: _abnormal_count(found) for stat_id, found in status_codes.items()}
         if period is not None:
-            for row in AggStationHourly.objects.filter(station_id__in=stat_ids, dow=slot.dow):
+            # speed로 거른 목록의 띠는 그 종류의 것이다: 급속을 찾는 사람에게 완속이 섞인 패턴은
+            # 틀린 답이다 (design.md 6장 "속도별 충전소 집계")
+            today_rows: QuerySet[AggStationHourly] | QuerySet[AggStationSpeedHourly]
+            if speed is None:
+                today_rows = AggStationHourly.objects.filter(station_id__in=stat_ids, dow=slot.dow)
+            else:
+                today_rows = AggStationSpeedHourly.objects.filter(
+                    station_id__in=stat_ids, dow=slot.dow, speed=speed
+                )
+            for row in today_rows:
                 rows[row.station_id].append(row)
+            # 찬 시간은 충전기가 모두 비정상인 충전소에서만 쓰인다. 드문 경우라 그때만 읽는다
+            all_abnormal = [
+                stat_id for stat_id, found in abnormal.items() if found == len(alive_ids[stat_id])
+            ]
+            if all_abnormal:
+                summed = (
+                    AggStationHourly.objects.filter(station_id__in=all_abnormal)
+                    .values_list("station_id")
+                    .annotate(seconds=Sum("occupied_seconds"))
+                    .order_by()
+                )
+                occupied = dict(summed)
 
     return StationPage(
         count=count,
@@ -311,7 +513,10 @@ def station_list(
                 counts.get(station.stat_id, {}),
                 rows.get(station.stat_id, []),
                 period,
-                dow=slot.dow,
+                slot=slot,
+                speed=speed,
+                abnormal_count=abnormal.get(station.stat_id, 0),
+                occupied_seconds=occupied.get(station.stat_id, 0),
             )
             for station in stations
         ],
@@ -321,29 +526,54 @@ def station_list(
 def _station_row(
     station: Station,
     chargers_by_speed: Mapping[str | None, int],
-    rows: Sequence[AggStationHourly],
+    rows: Sequence[occupancy.Measures],
     period: AggPeriod | None,
     *,
-    dow: int,
+    slot: occupancy.Slot,
+    speed: Charger.Speed | None,
+    abnormal_count: int,
+    occupied_seconds: int,
 ) -> StationRow:
     """충전소 하나와 그 충전소의 값들을 목록의 한 줄로 엮는다. DB를 읽지 않는다.
 
     chargers_by_speed는 speed별 충전기 수다 (speed를 모르는 충전기는 None 아래에 있다).
     집계 기간이 없거나 이 충전소의 오늘 요일 집계 행이 없으면 today는 None이다.
+    rows는 충전소 전체의 행이거나 한 종류의 행이다 (speed로 거른 목록). speed는 rows가 어느 쪽인지를
+    말한다: 한마디의 "몇 대 중"이 그 종류의 충전기 수가 된다. slot은 지금 칸이다.
+    occupied_seconds는 집계 기간 전체에서 찬 시간이다 (rows는 오늘 요일뿐이다). 충전기가 모두
+    비정상일 때만 쓰이므로 그 밖의 충전소는 0을 줘도 된다.
     """
+    charger_count = ChargerCount(
+        total=sum(chargers_by_speed.values()),
+        fast=chargers_by_speed.get(Charger.Speed.FAST, 0),
+        slow=chargers_by_speed.get(Charger.Speed.SLOW, 0),
+    )
     today = None
     if period is not None and rows:
-        today = occupancy.day_strip(rows, dow=dow, min_observable_weeks=period.min_observable_weeks)
+        today = occupancy.day_strip(
+            rows, dow=slot.dow, min_observable_weeks=period.min_observable_weeks
+        )
+    out_of_service = occupancy.is_out_of_service(
+        charger_count=charger_count.total,
+        abnormal_count=abnormal_count,
+        occupied_seconds=occupied_seconds,
+    )
     return StationRow(
         station=station,
         facility_label=codes.facility_label(station.kind),
         restricted=codes.yes_no(station.limit_yn),
-        charger_count=ChargerCount(
-            total=sum(chargers_by_speed.values()),
-            fast=chargers_by_speed.get(Charger.Speed.FAST, 0),
-            slow=chargers_by_speed.get(Charger.Speed.SLOW, 0),
+        charger_count=charger_count,
+        abnormal_count=abnormal_count,
+        out_of_service=out_of_service,
+        summary=sentences.summary(
+            out_of_service=out_of_service,
+            rate=None if today is None else today[slot.hour],
+            charger_count=(
+                charger_count.total if speed is None else chargers_by_speed.get(speed, 0)
+            ),
         ),
         today=today,
+        today_levels=None if today is None else occupancy.levels(today),
     )
 
 

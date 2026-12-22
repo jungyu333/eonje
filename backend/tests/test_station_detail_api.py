@@ -7,7 +7,7 @@ from django.db import connection
 from django.test import Client
 from pytest_django import DjangoAssertNumQueries
 
-from mart.models import AggPeriod, AggStationHourly, Charger, Station
+from mart.models import AggPeriod, AggStationHourly, AggStationSpeedHourly, Charger, Station
 
 # The query counts and the selector's arithmetic (counts, output range, current slot) are covered
 # by test_station_selectors.py. These tests look at HTTP and the shape of the response.
@@ -38,20 +38,31 @@ TOP_KEYS = {
     "note",
     "charger_count",
     "output_kw",
+    "abnormal_count",
+    "out_of_service",
     "chargers",
     "now",
+    "conclusion",
+    "days",
     "occupancy",
+    "by_speed",
 }
 CHARGER_KEYS = {"id", "connector", "output_kw", "speed", "charging_method", "floor", "status"}
+SENTENCE_KEYS = {"kind", "text", "highlight"}
+DAY_KEYS = {"dow", "kind", "text", "highlight"}
 CELL_KEYS = {
     "dow",
     "hour",
     "rate",
+    "level",
+    "free_text",
     "insufficient",
     "observable_weeks",
     "session_count",
     "avg_session_seconds",
 }
+# "kind" is not here: the API's `kind` is the kind of a sentence (conclusion.all.kind, days[].kind),
+# not a column. The facility code goes out as facility.code, which the exact key set tests pin down.
 COLUMN_NAMES = {
     "stat_id",
     "stat_nm",
@@ -59,7 +70,6 @@ COLUMN_NAMES = {
     "addr_detail",
     "zcode",
     "zscode",
-    "kind",
     "kind_detail",
     "busi_id",
     "busi_nm",
@@ -181,12 +191,29 @@ def _save_row(dow: int = 1, hour: int = 0, **overrides: Any) -> None:
     _row(dow, hour, **overrides).save()
 
 
+def _save_speed_row(speed: Charger.Speed, dow: int = 1, hour: int = 0, **overrides: Any) -> None:
+    values: dict[str, Any] = {
+        "station_id": STAT_ID,
+        "speed": speed,
+        "dow": dow,
+        "hour": hour,
+        "occupied_seconds": 1800,
+        "observable_seconds": 3600,
+        "observable_weeks": 4,
+        "session_count": 2,
+        "avg_session_seconds": 900,
+    }
+    values.update(overrides)
+    AggStationSpeedHourly(**values).save()
+
+
 def _save_everything() -> None:
     _save_full_station()
     _save_full_charger("01")
     _insert_state("01", "3")
     _save_period()
     _save_row(1, 0)
+    _save_speed_row(Charger.Speed.FAST, 1, 0)
 
 
 def _get(client: Client, url: str = URL) -> dict[str, Any]:
@@ -225,7 +252,7 @@ def test_existing_station_answers_200_with_json(client: Client) -> None:
     assert response["Content-Type"] == "application/json"
 
 
-def test_top_level_keys_are_exactly_the_21_response_fields(client: Client) -> None:
+def test_top_level_keys_are_exactly_the_26_response_fields(client: Client) -> None:
     # GIVEN a station with everything
     _save_everything()
 
@@ -388,6 +415,8 @@ def test_empty_columns_are_null_and_keep_their_keys(client: Client) -> None:
     assert body["facility"] == {"code": None, "label": None, "detail_code": None}
     assert body["operator"] == {"id": None, "name": None, "phone": None}
     assert body["output_kw"] == {"min": None, "max": None}
+    assert body["abnormal_count"] == 0
+    assert body["out_of_service"] is False
     assert body["chargers"] == [
         {
             "id": "01",
@@ -548,6 +577,49 @@ def test_cell_with_too_few_observable_weeks_is_insufficient_with_a_null_rate(
     assert cell["observable_weeks"] == 1
 
 
+def test_every_cell_has_a_level_that_is_null_exactly_where_the_rate_is_null(
+    client: Client,
+) -> None:
+    # GIVEN a period needing 2 weeks, a Monday 0h row at 0.5 over 4 weeks and 1h over 1 week
+    _save_full_station()
+    _save_period(min_observable_weeks=2)
+    _save_row(1, 0, occupied_seconds=1800, observable_seconds=3600, observable_weeks=4)
+    _save_row(1, 1, occupied_seconds=1800, observable_seconds=3600, observable_weeks=1)
+
+    # WHEN the station is requested
+    body = _get(client)
+
+    # THEN 0h is level 3, 1h and the cells without rows have a null level, like their rate
+    cells = body["occupancy"]["cells"]
+    assert all("level" in cell for cell in cells)
+    assert (cells[0]["rate"], cells[0]["level"]) == (0.5, 3)
+    assert (cells[1]["rate"], cells[1]["level"]) == (None, None)
+    assert all((cell["rate"] is None) == (cell["level"] is None) for cell in cells)
+
+
+def test_sufficient_cell_has_a_free_text_and_an_insufficient_one_has_null(
+    client: Client,
+) -> None:
+    # GIVEN 4 chargers, a period needing 2 weeks, a Monday 0h row at 25% over 4 weeks and a
+    # Monday 1h row over 1 week
+    _save_full_station()
+    for charger_id in ("01", "02", "03", "04"):
+        _save_full_charger(charger_id)
+    _save_period(min_observable_weeks=2)
+    _save_row(1, 0, occupied_seconds=900, observable_seconds=3600, observable_weeks=4)
+    _save_row(1, 1, observable_weeks=1)
+
+    # WHEN the station is requested
+    body = _get(client)
+
+    # THEN 0h says 3 of 4 are free, and 1h and the cells without rows have a null free_text
+    cells = body["occupancy"]["cells"]
+    assert cells[0]["free_text"] == "보통 4대 중 3대가 비어 있어요"
+    assert cells[1]["insufficient"] is True
+    assert cells[1]["free_text"] is None
+    assert all(cell["free_text"] is None for cell in cells[1:])
+
+
 def test_cell_with_no_sessions_has_a_null_average_session_length(client: Client) -> None:
     # GIVEN a Monday 0h row with no sessions
     _save_full_station()
@@ -577,6 +649,41 @@ def test_now_is_a_day_from_1_to_7_and_an_hour_from_0_to_23(client: Client) -> No
 
 
 # --- chargers ---
+
+
+def test_detail_gives_abnormal_count_as_an_integer_and_out_of_service_as_a_boolean(
+    client: Client,
+) -> None:
+    # GIVEN a station with everything whose chargers are in status 5 and 3
+    _save_everything()
+    _save_full_charger("02")
+    _insert_state("02", "5")
+
+    # WHEN the station is requested
+    body = _get(client)
+
+    # THEN one charger is abnormal and the station is in service, as JSON number and boolean
+    assert type(body["abnormal_count"]) is int
+    assert body["abnormal_count"] == 1
+    assert body["out_of_service"] is False
+
+
+def test_station_without_aggregate_rows_still_gives_both_abnormal_fields(
+    client: Client,
+) -> None:
+    # GIVEN a period and a station with no aggregate rows whose only charger is in status 1
+    _save_full_station()
+    _save_full_charger("01")
+    _insert_state("01", "1")
+    _save_period()
+
+    # WHEN the station is requested
+    body = _get(client)
+
+    # THEN occupancy is null but the two fields are not: the station is out of service
+    assert body["occupancy"] is None
+    assert body["abnormal_count"] == 1
+    assert body["out_of_service"] is True
 
 
 def test_charger_never_observed_has_a_null_status(client: Client) -> None:
@@ -634,7 +741,7 @@ def test_chargers_are_in_id_order(client: Client) -> None:
     assert [c["id"] for c in body["chargers"]] == ["01", "02", "03"]
 
 
-def test_one_request_sends_five_queries(
+def test_one_request_sends_six_queries(
     client: Client, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
     # GIVEN a station with chargers, their states, a period and aggregate rows
@@ -646,14 +753,202 @@ def test_one_request_sends_five_queries(
     _save_period()
     _save_row(1, 0)
     _save_row(1, 1)
+    _save_speed_row(Charger.Speed.FAST, 1, 0)
 
     # WHEN it is requested
-    with django_assert_num_queries(5):
+    with django_assert_num_queries(6):
         response = client.get(URL)
 
-    # THEN the full response was built from the five selector queries alone
+    # THEN the full response was built from the six selector queries alone
     assert response.status_code == 200
     assert len(response.json()["chargers"]) == 2
+
+
+# --- conclusion and days ---
+
+# A rate of 0.7 is 2,520 of 3,600 s and 0.2 is 720 of 3,600 s. The sentence rules are covered by
+# test_station_sentences.py; these tests look at the shape of the response.
+
+NIGHT = [22, 23, 0, 1, 2, 3, 4, 5, 6, 7]
+NOT_MIDDAY = [21, 22, 23, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+
+
+def _save_days(dows: list[int], high_hours: list[int]) -> None:
+    """Every hour of the days at 0.7 in high_hours and 0.2 otherwise."""
+    AggStationHourly.objects.bulk_create(
+        _row(dow, hour, occupied_seconds=2_520 if hour in high_hours else 720)
+        for dow in dows
+        for hour in range(24)
+    )
+
+
+def test_conclusion_has_all_weekday_and_weekend_and_a_sentence_has_kind_text_highlight(
+    client: Client,
+) -> None:
+    # GIVEN a station busy from 22h to 8h on weekdays and quiet from 11h to 21h on weekends
+    _save_full_station()
+    _save_full_charger("01")
+    _save_period()
+    _save_days([1, 2, 3, 4, 5], NIGHT)
+    _save_days([6, 7], NOT_MIDDAY)
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN the conclusion has its three keys, all null and the two groups as sentence objects
+    conclusion = body["conclusion"]
+    assert set(conclusion) == {"all", "weekday", "weekend"}
+    assert conclusion["all"] is None
+    assert conclusion["weekday"] == {
+        "kind": "busy",
+        "text": "평일은 밤 10시부터 아침 8시까지 붐벼요",
+        "highlight": "밤 10시부터 아침 8시까지",
+    }
+    assert conclusion["weekend"] == {
+        "kind": "quiet",
+        "text": "주말은 낮 11시부터 밤 9시까지 한가해요",
+        "highlight": "낮 11시부터 밤 9시까지",
+    }
+
+
+def test_one_sentence_conclusion_has_all_with_null_highlight_and_null_groups(
+    client: Client,
+) -> None:
+    # GIVEN a station at 0.2 in every hour of the week
+    _save_full_station()
+    _save_full_charger("01")
+    _save_period()
+    _save_days([1, 2, 3, 4, 5, 6, 7], [])
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN all holds the sentence with its three keys and a null highlight, and the groups are null
+    assert body["conclusion"] == {
+        "all": {"kind": "mostly_free", "text": "거의 늘 여유 있어요", "highlight": None},
+        "weekday": None,
+        "weekend": None,
+    }
+
+
+def test_days_are_seven_rows_of_dow_kind_text_and_highlight(client: Client) -> None:
+    # GIVEN a station busy from 22h to 8h on Monday only
+    _save_full_station()
+    _save_full_charger("01")
+    _save_period()
+    _save_days([1], NIGHT)
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN days has a flat row for each day from 1 to 7, Monday's with its sentence
+    days = body["days"]
+    assert [day["dow"] for day in days] == [1, 2, 3, 4, 5, 6, 7]
+    assert all(set(day) == DAY_KEYS for day in days)
+    assert days[0] == {
+        "dow": 1,
+        "kind": "busy",
+        "text": "밤 10시부터 아침 8시까지 붐벼요",
+        "highlight": "밤 10시부터 아침 8시까지",
+    }
+    assert days[1] == {
+        "dow": 2,
+        "kind": "no_data",
+        "text": "아직 기록이 충분하지 않아요",
+        "highlight": None,
+    }
+
+
+def test_without_aggregate_rows_days_is_null_and_the_conclusion_is_no_data(
+    client: Client,
+) -> None:
+    # GIVEN a station in service with a period but no aggregate rows
+    _save_full_station()
+    _save_full_charger("01")
+    _insert_state("01", "2")
+    _save_period()
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN days is null and the conclusion says there is not enough record
+    assert body["days"] is None
+    assert body["conclusion"] == {
+        "all": {"kind": "no_data", "text": "아직 기록이 충분하지 않아요", "highlight": None},
+        "weekday": None,
+        "weekend": None,
+    }
+
+
+# --- by_speed ---
+
+
+def test_by_speed_has_exactly_the_keys_fast_and_slow(client: Client) -> None:
+    # GIVEN a station with everything
+    _save_everything()
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN by_speed is an object with the two speeds as its keys
+    assert set(body["by_speed"]) == {"fast", "slow"}
+
+
+def test_speed_pattern_has_a_charger_count_and_sentences_and_occupancy_shaped_like_the_overall(
+    client: Client,
+) -> None:
+    # GIVEN a station with two fast chargers, a period, an overall row and a fast row
+    _save_full_station()
+    _save_full_charger("01", speed=Charger.Speed.FAST)
+    _save_full_charger("02", speed=Charger.Speed.FAST)
+    _save_period()
+    _save_row(1, 0)
+    _save_speed_row(Charger.Speed.FAST, 1, 0)
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN the fast pattern holds the fast charger count, a conclusion and days shaped like the
+    # overall ones, and an occupancy with the same keys, period and cell fields as the overall one
+    fast = body["by_speed"]["fast"]
+    assert set(fast) == {"charger_count", "conclusion", "days", "occupancy"}
+    assert fast["charger_count"] == 2
+    assert set(fast["conclusion"]) == set(body["conclusion"])
+    assert set(fast["conclusion"]["all"]) == SENTENCE_KEYS
+    assert len(fast["days"]) == 7
+    assert all(set(day) == DAY_KEYS for day in fast["days"])
+    overall = body["occupancy"]
+    assert set(fast["occupancy"]) == set(overall)
+    assert set(fast["occupancy"]["period"]) == set(overall["period"])
+    assert len(fast["occupancy"]["cells"]) == 168
+    assert all(set(cell) == CELL_KEYS for cell in fast["occupancy"]["cells"])
+
+
+def test_speed_without_aggregate_rows_is_null(client: Client) -> None:
+    # GIVEN a station with a period and fast rows but no slow rows
+    _save_full_station()
+    _save_period()
+    _save_speed_row(Charger.Speed.FAST, 1, 0)
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN fast is an object and slow is null
+    assert body["by_speed"]["fast"] is not None
+    assert body["by_speed"]["slow"] is None
+
+
+def test_without_any_speed_rows_by_speed_is_still_an_object_of_two_nulls(client: Client) -> None:
+    # GIVEN a station with a period and an overall row, but no rows by speed
+    _save_full_station()
+    _save_period()
+    _save_row(1, 0)
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN by_speed is an object whose two speeds are null
+    assert body["by_speed"] == {"fast": None, "slow": None}
 
 
 # --- errors ---

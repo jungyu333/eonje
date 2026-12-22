@@ -4,7 +4,8 @@
 점유율과 "부족" 판정은 여기서 한다 (design.md 6장, 9장 "조회 API의 규칙").
 """
 
-from collections.abc import Iterable, Sequence
+from bisect import bisect_right
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -15,8 +16,16 @@ KST = ZoneInfo("Asia/Seoul")
 
 DAYS = range(1, 8)
 HOURS = range(24)
+# 평일과 주말. 공휴일은 가리지 않는다: 집계가 요일로만 나뉜다 (design.md 9장 "패턴에 더한 것")
+WEEKDAYS = range(1, 6)
+WEEKEND = range(6, 8)
 
 _RATE_DIGITS = 4
+
+# 단계를 가르는 점유율. 넷이 다섯 단계를 만든다: 10% 미만이 1이고 80% 이상이 5다.
+# 설정이 아니라 설계다. 바꾸면 화면의 색이 뜻하는 것이 바뀐다
+# (web-design.md 7장 "데이터 그림의 규칙")
+LEVEL_BOUNDS = (0.1, 0.3, 0.6, 0.8)
 
 
 class Measures(Protocol):
@@ -56,13 +65,14 @@ class Slot:
 class Cell:
     """응답의 칸 하나.
 
-    insufficient이면 rate는 None이다: 믿을 수 없는 값은 내보내지 않는다 (FR-11).
+    insufficient이면 rate와 level은 None이다: 믿을 수 없는 값은 내보내지 않는다 (FR-11).
     session_count는 그 시간에 시작한 세션의 수다. 점유된 시간이 있어도 0일 수 있다.
     """
 
     dow: int
     hour: int
     rate: float | None
+    level: int | None
     insufficient: bool
     observable_weeks: int
     session_count: int
@@ -85,6 +95,21 @@ def current_slot(now: datetime) -> Slot:
     return Slot(dow=local.isoweekday(), hour=local.hour)
 
 
+def level(rate: float | None) -> int | None:
+    """점유율이 속한 단계 1~5. 기준값과 같은 점유율은 위 단계다. None은 None이다.
+
+    응답에 나가는 반올림한 점유율로 가른다: 받은 쪽이 rate로 다시 갈라도 같은 단계가 나온다.
+    """
+    if rate is None:
+        return None
+    return bisect_right(LEVEL_BOUNDS, rate) + 1
+
+
+def levels(rates: Iterable[float | None]) -> list[int | None]:
+    """점유율들의 단계. 순서와 개수가 받은 것과 같다. 하루 띠의 단계다."""
+    return [level(rate) for rate in rates]
+
+
 def to_cell(row: Measures, *, min_observable_weeks: int) -> Cell:
     """집계 행 하나를 칸으로 바꾼다.
 
@@ -99,6 +124,7 @@ def to_cell(row: Measures, *, min_observable_weeks: int) -> Cell:
         dow=row.dow,
         hour=row.hour,
         rate=rate,
+        level=level(rate),
         insufficient=insufficient,
         observable_weeks=row.observable_weeks,
         session_count=row.session_count,
@@ -144,6 +170,40 @@ def day_strip(
     return strip
 
 
+def profile(
+    rows: Iterable[Measures], *, days: Collection[int], min_observable_weeks: int
+) -> list[float | None]:
+    """요일 묶음의 시간별 점유율 24개 (0시~23시). 결론 문장이 읽는 값이다.
+
+    그 시간의 묶음에 든 칸들의 점유된 초의 합 ÷ 볼 수 있었던 초의 합이다. 점유율의 평균이 아니다:
+    충전소의 값과 정의가 같다. "부족"인 칸은 더하지 않고 (판정은 to_cell과 같다), 더할 칸이 없는
+    시간은 None이다.
+    """
+    occupied = [0] * len(HOURS)
+    observable = [0] * len(HOURS)
+    for row in rows:
+        if row.dow not in days:
+            continue
+        if row.observable_weeks < min_observable_weeks or row.observable_seconds <= 0:
+            continue
+        occupied[row.hour] += row.occupied_seconds
+        observable[row.hour] += row.observable_seconds
+    return [
+        round(occupied[hour] / observable[hour], _RATE_DIGITS) if observable[hour] > 0 else None
+        for hour in HOURS
+    ]
+
+
+def is_out_of_service(*, charger_count: int, abnormal_count: int, occupied_seconds: int) -> bool:
+    """죽은 충전소인가: 충전기가 모두 비정상이고 집계 기간 안에 찬 시간이 없다.
+
+    모두 비정상이어도 기간 안에 쓰인 곳은 아니다: 패턴을 그대로 보여 준다. 집계가 없는 곳은
+    찬 시간이 0이다. 충전기가 없는 충전소는 죽은 것이 아니라 보여 줄 것이 없는 것이다
+    (design.md 9장 "패턴에 더한 것").
+    """
+    return charger_count > 0 and abnormal_count == charger_count and occupied_seconds == 0
+
+
 def summarize_sessions(cells: Sequence[Cell]) -> SessionSummary:
     """칸의 세션 수를 더하고, 칸의 평균 길이를 세션 수로 가중해 평균한다.
 
@@ -165,6 +225,7 @@ def _unseen(dow: int, hour: int) -> Cell:
         dow=dow,
         hour=hour,
         rate=None,
+        level=None,
         insufficient=True,
         observable_weeks=0,
         session_count=0,

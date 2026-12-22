@@ -41,6 +41,7 @@ from eonje.load.occupancy import (
     PERIOD,
     STATION_HOURLY,
     STATION_SPEED_HOURLY,
+    TABLES,
     AggResult,
     NothingObservedError,
     aggregate_occupancy,
@@ -374,6 +375,24 @@ def test_prepare_and_replace_get_the_four_tables_with_agg_period_last(
     assert replaced[-1] == PERIOD
 
 
+def test_prepare_and_replace_get_the_swapped_tables_per_charger_then_speed_then_station(
+    aggregated: Aggregated,
+) -> None:
+    # GIVEN the sample aggregated into a fake mart
+    calls = aggregated.mart.calls
+
+    # WHEN the names of the swapped tables given to prepare and to replace are read in order
+    (prepared,) = [tables for kind, tables in calls if kind == "prepare"]
+    (replaced,) = [tables for kind, tables in calls if kind == "replace"]
+    prepared_names = [t.name for t in prepared if t.swap]
+    replaced_names = [t.name for t in replaced if t.swap]
+
+    # THEN both are per charger, then per station and speed, then per station
+    expected = ["agg_occupancy_hourly", "agg_station_speed_hourly", "agg_station_hourly"]
+    assert prepared_names == expected
+    assert replaced_names == expected
+
+
 # --- staged rows ------------------------------------------------------------
 
 
@@ -589,3 +608,12 @@ def test_only_the_three_large_tables_are_swapped() -> None:
         True,
         False,
     )
+
+
+def test_swapped_tables_are_ordered_per_charger_then_speed_then_station() -> None:
+    # GIVEN the tables the flow replaces, in their declared order
+    # WHEN only the swapped ones are kept
+    names = [t.name for t in TABLES if t.swap]
+
+    # THEN the least read comes first: per charger, then per station and speed, then per station
+    assert names == ["agg_occupancy_hourly", "agg_station_speed_hourly", "agg_station_hourly"]

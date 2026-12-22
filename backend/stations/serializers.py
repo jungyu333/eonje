@@ -92,13 +92,17 @@ class PeriodSerializer(_ReadOnlySerializer):
 
 
 class CellSerializer(_ReadOnlySerializer):
-    dow = serializers.IntegerField()
-    hour = serializers.IntegerField()
-    rate = serializers.FloatField()
-    insufficient = serializers.BooleanField()
-    observable_weeks = serializers.IntegerField()
-    session_count = serializers.IntegerField()
-    avg_session_seconds = serializers.IntegerField()
+    """칸 하나 (selectors.PatternCell). 값은 cell에, 문장은 그 옆에 있다."""
+
+    dow = serializers.IntegerField(source="cell.dow")
+    hour = serializers.IntegerField(source="cell.hour")
+    rate = serializers.FloatField(source="cell.rate")
+    level = serializers.IntegerField(source="cell.level")
+    free_text = serializers.CharField()
+    insufficient = serializers.BooleanField(source="cell.insufficient")
+    observable_weeks = serializers.IntegerField(source="cell.observable_weeks")
+    session_count = serializers.IntegerField(source="cell.session_count")
+    avg_session_seconds = serializers.IntegerField(source="cell.avg_session_seconds")
 
 
 class OccupancySerializer(_ReadOnlySerializer):
@@ -106,6 +110,47 @@ class OccupancySerializer(_ReadOnlySerializer):
     session_count = serializers.IntegerField(source="sessions.session_count")
     avg_session_seconds = serializers.IntegerField(source="sessions.avg_session_seconds")
     cells = CellSerializer(many=True)
+
+
+class SentenceSerializer(_ReadOnlySerializer):
+    """문장 하나 (sentences.Sentence). kind로 갈라 쓰고 text를 그대로 보여 준다."""
+
+    kind = serializers.CharField()
+    text = serializers.CharField()
+    highlight = serializers.CharField()
+
+
+class ConclusionSerializer(_ReadOnlySerializer):
+    """결론 문장의 세 자리. all이 있으면 나머지 둘이 null이고, 없으면 둘이 있다."""
+
+    all = SentenceSerializer()
+    weekday = SentenceSerializer()
+    weekend = SentenceSerializer()
+
+
+class DaySentenceSerializer(_ReadOnlySerializer):
+    """한 요일의 문장 (sentences.DaySentence)."""
+
+    dow = serializers.IntegerField()
+    kind = serializers.CharField(source="sentence.kind")
+    text = serializers.CharField(source="sentence.text")
+    highlight = serializers.CharField(source="sentence.highlight")
+
+
+class SpeedPatternSerializer(_ReadOnlySerializer):
+    """한 종류(급속 또는 완속)의 패턴. charger_count는 전체와 달리 정수 하나다."""
+
+    charger_count = serializers.IntegerField()
+    conclusion = ConclusionSerializer()
+    days = DaySentenceSerializer(many=True)
+    occupancy = OccupancySerializer()
+
+
+class BySpeedSerializer(_ReadOnlySerializer):
+    """종류별 패턴. 그 종류의 집계가 없으면 null이다. 키는 언제나 둘 다 있다."""
+
+    fast = SpeedPatternSerializer()
+    slow = SpeedPatternSerializer()
 
 
 class StationDetailSerializer(_ReadOnlySerializer):
@@ -129,9 +174,14 @@ class StationDetailSerializer(_ReadOnlySerializer):
     note = serializers.CharField(source="station.note")
     charger_count = ChargerCountSerializer()
     output_kw = OutputRangeSerializer()
+    abnormal_count = serializers.IntegerField()
+    out_of_service = serializers.BooleanField()
     chargers = ChargerSerializer(many=True)
     now = SlotSerializer()
+    conclusion = ConclusionSerializer()
+    days = DaySentenceSerializer(many=True)
     occupancy = OccupancySerializer()
+    by_speed = BySpeedSerializer()
 
 
 class StationRowFacilitySerializer(_ReadOnlySerializer):
@@ -141,10 +191,21 @@ class StationRowFacilitySerializer(_ReadOnlySerializer):
     label = serializers.CharField(source="facility_label")  # type: ignore[assignment]
 
 
+class SummarySerializer(_ReadOnlySerializer):
+    """목록 한 줄의 한마디 (sentences.Sentence).
+
+    밑줄을 칠 부분이 없는 문장이라 highlight는 내보내지 않는다.
+    """
+
+    kind = serializers.CharField()
+    text = serializers.CharField()
+
+
 class DayOccupancySerializer(_ReadOnlySerializer):
     """목록 한 줄의 점유. 집계가 없는 충전소는 객체가 아니라 null이다."""
 
     today = serializers.ListField(child=serializers.FloatField(allow_null=True))
+    today_levels = serializers.ListField(child=serializers.IntegerField(allow_null=True))
 
     def get_attribute(self, instance: Any) -> Any:
         # DRF는 여기서 None을 받으면 필드를 null로 내보낸다. today만 null인 객체가 되지 않게 한다
@@ -163,6 +224,9 @@ class StationRowSerializer(_ReadOnlySerializer):
     facility = StationRowFacilitySerializer(source="*")
     restricted = serializers.BooleanField()
     charger_count = ChargerCountSerializer()
+    abnormal_count = serializers.IntegerField()
+    out_of_service = serializers.BooleanField()
+    summary = SummarySerializer()
     occupancy = DayOccupancySerializer(source="*")
 
 

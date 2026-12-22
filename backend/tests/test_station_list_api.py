@@ -4,10 +4,11 @@ from typing import Any
 from urllib.parse import quote
 
 import pytest
+from django.db import connection
 from django.test import Client
 from pytest_django import DjangoAssertNumQueries
 
-from mart.models import AggPeriod, AggStationHourly, Charger, Station
+from mart.models import AggPeriod, AggStationHourly, AggStationSpeedHourly, Charger, Station
 
 # The selector's filtering and arithmetic are covered by test_station_selectors.py and the query
 # parameters by test_station_list_query.py. These tests call GET /v1/stations over HTTP and look at
@@ -19,6 +20,7 @@ NOW = datetime(2026, 12, 15, 16, 30, tzinfo=UTC)
 NOW_DOW = 3
 NOW_HOUR = 1
 COMPUTED_AT = datetime(2026, 12, 14, 18, 30, 12, 654321, tzinfo=UTC)
+OBSERVED_AT = datetime(2026, 12, 15, 16, 9, 57, tzinfo=UTC)
 
 TOP_KEYS = {"count", "page", "page_size", "now", "period", "results"}
 ROW_KEYS = {
@@ -31,10 +33,15 @@ ROW_KEYS = {
     "facility",
     "restricted",
     "charger_count",
+    "abnormal_count",
+    "out_of_service",
+    "summary",
     "occupancy",
 }
 PERIOD_KEYS = {"start", "end", "weeks", "min_observable_weeks", "computed_at"}
-COLUMN_NAMES = {"stat_id", "stat_nm", "addr", "zscode", "kind", "limit_yn", "stations", "zscodes"}
+# "kind" is not here: the API's `kind` is the kind of a sentence (summary.kind), not a column. The
+# facility code goes out as facility.code, which the exact key set tests pin down.
+COLUMN_NAMES = {"stat_id", "stat_nm", "addr", "zscode", "limit_yn", "stations", "zscodes"}
 
 pytestmark = pytest.mark.django_db
 
@@ -72,6 +79,19 @@ def _save_full_station(
     # with the station unless the test saves its own (charger=False)
     if charger:
         _save_charger(stat_id, "01", speed=Charger.Speed.FAST, del_yn="N")
+
+
+# The pipeline (eonje) writes charger_state and the backend only reads it, so its rows are written
+# with plain SQL, not through the model (as in test_station_detail_api.py).
+
+
+def _insert_state(stat_id: str, charger_id: str, status_code: str | None) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO charger_state (stat_id, charger_id, status_code, observed_at)"
+            " VALUES (%s, %s, %s, %s)",
+            [stat_id, charger_id, status_code, OBSERVED_AT],
+        )
 
 
 def _save_period(**overrides: Any) -> None:
@@ -159,14 +179,14 @@ def test_top_level_keys_are_exactly_the_six_response_fields(client: Client) -> N
     assert set(body) == TOP_KEYS
 
 
-def test_row_keys_are_exactly_the_ten_response_fields(client: Client) -> None:
+def test_row_keys_are_exactly_the_thirteen_response_fields(client: Client) -> None:
     # GIVEN a station with everything
     _save_everything()
 
     # WHEN the list is requested
     body = _get(client)
 
-    # THEN its row has exactly the ten fields
+    # THEN its row has exactly the thirteen fields
     assert len(body["results"]) == 1
     assert set(body["results"][0]) == ROW_KEYS
 
@@ -192,7 +212,8 @@ def test_nested_objects_have_exactly_their_response_fields(client: Client) -> No
     # THEN every nested object has exactly its fields
     row = body["results"][0]
     assert set(row["charger_count"]) == {"total", "fast", "slow"}
-    assert set(row["occupancy"]) == {"today"}
+    assert set(row["summary"]) == {"kind", "text"}
+    assert set(row["occupancy"]) == {"today", "today_levels"}
     assert set(body["now"]) == {"dow", "hour"}
     assert set(body["period"]) == PERIOD_KEYS
 
@@ -262,6 +283,84 @@ def test_empty_columns_are_null_and_keep_their_keys(client: Client) -> None:
     for field in ("name", "address", "lat", "lng", "sigungu_code", "restricted", "occupancy"):
         assert row[field] is None, field
     assert row["facility"] == {"code": None, "label": None}
+    assert row["abnormal_count"] == 0
+    assert row["out_of_service"] is False
+    assert row["summary"] == {"kind": "no_data", "text": "아직 기록이 충분하지 않아요"}
+
+
+def test_row_gives_abnormal_count_as_an_integer_and_out_of_service_as_a_boolean(
+    client: Client,
+) -> None:
+    # GIVEN a station with everything whose chargers are in status 4 and 2
+    _save_everything()
+    _save_charger("ME000001", "02", speed=Charger.Speed.SLOW, del_yn="N")
+    _insert_state("ME000001", "01", "4")
+    _insert_state("ME000001", "02", "2")
+
+    # WHEN the list is requested
+    row = _get(client)["results"][0]
+
+    # THEN one charger is abnormal and the station is in service, as JSON number and boolean
+    assert type(row["abnormal_count"]) is int
+    assert row["abnormal_count"] == 1
+    assert row["out_of_service"] is False
+
+
+def test_station_without_aggregate_rows_still_gives_both_abnormal_fields(
+    client: Client,
+) -> None:
+    # GIVEN a period and a station with no aggregate rows whose only charger is in status 9
+    _save_full_station()
+    _insert_state("ME000001", "01", "9")
+    _save_period()
+
+    # WHEN the list is requested
+    row = _get(client)["results"][0]
+
+    # THEN occupancy is null but the two fields are not: the station is out of service
+    assert row["occupancy"] is None
+    assert row["abnormal_count"] == 1
+    assert row["out_of_service"] is True
+
+
+def test_row_summary_has_exactly_kind_and_text_and_no_highlight(client: Client) -> None:
+    # GIVEN a station with everything: one charger, its current hour at 50%
+    _save_everything()
+
+    # WHEN the list is requested
+    row = _get(client)["results"][0]
+
+    # THEN the summary is the free-seat sentence of the current hour, without a highlight key
+    assert row["summary"] == {"kind": "free", "text": "절반쯤 비어 있어요"}
+
+
+def test_station_without_aggregate_rows_has_a_no_data_summary_not_null(client: Client) -> None:
+    # GIVEN a period and a station in service with no aggregate rows
+    _save_full_station()
+    _save_period()
+
+    # WHEN the list is requested
+    row = _get(client)["results"][0]
+
+    # THEN occupancy is null but the summary is an object saying there is not enough record
+    assert row["occupancy"] is None
+    assert row["summary"] == {"kind": "no_data", "text": "아직 기록이 충분하지 않아요"}
+
+
+def test_out_of_service_station_has_an_out_of_service_summary(client: Client) -> None:
+    # GIVEN a period and a station with no aggregate rows whose only charger is in status 9
+    _save_full_station()
+    _insert_state("ME000001", "01", "9")
+    _save_period()
+
+    # WHEN the list is requested
+    row = _get(client)["results"][0]
+
+    # THEN the summary says every charger is broken
+    assert row["summary"] == {
+        "kind": "out_of_service",
+        "text": "지금은 충전기가 모두 고장 상태예요",
+    }
 
 
 def test_unknown_facility_code_is_given_as_received_with_a_null_label(client: Client) -> None:
@@ -324,6 +423,37 @@ def test_hour_with_too_few_observable_weeks_is_null_in_today(client: Client) -> 
     today = body["results"][0]["occupancy"]["today"]
     assert today[4] is None
     assert today[5] == 0.5
+
+
+def test_hour_with_too_few_observable_weeks_is_null_in_today_levels(client: Client) -> None:
+    # GIVEN a period needing 2 weeks, a row today at 4h observable for 1 week, and one at 5h for 4
+    _save_full_station()
+    _save_period(min_observable_weeks=2)
+    _save_row("ME000001", NOW_DOW, 4, observable_weeks=1)
+    _save_row("ME000001", NOW_DOW, 5, observable_weeks=4)
+
+    # WHEN the list is requested
+    body = _get(client)
+
+    # THEN today_levels has 24 values: 4h is null and 5h is the level of 0.5, which is 3
+    today_levels = body["results"][0]["occupancy"]["today_levels"]
+    assert len(today_levels) == 24
+    assert today_levels[4] is None
+    assert today_levels[5] == 3
+
+
+def test_station_without_aggregate_rows_has_null_occupancy_not_an_object_of_nulls(
+    client: Client,
+) -> None:
+    # GIVEN a period and a station with no aggregate rows
+    _save_full_station()
+    _save_period()
+
+    # WHEN the list is requested
+    body = _get(client)
+
+    # THEN its occupancy is null itself, not an object holding null today and today_levels
+    assert body["results"][0]["occupancy"] is None
 
 
 def test_station_without_aggregate_rows_has_null_occupancy_and_stays_listed(
@@ -459,6 +589,34 @@ def test_speed_fast_gives_stations_with_a_fast_charger_counting_all_their_charge
     # THEN only the first station is given, and its count includes the slow chargers
     assert _ids(body) == ["ME000001"]
     assert body["results"][0]["charger_count"] == {"total": 3, "fast": 1, "slow": 2}
+
+
+def test_speed_fast_gives_today_from_the_fast_rows(client: Client) -> None:
+    # GIVEN a period and a station with a fast and a slow charger whose current hour is at 50%
+    # overall, 25% for fast and 75% for slow
+    _save_full_station("ME000001", charger=False)
+    _save_charger("ME000001", "01", speed=Charger.Speed.FAST, del_yn="N")
+    _save_charger("ME000001", "02", speed=Charger.Speed.SLOW, del_yn="N")
+    _save_period()
+    _save_row("ME000001", NOW_DOW, NOW_HOUR, occupied_seconds=1800, observable_seconds=3600)
+    for speed, occupied in ((Charger.Speed.FAST, 900), (Charger.Speed.SLOW, 2700)):
+        AggStationSpeedHourly(
+            station_id="ME000001",
+            speed=speed,
+            dow=NOW_DOW,
+            hour=NOW_HOUR,
+            occupied_seconds=occupied,
+            observable_seconds=3600,
+            observable_weeks=4,
+            session_count=2,
+            avg_session_seconds=900,
+        ).save()
+
+    # WHEN speed=fast is asked for
+    body = _get(client, f"{URL}?speed=fast")
+
+    # THEN today at the current hour is the fast rate
+    assert body["results"][0]["occupancy"]["today"][NOW_HOUR] == 0.25
 
 
 def _save_limit_n_null_and_y() -> None:
@@ -607,7 +765,7 @@ def test_no_stations_answers_200_with_count_zero_and_empty_results(client: Clien
 # --- query count ---
 
 
-def test_request_with_rows_sends_five_queries(
+def test_request_with_rows_sends_six_queries(
     client: Client, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
     # GIVEN two stations with chargers, a period and aggregate rows today
@@ -620,10 +778,10 @@ def test_request_with_rows_sends_five_queries(
     _save_period()
 
     # WHEN the list is requested
-    with django_assert_num_queries(5):
+    with django_assert_num_queries(6):
         response = client.get(URL)
 
-    # THEN the full response was built from five queries, not one per station
+    # THEN the full response was built from six queries, not one per station
     assert response.status_code == 200
     assert len(response.json()["results"]) == 2
 
