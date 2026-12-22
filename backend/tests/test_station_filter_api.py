@@ -248,7 +248,7 @@ def test_methods_other_than_get_and_head_answer_405(
 
     # THEN the answer is 405 method_not_allowed, allowing GET and HEAD
     assert response.status_code == 405
-    assert response.json()["error"]["code"] == "method_not_allowed"
+    assert response.json()["data"]["reason"] == "method_not_allowed"
     assert response["Allow"] == "GET, HEAD"
 
 
@@ -277,7 +277,7 @@ def test_trailing_slash_or_code_suffix_answers_404_not_found(
 
     # THEN the address is unknown: 404 not_found
     assert response.status_code == 404
-    assert response.json()["error"]["code"] == "not_found"
+    assert response.json()["data"]["reason"] == "not_found"
 
 
 # --- agreement with the station list ---

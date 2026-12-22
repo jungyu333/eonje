@@ -183,25 +183,29 @@ def test_drf_view_returns_200_json_under_current_settings(api: Client) -> None:
     assert response.json() == {"ok": True}
 
 
-def test_drf_not_found_returns_404_with_code_not_found(api: Client) -> None:
+def test_drf_not_found_returns_404_with_reason_not_found(api: Client) -> None:
     # GIVEN a DRF view that raises NotFound
     # WHEN it is requested
     response = api.get("/drf/not-found")
 
-    # THEN it answers 404 with code not_found
+    # THEN it answers 404 with reason not_found
     assert response.status_code == 404
-    assert response.json()["error"]["code"] == "not_found"
+    assert response.json()["data"]["reason"] == "not_found"
 
 
-def test_drf_not_found_with_explicit_code_returns_that_code_and_message(api: Client) -> None:
+def test_drf_not_found_with_explicit_code_returns_it_as_reason_with_the_message(
+    api: Client,
+) -> None:
     # GIVEN a DRF view that raises NotFound with its own message and code
     # WHEN it is requested
     response = api.get("/drf/custom-not-found")
 
-    # THEN that code and message are returned
+    # THEN that code is the reason, that message is the message, and code is the status
     assert response.status_code == 404
     assert response.json() == {
-        "error": {"code": "station_not_found", "message": "Station not found."}
+        "code": 404,
+        "message": "Station not found.",
+        "data": {"reason": "station_not_found"},
     }
 
 
@@ -210,9 +214,13 @@ def test_drf_django_http404_returns_fixed_not_found_message(api: Client) -> None
     # WHEN it is requested
     response = api.get("/drf/http404")
 
-    # THEN it answers 404 with code not_found and the fixed message, not the exception's
+    # THEN it answers 404 with reason not_found and the fixed message, not the exception's
     assert response.status_code == 404
-    assert response.json() == {"error": {"code": "not_found", "message": "Not found."}}
+    assert response.json() == {
+        "code": 404,
+        "message": "Not found.",
+        "data": {"reason": "not_found"},
+    }
     assert SECRET not in response.content.decode()
 
 
@@ -221,10 +229,12 @@ def test_drf_django_permission_denied_returns_403_with_fixed_message(api: Client
     # WHEN it is requested
     response = api.get("/drf/permission-denied")
 
-    # THEN it answers 403 with code permission_denied and the fixed message
+    # THEN it answers 403 with reason permission_denied and the fixed message
     assert response.status_code == 403
     assert response.json() == {
-        "error": {"code": "permission_denied", "message": "Permission denied."}
+        "code": 403,
+        "message": "Permission denied.",
+        "data": {"reason": "permission_denied"},
     }
     assert SECRET not in response.content.decode()
 
@@ -237,15 +247,14 @@ def test_drf_permission_denied_with_dict_detail_returns_its_default_message(api:
     # THEN the message is PermissionDenied's default sentence, not the dict's representation
     assert response.status_code == 403
     assert response.json() == {
-        "error": {
-            "code": "permission_denied",
-            "message": str(exceptions.PermissionDenied.default_detail),
-        }
+        "code": 403,
+        "message": str(exceptions.PermissionDenied.default_detail),
+        "data": {"reason": "permission_denied"},
     }
     body = response.content.decode()
     assert SECRET not in body
     assert "ErrorDetail" not in body
-    assert "{" not in response.json()["error"]["message"]
+    assert "{" not in response.json()["message"]
 
 
 def test_drf_exception_with_list_detail_returns_its_default_message(api: Client) -> None:
@@ -256,12 +265,14 @@ def test_drf_exception_with_list_detail_returns_its_default_message(api: Client)
     # THEN the message is NotFound's default sentence, not the list's representation
     assert response.status_code == 404
     assert response.json() == {
-        "error": {"code": "not_found", "message": str(exceptions.NotFound.default_detail)}
+        "code": 404,
+        "message": str(exceptions.NotFound.default_detail),
+        "data": {"reason": "not_found"},
     }
     body = response.content.decode()
     assert SECRET not in body
     assert "ErrorDetail" not in body
-    assert "[" not in response.json()["error"]["message"]
+    assert "[" not in response.json()["message"]
 
 
 def test_drf_exception_with_string_detail_returns_that_string_as_message(api: Client) -> None:
@@ -272,31 +283,30 @@ def test_drf_exception_with_string_detail_returns_that_string_as_message(api: Cl
     # THEN that string is the message as given
     assert response.status_code == 403
     assert response.json() == {
-        "error": {
-            "code": "permission_denied",
-            "message": "Only operators may see this station.",
-        }
+        "code": 403,
+        "message": "Only operators may see this station.",
+        "data": {"reason": "permission_denied"},
     }
 
 
-def test_drf_disallowed_method_returns_405_with_code_method_not_allowed(api: Client) -> None:
+def test_drf_disallowed_method_returns_405_with_reason_method_not_allowed(api: Client) -> None:
     # GIVEN a DRF view that only defines GET
     # WHEN it is requested with POST
     response = api.post("/drf/ok")
 
-    # THEN it answers 405 with code method_not_allowed
+    # THEN it answers 405 with reason method_not_allowed
     assert response.status_code == 405
-    assert response.json()["error"]["code"] == "method_not_allowed"
+    assert response.json()["data"]["reason"] == "method_not_allowed"
 
 
-def test_drf_throttled_returns_429_with_code_throttled_and_retry_after(api: Client) -> None:
+def test_drf_throttled_returns_429_with_reason_throttled_and_retry_after(api: Client) -> None:
     # GIVEN a DRF view that raises Throttled(wait=30)
     # WHEN it is requested
     response = api.get("/drf/throttled")
 
-    # THEN it answers 429 with code throttled and keeps the Retry-After header
+    # THEN it answers 429 with reason throttled and keeps the Retry-After header
     assert response.status_code == 429
-    assert response.json()["error"]["code"] == "throttled"
+    assert response.json()["data"]["reason"] == "throttled"
     assert response["Retry-After"] == "30"
 
 
@@ -305,12 +315,12 @@ def test_drf_field_validation_error_returns_400_with_errors_per_field(api: Clien
     # WHEN it is requested
     response = api.get("/drf/field-invalid")
 
-    # THEN it answers 400 with code invalid and a list of messages per field name
+    # THEN it answers 400 with reason invalid and a list of messages per field name
     assert response.status_code == 400
-    error = response.json()["error"]
-    assert error["code"] == "invalid"
-    assert set(error["fields"]) == {"name", "count"}
-    for messages in error["fields"].values():
+    data = response.json()["data"]
+    assert data["reason"] == "invalid"
+    assert set(data["fields"]) == {"name", "count"}
+    for messages in data["fields"].values():
         assert isinstance(messages, list)
         assert messages
         assert all(isinstance(message, str) for message in messages)
@@ -322,11 +332,11 @@ def test_drf_non_field_validation_error_is_under_non_field_errors(api: Client, u
     # WHEN it is requested
     response = api.get(url)
 
-    # THEN the message sits under fields.non_field_errors
+    # THEN the message sits under data.fields.non_field_errors
     assert response.status_code == 400
-    error = response.json()["error"]
-    assert error["code"] == "invalid"
-    assert error["fields"] == {"non_field_errors": ["start must not be after end"]}
+    data = response.json()["data"]
+    assert data["reason"] == "invalid"
+    assert data["fields"] == {"non_field_errors": ["start must not be after end"]}
 
 
 def test_drf_unhandled_exception_returns_500_without_exception_message(api: Client) -> None:
@@ -334,9 +344,9 @@ def test_drf_unhandled_exception_returns_500_without_exception_message(api: Clie
     # WHEN it is requested
     response = api.get("/drf/unhandled")
 
-    # THEN it answers 500 with code server_error and the message appears nowhere in the response
+    # THEN it answers 500 with reason server_error and the message appears nowhere in the response
     assert response.status_code == 500
-    assert response.json()["error"]["code"] == "server_error"
+    assert response.json()["data"]["reason"] == "server_error"
     assert SECRET not in response.content.decode()
     assert all(SECRET not in value for value in response.headers.values())
 
@@ -363,15 +373,15 @@ def test_drf_unhandled_exception_is_logged_to_django_request_with_exc_info(
 # --- Outside DRF ---
 
 
-def test_unknown_path_returns_404_json_with_code_not_found(api: Client) -> None:
+def test_unknown_path_returns_404_json_with_reason_not_found(api: Client) -> None:
     # GIVEN a path no route matches
     # WHEN it is requested
     response = api.get("/no-such-path")
 
-    # THEN it answers 404 JSON with code not_found
+    # THEN it answers 404 JSON with reason not_found
     assert response.status_code == 404
     assert response["Content-Type"] == "application/json"
-    assert response.json()["error"]["code"] == "not_found"
+    assert response.json()["data"]["reason"] == "not_found"
 
 
 def test_plain_view_unhandled_exception_returns_500_json_without_message(api: Client) -> None:
@@ -379,10 +389,10 @@ def test_plain_view_unhandled_exception_returns_500_json_without_message(api: Cl
     # WHEN it is requested
     response = api.get("/plain/unhandled")
 
-    # THEN it answers 500 JSON with code server_error and without the exception's message
+    # THEN it answers 500 JSON with reason server_error and without the exception's message
     assert response.status_code == 500
     assert response["Content-Type"] == "application/json"
-    assert response.json()["error"]["code"] == "server_error"
+    assert response.json()["data"]["reason"] == "server_error"
     assert SECRET not in response.content.decode()
 
 
@@ -391,72 +401,104 @@ def test_plain_view_permission_denied_returns_403_json(api: Client) -> None:
     # WHEN it is requested
     response = api.get("/plain/permission-denied")
 
-    # THEN it answers 403 JSON with code permission_denied
+    # THEN it answers 403 JSON with reason permission_denied
     assert response.status_code == 403
     assert response["Content-Type"] == "application/json"
-    assert response.json()["error"]["code"] == "permission_denied"
+    assert response.json()["data"]["reason"] == "permission_denied"
 
 
-def test_disallowed_host_returns_400_json_with_code_bad_request(api: Client) -> None:
+def test_disallowed_host_returns_400_json_with_reason_bad_request(api: Client) -> None:
     # GIVEN a Host that is not in ALLOWED_HOSTS
     # WHEN a route is requested with that Host
     response = api.get("/drf/ok", HTTP_HOST="evil.example")
 
-    # THEN it answers 400 JSON with code bad_request
+    # THEN it answers 400 JSON with reason bad_request
     assert response.status_code == 400
     assert response["Content-Type"] == "application/json"
-    assert response.json()["error"]["code"] == "bad_request"
+    assert response.json()["data"]["reason"] == "bad_request"
 
 
 # --- Shape ---
 
 
 @pytest.mark.parametrize(("method", "url", "extra"), VALIDATION_ERRORS + OTHER_ERRORS)
-def test_every_error_response_has_only_error_with_string_code_and_message(
+def test_every_error_response_has_only_code_message_and_data_with_a_string_reason(
     api: Client, method: str, url: str, extra: dict[str, str]
 ) -> None:
     # GIVEN a request that ends in an error
     # WHEN it is sent
     response = getattr(api, method)(url, **extra)
 
-    # THEN the only top-level key is error, holding code and message as strings
+    # THEN the top-level keys are code, message and data, and data holds a reason
     assert response.status_code >= 400
     body = response.json()
-    assert list(body) == ["error"]
-    assert isinstance(body["error"]["code"], str)
-    assert isinstance(body["error"]["message"], str)
+    assert set(body) == {"code", "message", "data"}
+    assert isinstance(body["message"], str)
+    assert body["message"]
+    assert isinstance(body["data"]["reason"], str)
+    assert body["data"]["reason"]
+
+
+@pytest.mark.parametrize(("method", "url", "extra"), VALIDATION_ERRORS + OTHER_ERRORS)
+def test_every_error_response_code_is_its_http_status_as_a_number(
+    api: Client, method: str, url: str, extra: dict[str, str]
+) -> None:
+    # GIVEN a request that ends in an error
+    # WHEN it is sent
+    response = getattr(api, method)(url, **extra)
+
+    # THEN code is the number the response has as its status
+    assert response.status_code >= 400
+    code = response.json()["code"]
+    assert isinstance(code, int)
+    assert code == response.status_code
 
 
 @pytest.mark.parametrize(("method", "url", "extra"), OTHER_ERRORS)
-def test_non_validation_error_response_has_no_fields(
+def test_non_validation_error_data_holds_only_reason(
     api: Client, method: str, url: str, extra: dict[str, str]
 ) -> None:
     # GIVEN a request that ends in an error other than a validation failure
     # WHEN it is sent
     response = getattr(api, method)(url, **extra)
 
-    # THEN the error has no fields key
+    # THEN data has no key but reason
     assert response.status_code >= 400
-    assert "fields" not in response.json()["error"]
+    assert set(response.json()["data"]) == {"reason"}
 
 
 @pytest.mark.parametrize(("method", "url", "extra"), VALIDATION_ERRORS)
-def test_validation_error_response_has_fields(
+def test_validation_error_data_holds_reason_and_fields(
     api: Client, method: str, url: str, extra: dict[str, str]
 ) -> None:
     # GIVEN a request that fails validation
     # WHEN it is sent
     response = getattr(api, method)(url, **extra)
 
-    # THEN the error carries fields
+    # THEN data holds fields beside reason
     assert response.status_code == 400
-    assert "fields" in response.json()["error"]
+    assert set(response.json()["data"]) == {"reason", "fields"}
 
 
 def test_error_body_without_fields_has_no_fields_key() -> None:
-    # GIVEN a code and a message only
+    # GIVEN a status, a reason and a message only
     # WHEN the body is built
-    body = error_body("not_found", "Not found.")
+    body = error_body(404, "not_found", "Not found.")
 
-    # THEN the error holds code and message and no fields key
-    assert body == {"error": {"code": "not_found", "message": "Not found."}}
+    # THEN data holds the reason and no fields key
+    assert body == {"code": 404, "message": "Not found.", "data": {"reason": "not_found"}}
+
+
+def test_error_body_with_fields_puts_them_in_data() -> None:
+    # GIVEN the errors of one field
+    fields = {"page": ["A valid integer is required."]}
+
+    # WHEN the body is built with them
+    body = error_body(400, "invalid", "Invalid input.", fields=fields)
+
+    # THEN they sit in data beside the reason, not at the top level
+    assert body == {
+        "code": 400,
+        "message": "Invalid input.",
+        "data": {"reason": "invalid", "fields": {"page": ["A valid integer is required."]}},
+    }

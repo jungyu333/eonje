@@ -962,7 +962,9 @@ def test_missing_station_answers_404_station_not_found(client: Client) -> None:
     # THEN the answer is 404 with exactly the station_not_found body
     assert response.status_code == 404
     assert response.json() == {
-        "error": {"code": "station_not_found", "message": "Station not found."}
+        "code": 404,
+        "message": "Station not found.",
+        "data": {"reason": "station_not_found"},
     }
 
 
@@ -973,7 +975,7 @@ def test_key_with_a_nul_character_answers_404_station_not_found(client: Client) 
 
     # THEN the answer is 404 station_not_found, not 500
     assert response.status_code == 404
-    assert response.json()["error"]["code"] == "station_not_found"
+    assert response.json()["data"]["reason"] == "station_not_found"
 
 
 def test_trailing_slash_answers_404_not_found_as_an_unknown_address(client: Client) -> None:
@@ -985,7 +987,7 @@ def test_trailing_slash_answers_404_not_found_as_an_unknown_address(client: Clie
 
     # THEN the address itself is unknown: 404 not_found, not station_not_found
     assert response.status_code == 404
-    assert response.json()["error"]["code"] == "not_found"
+    assert response.json()["data"]["reason"] == "not_found"
 
 
 @pytest.mark.parametrize("method", ["post", "put", "patch", "delete", "options"])
@@ -998,7 +1000,7 @@ def test_methods_other_than_get_and_head_answer_405(client: Client, method: str)
 
     # THEN the answer is 405 method_not_allowed, allowing GET and HEAD
     assert response.status_code == 405
-    assert response.json()["error"]["code"] == "method_not_allowed"
+    assert response.json()["data"]["reason"] == "method_not_allowed"
     assert response["Allow"] == "GET, HEAD"
 
 
