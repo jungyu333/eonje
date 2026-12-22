@@ -276,7 +276,8 @@ def test_summary_never_has_a_highlight(
 # The conclusion sentence (web-design.md section 7 "결론 문장"). A profile is 24 hourly values.
 # Drop the two highest and two lowest known values to get "high" and "low". Busy hours are the
 # longest run at or above low + 0.6 * (high - low), quiet hours the longest run at or below
-# low + 0.4 * (high - low). Runs wrap past midnight. Every expected text is worked out by hand.
+# low + 0.4 * (high - low). Runs wrap past midnight. Busy hours averaging 60% or more are "붐벼요",
+# from 30% to below 60% "이용이 많아요". Every expected text is worked out by hand.
 
 LOW = 0.2
 HIGH = 0.7
@@ -301,6 +302,11 @@ def _high_at(hours: Iterable[int], *, high: float = HIGH, low: float = LOW) -> l
 
 def _busy(span: str) -> Sentence:
     return Sentence(kind=Kind.BUSY, text=f"{span} 붐벼요", highlight=span)
+
+
+def _often_used(span: str) -> Sentence:
+    """The busy sentence when the busy hours average below 60%."""
+    return Sentence(kind=Kind.BUSY, text=f"{span} 이용이 많아요", highlight=span)
 
 
 def _quiet(span: str) -> Sentence:
@@ -408,8 +414,8 @@ def test_spread_of_exactly_15_points_is_not_all_day() -> None:
     # WHEN its sentence is made
     sentence = day_sentence(profile)
 
-    # THEN the four hours at 0.55 (from 0.49) are said as busy until midnight
-    assert sentence == _busy("저녁 8시부터 자정까지")
+    # THEN the four hours at 0.55 (from 0.49) are said, as often used: they average below 0.6
+    assert sentence == _often_used("저녁 8시부터 자정까지")
 
 
 def test_spread_just_below_15_points_is_all_day() -> None:
@@ -477,6 +483,60 @@ def test_busy_hours_averaging_below_30_percent_are_mostly_free() -> None:
     assert sentence == MOSTLY_FREE
 
 
+# --- conclusion sentence: the word for the busy hours ---
+
+
+def test_busy_hours_are_worded_by_their_mean_not_by_the_high_value() -> None:
+    # GIVEN 0.5, 0.8, 0.8, 0.5 from 20h and 0.1 elsewhere: the high value (top two dropped) is
+    # 0.5, busy from 0.34, and the four hours average 2.6 / 4 = 0.65
+    profile: list[float | None] = [0.1] * 20 + [0.5, 0.8, 0.8, 0.5]
+
+    # WHEN its sentence is made
+    sentence = day_sentence(profile)
+
+    # THEN the mean of 60% or more makes it busy
+    assert sentence == _busy("저녁 8시부터 자정까지")
+
+
+def test_busy_hours_averaging_exactly_60_percent_are_busy() -> None:
+    # GIVEN 0.6 for ten hours from 22h and 0.2 elsewhere (ten times 0.6 adds up to just below 6
+    # in floating point)
+    profile = _high_at(_hours(22, 10), high=0.6)
+
+    # WHEN its sentence is made
+    sentence = day_sentence(profile)
+
+    # THEN the bound belongs to the busy side
+    assert sentence == _busy("밤 10시부터 아침 8시까지")
+
+
+def test_busy_hours_averaging_just_below_60_percent_are_often_used() -> None:
+    # GIVEN 0.5999 for ten hours from 22h and 0.2 elsewhere
+    profile = _high_at(_hours(22, 10), high=0.5999)
+
+    # WHEN its sentence is made
+    sentence = day_sentence(profile)
+
+    # THEN the word is softer, but the kind is still busy and the hours are underlined
+    assert sentence == Sentence(
+        kind=Kind.BUSY,
+        text="밤 10시부터 아침 8시까지 이용이 많아요",
+        highlight="밤 10시부터 아침 8시까지",
+    )
+
+
+def test_busy_hours_averaging_exactly_30_percent_are_often_used_not_mostly_free() -> None:
+    # GIVEN 0.3 for ten hours from 22h and 0.1 elsewhere (ten times 0.3 adds up to just below 3
+    # in floating point)
+    profile = _high_at(_hours(22, 10), high=0.3, low=0.1)
+
+    # WHEN its sentence is made
+    sentence = day_sentence(profile)
+
+    # THEN the hours are said as often used
+    assert sentence == _often_used("밤 10시부터 아침 8시까지")
+
+
 # --- conclusion sentence: quiet and the rest ---
 
 
@@ -503,6 +563,17 @@ def test_quiet_for_2_hours_says_when_it_is_quiet() -> None:
 
     # THEN those two hours are said as quiet
     assert sentence == _quiet("새벽 3시부터 새벽 5시까지")
+
+
+def test_quiet_sentence_keeps_its_word_when_the_other_hours_are_below_60_percent() -> None:
+    # GIVEN 0.2 from 11h to 21h and 0.5 for the 14 other hours
+    profile = _high_at(_hours(21, 14), high=0.5)
+
+    # WHEN its sentence is made
+    sentence = day_sentence(profile)
+
+    # THEN the quiet hours are said as quiet
+    assert sentence == _quiet("낮 11시부터 밤 9시까지")
 
 
 def test_neither_busy_nor_quiet_hours_is_all_day() -> None:
@@ -718,6 +789,50 @@ def test_different_kinds_give_a_weekday_and_a_weekend_sentence_and_no_all() -> N
             highlight="낮 11시부터 밤 9시까지",
         ),
     )
+
+
+def test_weekday_sentence_says_often_used_after_its_lead_word() -> None:
+    # GIVEN weekdays at 0.5 from 22h to 8h (0.2 elsewhere) and weekends quiet 11h-21h
+    often_used = _high_at(_hours(22, 10), high=0.5)
+    profiles = Profiles(weekday=often_used, weekend=QUIET_11_TO_21, week=often_used)
+
+    # WHEN the conclusion is made
+    result = conclusion(profiles, out_of_service=False)
+
+    # THEN the weekday sentence has the same softer word, and the underline leaves out "평일은"
+    assert result.all is None
+    assert result.weekday == Sentence(
+        kind=Kind.BUSY,
+        text="평일은 밤 10시부터 아침 8시까지 이용이 많아요",
+        highlight="밤 10시부터 아침 8시까지",
+    )
+
+
+@pytest.mark.parametrize(
+    ("week_rate", "expected"),
+    [
+        (0.6143, _busy("밤 10시부터 아침 8시까지")),
+        (0.5571, _often_used("밤 10시부터 아침 8시까지")),
+    ],
+    ids=["week-from-60", "week-below-60"],
+)
+def test_weekdays_from_60_and_weekends_below_give_one_sentence_worded_by_the_week(
+    week_rate: float, expected: Sentence
+) -> None:
+    # GIVEN the same busy hours, weekdays averaging 0.7 and weekends 0.4, and a week profile on
+    # either side of 0.6
+    hours = _hours(22, 10)
+    profiles = Profiles(
+        weekday=_high_at(hours, high=0.7),
+        weekend=_high_at(hours, high=0.4),
+        week=_high_at(hours, high=week_rate),
+    )
+
+    # WHEN the conclusion is made
+    result = conclusion(profiles, out_of_service=False)
+
+    # THEN the different words do not split it: one sentence, its word from the week's mean
+    assert result == Conclusion(all=expected, weekday=None, weekend=None)
 
 
 def test_only_weekdays_without_data_give_two_sentences() -> None:
