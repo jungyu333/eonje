@@ -508,7 +508,7 @@ def test_busy_hours_averaging_below_30_percent_are_mostly_free() -> None:
 def test_busy_hours_are_worded_by_their_mean_not_by_the_high_value() -> None:
     # GIVEN 0.5, 0.8, 0.8, 0.5 from 20h and 0.1 elsewhere: the high value (top two dropped) is
     # 0.5, busy from 0.34, and the four hours average 2.6 / 4 = 0.65
-    profile: list[float | None] = [0.1] * 20 + [0.5, 0.8, 0.8, 0.5]
+    profile = [0.1] * 20 + [0.5, 0.8, 0.8, 0.5]
 
     # WHEN its sentence is made
     sentence = day_sentence(profile)
