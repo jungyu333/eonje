@@ -60,7 +60,8 @@ eonje/        # Pure Python package. Never imports airflow.
   codes/      # Versioned code tables (YAML) + loader
 backend/      # Django + DRF. Owns the serving (mart) tables: models and migrations. Reads pipeline tables as unmanaged models.
               #   Separate uv project. config/ (settings.py: Env via pydantic-settings, urls.py, views.py: /healthz, wsgi.py,
-              #   errors.py: the one error body shape, the DRF exception handler, handler400..500),
+              #   errors.py: the one error body shape, the DRF exception handler, handler400..500,
+              #   envelope.py: the three top-level response fields and the renderer that wraps success answers),
               #   mart/ (models.py: the mart tables, migrations/, management/commands/ensure_schema.py),
               #   pipeline/ (models.py: unmanaged, read-only models of pipeline tables: charger_state),
               #   stations/ (GET /v1/stations, /v1/stations/{stat_id}, /v1/districts, /v1/facilities: urls.py, views.py, selectors.py,
@@ -96,10 +97,15 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   a dev PC; CI has none. `127.0.0.1` is always in `ALLOWED_HOSTS` because the container health check asks that host.
   Run backend commands through the `backend-*` make targets: the root environment has no Django, and the targets
   pass the check-only secret key that loading settings needs.
-- **Every backend error answers with one JSON shape**, `{"error": {"code", "message"}}` plus `fields` on invalid
-  input, built by `error_body` in `backend/config/errors.py`. Views raise DRF exceptions (pass `code=` for a
-  specific one); never build an error body in a view. A `code` once served is never renamed: the web app branches
-  on it. `message` is one English line for developers. The DRF exception handler returns `None` for exceptions
+- **Every `/v1` answer, success or error, is `{"code", "message", "data"}`** and nothing else at the top
+  (`envelope` in `backend/config/envelope.py`). `code` is the HTTP status as a number, and the real status is
+  the same: never answer an error with 200. Success is wrapped in one place, `EnvelopeRenderer` (the default DRF
+  renderer): views and serializers build only what goes in `data` and never write the three fields. `/healthz`
+  is not wrapped (a plain Django view). An error's `data` is `{"reason"}` plus `fields` on invalid input, built
+  by `error_body` in `backend/config/errors.py`. Views raise DRF exceptions (pass `code=` for a specific
+  `reason`); never build an error body in a view, and never return an error as a plain `Response` (the renderer
+  would wrap it as a success). A `reason` once served is never renamed: the web app branches
+  on it. `message` is one English line for developers (`"OK"` on success). The DRF exception handler returns `None` for exceptions
   DRF does not know, so Django logs the stack (`django.request`) and `handler500` answers; never catch them there,
   and never put exception text in a response. Logs go to stdout through `logging_config` (`DJANGO_LOG_LEVEL`,
   upper-case names only); use `logging.getLogger(__name__)`, never `print`. DRF has no authentication classes
@@ -110,7 +116,7 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   `stations/sentences.py`) never touch the database or import Django models: they take a `Protocol` or plain
   numbers. `sentences.py` and `occupancy.py` never import each other: the selector takes
   numbers from one and passes them to the other. A sentence's `kind` once served is never renamed (the web
-  app branches on it, like an error `code`); its thresholds are constants in the rule modules, not settings, and
+  app branches on it, like an error `reason`); its thresholds are constants in the rule modules, not settings, and
   change together with `docs/web-design.md` section 7. `serializers.py` is the only place
   where a column name meets a response name; a serializer never queries and never computes. Response and query
   parameter names are chosen for the API, not copied from columns. A query that sorts by a name a user will see

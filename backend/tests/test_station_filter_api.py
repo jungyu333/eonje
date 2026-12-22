@@ -65,10 +65,11 @@ def _save_station(
 
 
 def _get(client: Client, url: str) -> dict[str, Any]:
+    # The answer is what the envelope holds in data. The envelope itself has its own test below.
     response = client.get(url)
     assert response.status_code == 200
-    body: dict[str, Any] = response.json()
-    return body
+    data: dict[str, Any] = response.json()["data"]
+    return data
 
 
 def _all_keys(value: Any) -> set[str]:
@@ -99,7 +100,7 @@ def _save_mixed(endpoint: Endpoint) -> None:
 # --- shape and names ---
 
 
-def test_answer_is_200_with_results_as_the_only_top_level_key(
+def test_answer_is_in_the_envelope_with_code_200_and_message_ok(
     client: Client, endpoint: Endpoint
 ) -> None:
     # GIVEN stations with chargers
@@ -108,9 +109,25 @@ def test_answer_is_200_with_results_as_the_only_top_level_key(
     # WHEN the list of codes is requested
     response = client.get(endpoint.url)
 
-    # THEN the answer is 200 and the top level holds results only
+    # THEN the top level holds code, message and data only
+    body = response.json()
+    assert set(body) == {"code", "message", "data"}
+    assert body["code"] == response.status_code == 200
+    assert body["message"] == "OK"
+
+
+def test_answer_is_200_with_results_as_the_only_key_of_data(
+    client: Client, endpoint: Endpoint
+) -> None:
+    # GIVEN stations with chargers
+    _save_mixed(endpoint)
+
+    # WHEN the list of codes is requested
+    response = client.get(endpoint.url)
+
+    # THEN the answer is 200 and data holds results only
     assert response.status_code == 200
-    assert set(response.json()) == {"results"}
+    assert set(response.json()["data"]) == {"results"}
 
 
 def test_row_keys_are_code_label_and_station_count_without_column_names(
@@ -199,7 +216,7 @@ def test_no_stations_answers_200_with_empty_results(client: Client, endpoint: En
 
     # THEN the answer is 200 with an empty results list
     assert response.status_code == 200
-    assert response.json() == {"results": []}
+    assert response.json()["data"] == {"results": []}
 
 
 def test_unknown_parameters_give_the_same_answer(client: Client, endpoint: Endpoint) -> None:
@@ -230,7 +247,7 @@ def test_request_sends_one_query(
 
     # THEN the rows were built from one query
     assert response.status_code == 200
-    assert len(response.json()["results"]) == 4
+    assert len(response.json()["data"]["results"]) == 4
 
 
 # --- methods and addresses ---
@@ -248,7 +265,7 @@ def test_methods_other_than_get_and_head_answer_405(
 
     # THEN the answer is 405 method_not_allowed, allowing GET and HEAD
     assert response.status_code == 405
-    assert response.json()["error"]["code"] == "method_not_allowed"
+    assert response.json()["data"]["reason"] == "method_not_allowed"
     assert response["Allow"] == "GET, HEAD"
 
 
@@ -277,7 +294,7 @@ def test_trailing_slash_or_code_suffix_answers_404_not_found(
 
     # THEN the address is unknown: 404 not_found
     assert response.status_code == 404
-    assert response.json()["error"]["code"] == "not_found"
+    assert response.json()["data"]["reason"] == "not_found"
 
 
 # --- agreement with the station list ---

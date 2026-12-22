@@ -22,7 +22,7 @@ NOW_HOUR = 1
 COMPUTED_AT = datetime(2026, 12, 14, 18, 30, 12, 654321, tzinfo=UTC)
 OBSERVED_AT = datetime(2026, 12, 15, 16, 9, 57, tzinfo=UTC)
 
-TOP_KEYS = {"count", "page", "page_size", "now", "period", "results"}
+DATA_KEYS = {"count", "page", "page_size", "now", "period", "results"}
 ROW_KEYS = {
     "id",
     "name",
@@ -129,10 +129,11 @@ def _save_everything(stat_id: str = "ME000001") -> None:
 
 
 def _get(client: Client, url: str = URL) -> dict[str, Any]:
+    # The answer is what the envelope holds in data. The envelope itself has its own test below.
     response = client.get(url)
     assert response.status_code == 200
-    body: dict[str, Any] = response.json()
-    return body
+    data: dict[str, Any] = response.json()["data"]
+    return data
 
 
 def _ids(body: dict[str, Any]) -> list[str]:
@@ -168,15 +169,30 @@ def test_list_with_stations_answers_200_with_json(client: Client) -> None:
     assert response["Content-Type"] == "application/json"
 
 
-def test_top_level_keys_are_exactly_the_six_response_fields(client: Client) -> None:
+def test_answer_is_in_the_envelope_with_code_200_and_message_ok(client: Client) -> None:
+    # GIVEN a station
+    _save_full_station()
+
+    # WHEN the list is requested
+    response = client.get(URL)
+
+    # THEN the top level holds code, message and data only, and data is the page
+    body = response.json()
+    assert set(body) == {"code", "message", "data"}
+    assert body["code"] == response.status_code == 200
+    assert body["message"] == "OK"
+    assert body["data"]["count"] == 1
+
+
+def test_data_keys_are_exactly_the_six_response_fields(client: Client) -> None:
     # GIVEN a station with everything
     _save_everything()
 
     # WHEN the list is requested
     body = _get(client)
 
-    # THEN the top level has exactly the six fields
-    assert set(body) == TOP_KEYS
+    # THEN data has exactly the six fields
+    assert set(body) == DATA_KEYS
 
 
 def test_row_keys_are_exactly_the_thirteen_response_fields(client: Client) -> None:
@@ -718,9 +734,9 @@ def test_page_past_the_end_answers_200_with_empty_results_and_the_count(
 
     # THEN the answer is 200 with no rows and the full count
     assert response.status_code == 200
-    body = response.json()
-    assert body["results"] == []
-    assert body["count"] == 2
+    data = response.json()["data"]
+    assert data["results"] == []
+    assert data["count"] == 2
 
 
 def test_rows_are_ordered_by_name_then_id(client: Client) -> None:
@@ -757,9 +773,9 @@ def test_no_stations_answers_200_with_count_zero_and_empty_results(client: Clien
 
     # THEN the answer is 200 with count 0 and no rows
     assert response.status_code == 200
-    body = response.json()
-    assert body["count"] == 0
-    assert body["results"] == []
+    data = response.json()["data"]
+    assert data["count"] == 0
+    assert data["results"] == []
 
 
 # --- query count ---
@@ -783,7 +799,7 @@ def test_request_with_rows_sends_six_queries(
 
     # THEN the full response was built from six queries, not one per station
     assert response.status_code == 200
-    assert len(response.json()["results"]) == 2
+    assert len(response.json()["data"]["results"]) == 2
 
 
 def test_invalid_input_sends_no_query(
@@ -811,13 +827,14 @@ def test_non_numeric_page_answers_400_invalid_with_the_page_field(client: Client
     # THEN the answer is 400 with the invalid body naming page
     assert response.status_code == 400
     body = response.json()
-    assert set(body) == {"error"}
-    error = body["error"]
-    assert set(error) == {"code", "message", "fields"}
-    assert error["code"] == "invalid"
-    assert isinstance(error["message"], str)
-    assert set(error["fields"]) == {"page"}
-    messages = error["fields"]["page"]
+    assert set(body) == {"code", "message", "data"}
+    assert body["code"] == 400
+    assert isinstance(body["message"], str)
+    data = body["data"]
+    assert set(data) == {"reason", "fields"}
+    assert data["reason"] == "invalid"
+    assert set(data["fields"]) == {"page"}
+    messages = data["fields"]["page"]
     assert isinstance(messages, list)
     assert messages
     assert all(isinstance(message, str) for message in messages)
@@ -832,7 +849,7 @@ def test_three_invalid_parameters_give_three_fields_named_as_the_parameters(
 
     # THEN fields has one key per parameter, by its parameter name
     assert response.status_code == 400
-    assert set(response.json()["error"]["fields"]) == {"page", "speed", "sigungu_code"}
+    assert set(response.json()["data"]["fields"]) == {"page", "speed", "sigungu_code"}
 
 
 def test_page_size_over_100_answers_400(client: Client) -> None:
@@ -844,7 +861,7 @@ def test_page_size_over_100_answers_400(client: Client) -> None:
 
     # THEN the answer is 400, not a page cut to 100
     assert response.status_code == 400
-    assert set(response.json()["error"]["fields"]) == {"page_size"}
+    assert set(response.json()["data"]["fields"]) == {"page_size"}
 
 
 def test_sigungu_code_with_a_nul_character_answers_400_not_500(client: Client) -> None:
@@ -854,9 +871,9 @@ def test_sigungu_code_with_a_nul_character_answers_400_not_500(client: Client) -
 
     # THEN the answer is 400 invalid naming sigungu_code
     assert response.status_code == 400
-    error = response.json()["error"]
-    assert error["code"] == "invalid"
-    assert set(error["fields"]) == {"sigungu_code"}
+    data = response.json()["data"]
+    assert data["reason"] == "invalid"
+    assert set(data["fields"]) == {"sigungu_code"}
 
 
 def test_invalid_speed_message_does_not_echo_the_value(client: Client) -> None:
@@ -879,10 +896,10 @@ def test_restricted_other_than_true_or_false_answers_400_invalid_with_a_message(
 
     # THEN the answer is 400 invalid, and fields.restricted holds a message
     assert response.status_code == 400
-    error = response.json()["error"]
-    assert error["code"] == "invalid"
-    assert set(error["fields"]) == {"restricted"}
-    messages = error["fields"]["restricted"]
+    data = response.json()["data"]
+    assert data["reason"] == "invalid"
+    assert set(data["fields"]) == {"restricted"}
+    messages = data["fields"]["restricted"]
     assert isinstance(messages, list)
     assert messages
     assert all(isinstance(message, str) and message for message in messages)
@@ -899,10 +916,10 @@ def test_q_of_51_characters_answers_400_invalid_with_a_message_in_fields_q(
 
     # THEN the answer is 400 invalid, and fields.q holds a message
     assert response.status_code == 400
-    error = response.json()["error"]
-    assert error["code"] == "invalid"
-    assert set(error["fields"]) == {"q"}
-    messages = error["fields"]["q"]
+    data = response.json()["data"]
+    assert data["reason"] == "invalid"
+    assert set(data["fields"]) == {"q"}
+    messages = data["fields"]["q"]
     assert isinstance(messages, list)
     assert messages
     assert all(isinstance(message, str) and message for message in messages)
@@ -918,7 +935,7 @@ def test_methods_other_than_get_and_head_answer_405(client: Client, method: str)
 
     # THEN the answer is 405 method_not_allowed, allowing GET and HEAD
     assert response.status_code == 405
-    assert response.json()["error"]["code"] == "method_not_allowed"
+    assert response.json()["data"]["reason"] == "method_not_allowed"
     assert response["Allow"] == "GET, HEAD"
 
 
@@ -942,7 +959,7 @@ def test_trailing_slash_answers_404_not_found(client: Client) -> None:
 
     # THEN the address is unknown: 404 not_found
     assert response.status_code == 404
-    assert response.json()["error"]["code"] == "not_found"
+    assert response.json()["data"]["reason"] == "not_found"
 
 
 def test_detail_address_still_answers_with_the_station_detail(client: Client) -> None:
@@ -971,4 +988,4 @@ def test_station_without_chargers_is_not_listed_but_its_detail_answers_200(
     # THEN the list leaves it out, and its detail still answers 200
     assert listed["results"] == []
     assert response.status_code == 200
-    assert response.json()["id"] == "ME000001"
+    assert response.json()["data"]["id"] == "ME000001"

@@ -222,7 +222,9 @@ make backend-down      # backend만 내릴 때
   그대로 두면 컨테이너가 재시작을 되풀이하므로 값을 넣고 다시 띄우거나 `make backend-down`으로 내린다
 - `DJANGO_ALLOWED_HOSTS`는 JSON 목록이다: `["localhost","127.0.0.1","backend"]` (없으면 이 값)
 - 로그는 표준 출력에 한 줄씩 나온다 (`docker logs eonje-backend-1`). 레벨은 `DJANGO_LOG_LEVEL`이고 대문자 이름만 받는다 (없으면 `INFO`)
-- 오류는 모두 `{"error": {"code": "...", "message": "..."}}` 모양의 JSON이다. 500의 원인은 응답에 없고 로그에 스택으로 남는다
+- `/v1`의 응답은 성공이든 오류든 `{"code": 200, "message": "OK", "data": ...}` 모양의 JSON이다. `code`는 HTTP 상태 코드와 같은 숫자다.
+  성공은 `data`가 결과이고 (목록은 `data.count`, `data.results`), 오류는 `data.reason`이 오류의 종류다 (`station_not_found`, `invalid` 등).
+  500의 원인은 응답에 없고 로그에 스택으로 남는다. `/healthz`만 이 모양이 아니다 (`{"status": "ok"}`)
 - 컨테이너로 띄운 backend는 쿼리가 5초를 넘으면 끊는다 (`DJANGO_DB_STATEMENT_TIMEOUT_MS`). `make backend-run`과 마이그레이션, 테스트에는 제한이 없다
 - 루트 가상환경이 켜진 터미널에서는 uv가 `VIRTUAL_ENV ... does not match` 경고를 낸다. 무시해도 된다
 
