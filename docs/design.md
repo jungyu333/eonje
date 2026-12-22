@@ -1278,7 +1278,7 @@ API의 기반: 로그와 오류 응답 (2026.12.15 결정. 조회 API보다 먼�
   - `code`는 웹이 분기하는 값이다. 바꾸면 웹이 깨지므로 한번 내보낸 값은 바꾸지 않는다
   - `message`는 개발자가 읽는 영어 한 줄이다. 화면의 문구는 웹이 `code`로 정한다 ([web-design.md](./web-design.md)의 말투 규칙)
   - 입력이 틀린 요청(400)에는 `fields`를 더한다: 어느 값이 왜 틀렸는지 (`{"zscode": ["..."]}`)
-- **500의 응답에는 예외의 내용을 넣지 않는다.** `code`는 `server_error`, `message`는 고정된 한 줄이다. 예외 메시지에는 SQL이나 DB 주소가 들어갈 수 있고, 응답은 공개된다. 내용은 로그에만 남긴다
+- **500의 응답에는 예외의 내용을 넣지 않는다.** `reason`은 `server_error`(2026.12.23 전에는 이 값을 담은 필드의 이름이 `code`였다. 아래 "응답의 틀"), `message`는 고정된 한 줄이다. 예외 메시지에는 SQL이나 DB 주소가 들어갈 수 있고, 응답은 공개된다. 내용은 로그에만 남긴다
 - 요청 ID(요청마다 번호를 붙여 로그와 응답에 넣는 것)는 넣지 않았다. 부르는 쪽(Next)이 아직 없다. 화면을 만들 때 필요하면 넣는다
 - 넣지 않은 것: 요청 수 제한, CORS, 페이지 나누기, 인증, 외부 오류 수집 서비스. 조회 API와 공개(8단계) 때 정한다
 
@@ -1288,7 +1288,7 @@ API의 기반으로 만든 것 (2026.12.15):
 - **처리되지 않은 예외를 로그에 남기는 코드는 따로 없다.** Django의 `django.request` 로거가 스택과 함께 남기고 있었고, 기본 설정이 그것을 콘솔로 보내지 않았을 뿐이다. `LOGGING`에서 `django` 로거의 핸들러를 비우고 root(표준 출력)로 올리면 끝난다
 - **DRF의 예외 처리기는 DRF가 모르는 예외를 잡지 않는다** (`None`을 돌려준다). 그러면 DRF가 다시 던지고 Django가 로그를 남긴 뒤 500 처리기가 답한다. DRF 안팎의 500이 같은 길을 탄다. 처리기에서 잡아 응답을 만들면 로그가 남지 않는다
 - 상태 코드와 헤더는 DRF가 정한 것을 그대로 쓰고 본문만 바꾼다. `Retry-After` 같은 헤더가 남는다
-- **`code`의 값**: DRF 예외는 DRF의 코드를 쓴다 (`not_found`, `method_not_allowed`, `throttled`, `not_acceptable`, `parse_error` 등). 뷰가 코드를 직접 주면 그 값이 나간다 (`NotFound("...", code="station_not_found")`). 입력 오류는 `invalid`, 처리되지 않은 예외는 `server_error`, DRF 밖의 400·403·404는 `bad_request`·`permission_denied`·`not_found`다
+- **`reason`의 값** (2026.12.23 전의 이름은 `code`다. 지금 `code`는 상태 코드의 숫자다): DRF 예외는 DRF의 코드를 쓴다 (`not_found`, `method_not_allowed`, `throttled`, `not_acceptable`, `parse_error` 등). 뷰가 코드를 직접 주면 그 값이 나간다 (`NotFound("...", code="station_not_found")`). 입력 오류는 `invalid`, 처리되지 않은 예외는 `server_error`, DRF 밖의 400·403·404는 `bad_request`·`permission_denied`·`not_found`다
 - Django의 `Http404`와 `PermissionDenied`는 메시지를 고정한다 (`Not found.`, `Permission denied.`). `get_object_or_404`가 만드는 메시지에는 모델 이름이 들어 있다
 - 필드와 무관한 입력 오류는 `fields`의 `non_field_errors` 아래에 둔다 (DRF의 키 이름)
 - mypy가 DRF의 타입을 요구해 개발 의존성 `djangorestframework-stubs`를 더했다. 없으면 `module is installed, but missing library stubs`로 멈춘다. 이미지에는 들어가지 않는다
@@ -1333,7 +1333,7 @@ API의 기반으로 만든 것 (2026.12.15):
 - **오류**: `error_body(status, reason, message, fields=)`가 상태 코드를 첫 인자로 받는다. DRF 뷰의 오류는 DRF가 정한 `response.status_code`를 그대로 넘기고, DRF 밖의 넷(`handler400`~`handler500`)은 `_answer` 하나가 본문의 `code`와 응답의 상태 코드에 같은 값을 쓴다. `reason`의 값은 앞의 `error.code` 그대로다: 하나도 바꾸지 않았다
 - **성공을 씌우는 자리는 DRF의 렌더러로 정했다** (`EnvelopeRenderer`, `DEFAULT_RENDERER_CLASSES`). 뷰 넷과 serializer는 한 줄도 바뀌지 않았다. 견준 것: 뷰마다 감싸면 주소가 늘 때 빠뜨릴 수 있다. 미들웨어는 이미 JSON이 된 본문을 다시 풀어야 하고 `/healthz`까지 지난다
 - **렌더러는 예외로 만들어진 응답을 건드리지 않는다.** DRF가 그런 응답에 붙이는 표시(`response.exception`)로 가른다. 그래서 **뷰는 오류를 `Response(..., status=404)`로 직접 돌려주면 안 된다**: 표시가 없어 성공으로 담긴다 (`{"code": 404, "message": "OK", ...}`). 오류는 늘 예외를 던진다 (앞의 규칙 그대로다)
-- **본문이 없는 응답(`data`가 `None`)은 담지 않는다**: 204에는 본문이 없어야 한다. 지금은 그런 주소가 없다. 빈 목록과 빈 사전은 담는다 (`"data": []`)
+- **204만 담지 않는다**: 본문이 없어야 하는 응답이다. 지금은 그런 주소가 없다. 빈 목록과 빈 사전은 담고 (`"data": []`), 204가 아닌데 `data`가 `None`이면 `"data": null`로 담는다. 처음에는 `data`가 `None`인지로 갈랐는데, 뷰가 실수로 `Response(None)`을 돌려주면 200에 빈 본문이 나갔다 (리뷰에서 찾았다. 임시 뷰로 확인). 상태 코드로 가르도록 고쳤다
 - **내가 정한 것**: 201에도 `message`는 `"OK"`다. 규칙이 "성공은 `"OK"`"라고만 했고 지금은 201을 주는 주소가 없다. `data`가 세 필드와 같은 이름의 키를 가진 사전이어도 다시 담는다 (이미 담긴 것으로 보지 않는다)
 - 돌려 본 것 (임시 뷰를 렌더러에 태웠다. 커밋 전의 초안): 사전, 목록, 빈 목록, 201은 규칙의 모양이고 204는 본문이 없다. 404, 400, 405, 406은 한 번만 담긴다. 429의 `Retry-After`가 남는다. HEAD는 200이다
 - 테스트는 815개다 (`make backend-check`. ② 뒤에는 804개였다). 고친 테스트는 값을 읽는 자리만 옮겼다 (`body["data"]`). 값은 하나도 바뀌지 않았다. 새 파일은 `test_envelope.py`다
@@ -1478,7 +1478,7 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 - 주소의 `stat_id`에 NUL 문자(`%00`)가 있으면 DB에 묻지 않고 `404`다. 그대로 보내면 Postgres가 글자 값으로 받지 않아 `500`이 된다
 - **상세 하나에 쿼리는 다섯 번이다**: 충전소, 충전기, 충전기의 상태, 집계 기간, 집계 행. 조인하지 않고 키로 따로 읽는다. 집계 기간이 없으면 집계 행을 읽지 않아 네 번, 없는 충전소는 한 번이다. 테스트가 이 수를 고정한다
 - selector는 읽는 함수(`station_detail`)와 엮는 함수(`_assemble`)로 나눈다. 엮는 쪽은 저장하지 않은 모델 객체로 DB 없이 테스트된다
-- 없는 충전소는 `404`이고 `code`는 `station_not_found`다. 서빙하지 않는 지역의 충전소도 `mart.station`에 없으므로 같다
+- 없는 충전소는 `404`이고 `data.reason`은 `station_not_found`다 (`code`는 숫자 404다. "응답의 틀"). 서빙하지 않는 지역의 충전소도 `mart.station`에 없으므로 같다
 - **시각은 초까지만 준다** (`2026-12-15T11:09:57Z`). DRF의 기본 형식은 마이크로초가 있는 값에만 소수를 붙여서 (`…57.185035Z`) 같은 필드의 모양이 값에 따라 달라진다. `REST_FRAMEWORK`의 `DATETIME_FORMAT`을 `%Y-%m-%dT%H:%M:%SZ`로 고정한다. `TIME_ZONE`이 `UTC`인 동안만 맞는 형식이다 (DRF는 그 시간대로 옮긴 뒤 찍는다)
 - **시각은 UTC다** (ISO 8601, `Z`). 기간의 날짜는 KST의 날짜다 (`agg_period`가 그렇게 적는다). Django의 `TIME_ZONE`은 `UTC`로 둔다
 - **요일과 시간은 KST다.** `dow`는 1=월 … 7=일, `hour`는 0~23이다 (마트와 같다, 6장)
@@ -1738,7 +1738,7 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 ```
 
 - **단계는 `level` 1~5다.** 기준은 10, 30, 60, 80%이고 부족한 칸은 `null`이다. 목록은 `today`와 나란한 `today_levels` 24개다. "여유 있어요, 보통이에요, 붐벼요"는 주지 않는다: 범례에만 쓰이는 화면의 글이다. 기준값은 API에만 둔다
-- **문장은 `kind`, `text`, `highlight` 셋이다.** `text`는 화면에 그대로 쓰는 한국어 문장이다. `kind`는 화면이 갈라 쓰는 코드이고 한번 내보낸 값은 바꾸지 않는다 (오류의 `code`와 같은 약속이다): `busy`, `quiet`, `mostly_free`, `mostly_full`, `all_day`, `no_data`, `out_of_service`, 그리고 빈 자리 문장의 `free`. `highlight`는 `text` 안에서 밑줄을 칠 부분(시간의 구간)이고 없으면 `null`이다. 화면이 문장을 쪼개 찾지 않는다
+- **문장은 `kind`, `text`, `highlight` 셋이다.** `text`는 화면에 그대로 쓰는 한국어 문장이다. `kind`는 화면이 갈라 쓰는 코드이고 한번 내보낸 값은 바꾸지 않는다 (오류의 `reason`과 같은 약속이다): `busy`, `quiet`, `mostly_free`, `mostly_full`, `all_day`, `no_data`, `out_of_service`, 그리고 빈 자리 문장의 `free`. `highlight`는 `text` 안에서 밑줄을 칠 부분(시간의 구간)이고 없으면 `null`이다. 화면이 문장을 쪼개 찾지 않는다
 - **`conclusion`은 `all`, `weekday`, `weekend` 셋의 자리다.** 평일과 주말의 문장이 같으면 `all`만 있고 둘은 `null`이다. 다르면 `all`이 `null`이고 둘이 있다 ("평일은 …", "주말은 …"). **오늘 쪽을 고르는 것은 화면이다**: API가 고르면 금요일 밤에 캐시된 페이지가 토요일에 틀린다. 죽은 충전소와 집계가 없는 충전소는 `all`에 그 문장이 온다 (`occupancy`가 `null`이어도 `conclusion`은 있다. 그래서 `occupancy` 안이 아니라 밖에 둔다)
 - **`days`는 요일마다의 한 문장 일곱이다** ("요일별로 글로 보기", FR-07). 요일 하나에 결론 문장의 규칙을 쓴다. 집계가 없으면 `null`이다
 - **공휴일은 가리지 않는다.** 평일은 월~금, 주말은 토·일이다. 집계가 요일로만 나뉜다 (공휴일은 나중의 후보다, web-design.md 9장)
@@ -1836,14 +1836,14 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 - **목록의 응답도 커졌다.** 필터 없는 첫 페이지가 9,215바이트(2026.12.21)에서 12,852바이트가 됐다 (39%). 줄마다 `summary`, `today_levels`, 고장의 수가 붙었다. 압축하면 2,783바이트다
 - **시안은 고치지 않는다.** `web-design/`의 `data-rules.html`, `design-system.html`, `mockup.html`은 붐비는 때의 평균과 상관없이 "붐벼요"를 그린다. 그때 정한 것을 보여 주는 그림이고, 문장은 API가 준다. "이용이 많아요"는 web-design.md 7장에만 있다
 
-맨 위의 값:
+`data`의 맨 위의 값 (응답은 `code`, `message`, `data`의 틀에 담긴다. "응답의 틀"):
 
 - `now`는 상세와 같다 (서버가 계산한 KST의 요일과 시간). 요청 하나에서 한 번만 정하고, `today`의 요일이 이 값이다. 자정에 걸친 요청에서 두 값이 어긋나지 않는다
 - `period`는 상세의 `occupancy.period`와 같은 모양이다. 줄마다 되풀이하지 않고 한 번만 준다. 집계를 한 번도 돌리지 않은 DB에서는 `null`이고 모든 줄의 `occupancy`가 `null`이다
 
 입력 오류:
 
-- **틀린 값은 `400 invalid`이고 `fields`에 파라미터의 이름으로 적는다** ("API의 기반"의 모양). 입력을 받는 첫 주소다
+- **틀린 값은 `400`이고 `data.reason`이 `invalid`, `data.fields`에 파라미터의 이름으로 적는다** ("응답의 틀"의 모양). 입력을 받는 첫 주소다
 - 틀린 값: `page`가 정수가 아니거나 1보다 작다. `page_size`가 정수가 아니거나 1~100 밖이다 (조용히 100으로 줄이지 않는다: 부르는 쪽이 받은 줄 수를 잘못 믿는다). `speed`가 `fast`, `slow`가 아니다. 한 파라미터의 값이 50개를 넘는다. 값에 NUL 문자가 있다 (그대로 보내면 Postgres가 받지 않아 `500`이다. 상세의 `stat_id`와 같다)
 
 조회:
