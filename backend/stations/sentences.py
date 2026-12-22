@@ -108,7 +108,8 @@ _HOURS_IN_DAY = 24
 class _Shape:
     """한 묶음의 하루가 어떤 모양인가. 문장으로 옮기기 전의 값이다.
 
-    start와 length는 구간이 있는 종류(busy, quiet)에서만, mean은 all_day에서만 쓴다.
+    start와 length는 구간이 있는 종류(busy, quiet)에서만 쓴다. mean은 all_day에서는 하루의
+    평균이고 busy에서는 붐비는 때의 평균이다: 둘 다 어느 말을 쓸지를 정한다.
     """
 
     kind: Kind
@@ -193,7 +194,9 @@ def _shape(profile: Profile) -> _Shape:
         return _Shape(Kind.NO_DATA)
     low = known[_TRIMMED_HOURS]
     high = known[-_TRIMMED_HOURS - 1]
-    mean = sum(known) / len(known)
+    # 하루의 평균. 점유율과 같은 자리로 맞춘다: 30%와 60%의 경계가 소수 계산의 오차로
+    # 흔들리지 않는다
+    mean = round(sum(known) / len(known), 4)
     if high < _FREE_BELOW:
         return _Shape(Kind.MOSTLY_FREE)
     if low >= _FULL_FROM:
@@ -207,10 +210,14 @@ def _shape(profile: Profile) -> _Shape:
     start, length = _longest_run([v is not None and v >= busy_from for v in profile])
     if _BUSY_HOURS[0] <= length <= _BUSY_HOURS[1]:
         busy = [profile[(start + offset) % _HOURS_IN_DAY] for offset in range(length)]
+        # 붐비는 때의 평균. 점유율과 같은 자리로 맞춘다: 30%와 60%의 경계가 소수 계산의
+        # 오차로 흔들리지 않는다
+        busy_mean = round(sum(v for v in busy if v is not None) / length, 4)
         # 붐비는 때도 여유가 있으면 붐빈다고 말하지 않는다
-        if sum(v for v in busy if v is not None) / length < _FREE_BELOW:
+        if busy_mean < _FREE_BELOW:
             return _Shape(Kind.MOSTLY_FREE)
-        return _Shape(Kind.BUSY, start=start, length=length)
+        return _Shape(Kind.BUSY, start=start, length=length, mean=busy_mean)
+
     quiet_to = low + _QUIET_TO_SHARE * spread
     start, length = _longest_run([v is not None and v <= quiet_to for v in profile])
     if length >= _QUIET_MIN_HOURS:
@@ -263,7 +270,12 @@ def _sentence(shape: _Shape, who: str | None) -> Sentence:
     lead = f"{who}은 " if who else ""
     if shape.kind is Kind.BUSY or shape.kind is Kind.QUIET:
         span = f"{_hour_name(shape.start)}부터 {_hour_name(shape.start + shape.length)}까지"
-        tail = "붐벼요" if shape.kind is Kind.BUSY else "한가해요"
+        if shape.kind is Kind.QUIET:
+            tail = "한가해요"
+        else:
+            # "붐벼요"는 범례의 말과 같은 뜻이어야 한다 (60% 이상). 그보다 낮으면 그 충전소에서
+            # 많이 쓰이는 때일 뿐이다
+            tail = "붐벼요" if shape.mean >= _FULL_FROM else "이용이 많아요"
         return Sentence(kind=shape.kind, text=f"{lead}{span} {tail}", highlight=span)
     if shape.kind is Kind.MOSTLY_FREE:
         text = "거의 늘 여유 있어요"
