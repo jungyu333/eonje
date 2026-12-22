@@ -229,7 +229,6 @@ def _assemble(
         # 집계 기간이 없으면 rows가 비어 있다: 찬 시간은 0이다
         occupied_seconds=sum(row.occupied_seconds for row in rows),
     )
-    conclusion, days = _sentences(period, rows, out_of_service=out_of_service)
     return StationDetail(
         station=station,
         facility_label=codes.facility_label(station.kind),
@@ -244,8 +243,9 @@ def _assemble(
         abnormal_count=abnormal_count,
         out_of_service=out_of_service,
         now=occupancy.current_slot(now),
-        conclusion=conclusion,
-        days=days,
+        conclusion=_conclusion(period, rows, out_of_service=out_of_service),
+        # 집계 기간이 없으면 rows가 비어 있다
+        days=_day_sentences(period, rows) if period is not None and rows else None,
         occupancy=_occupancy(period, rows, charger_count.total),
         by_speed=BySpeed(
             fast=_speed_pattern(
@@ -316,37 +316,49 @@ def _speed_pattern(
     """
     rows = [row for row in speed_rows if row.speed == speed]
     pattern = _occupancy(period, rows, charger_count)
-    conclusion, days = _sentences(period, rows, out_of_service=out_of_service)
-    if pattern is None or days is None:
+    if pattern is None:
         return None
     return SpeedPattern(
-        charger_count=charger_count, conclusion=conclusion, days=days, occupancy=pattern
+        charger_count=charger_count,
+        conclusion=_conclusion(pattern.period, rows, out_of_service=out_of_service),
+        days=_day_sentences(pattern.period, rows),
+        occupancy=pattern,
     )
 
 
-def _sentences(
+def _conclusion(
     period: AggPeriod | None, rows: Sequence[occupancy.Measures], *, out_of_service: bool
-) -> tuple[sentences.Conclusion, list[sentences.DaySentence] | None]:
-    """결론 문장과 요일마다의 문장. 집계 기간이 없거나 집계 행이 없으면 요일의 문장은 None이다.
+) -> sentences.Conclusion:
+    """결론 문장. 집계 기간이 없거나 집계 행이 없어도 있다.
 
-    결론 문장은 그때도 있다 (기록이 없다는 문장이거나 죽은 충전소라는 문장이다).
+    그때는 기록이 없다는 문장이거나 죽은 충전소라는 문장이다.
     """
     if period is None or not rows:
-        return sentences.conclusion(None, out_of_service=out_of_service), None
-
-    def profile(days: Collection[int]) -> list[float | None]:
-        return occupancy.profile(rows, days=days, min_observable_weeks=period.min_observable_weeks)
-
+        return sentences.conclusion(None, out_of_service=out_of_service)
     profiles = sentences.Profiles(
-        weekday=profile(occupancy.WEEKDAYS),
-        weekend=profile(occupancy.WEEKEND),
-        week=profile(occupancy.DAYS),
+        weekday=_profile(period, rows, occupancy.WEEKDAYS),
+        weekend=_profile(period, rows, occupancy.WEEKEND),
+        week=_profile(period, rows, occupancy.DAYS),
     )
-    days = [
-        sentences.DaySentence(dow=dow, sentence=sentences.day_sentence(profile([dow])))
+    return sentences.conclusion(profiles, out_of_service=out_of_service)
+
+
+def _day_sentences(
+    period: AggPeriod, rows: Sequence[occupancy.Measures]
+) -> list[sentences.DaySentence]:
+    """요일마다의 문장 일곱. 죽은 충전소인지는 보지 않는다: 그런 곳의 패턴은 화면이 쓰지 않는다."""
+    return [
+        sentences.DaySentence(
+            dow=dow, sentence=sentences.day_sentence(_profile(period, rows, [dow]))
+        )
         for dow in occupancy.DAYS
     ]
-    return sentences.conclusion(profiles, out_of_service=out_of_service), days
+
+
+def _profile(
+    period: AggPeriod, rows: Sequence[occupancy.Measures], days: Collection[int]
+) -> list[float | None]:
+    return occupancy.profile(rows, days=days, min_observable_weeks=period.min_observable_weeks)
 
 
 def _occupancy(
