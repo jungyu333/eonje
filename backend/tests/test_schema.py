@@ -1,4 +1,7 @@
+import importlib.util
 import json
+import sys
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -6,6 +9,7 @@ import yaml
 from django.test import Client
 from drf_spectacular import plumbing
 from drf_spectacular.drainage import GENERATOR_STATS
+from pytest_django import Settings
 
 from config.schema import REASONS
 from stations.codes import StatusGroup
@@ -24,6 +28,31 @@ def spec(client: Client) -> dict[str, Any]:
     assert response.status_code == 200
     document: dict[str, Any] = json.loads(response.content)
     return document
+
+
+@pytest.fixture
+def serve_urls(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Callable[[bool], None]:
+    """Serve the addresses config/urls.py registers with debug on or off.
+
+    The file reads DEBUG once, when it is imported. Another test module imports it during
+    collection, where DEBUG is still the one in the developer's env file. So it is run again under
+    its own name, and the module the other tests use stays as it is.
+    """
+
+    def serve(debug: bool) -> None:
+        settings.DEBUG = debug
+        found = importlib.util.find_spec("config.urls")
+        assert found is not None and found.origin is not None
+        name = f"urls_with_debug_{'on' if debug else 'off'}"
+        spec = importlib.util.spec_from_file_location(name, found.origin)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        monkeypatch.setitem(sys.modules, name, module)
+        # Changing this setting also clears Django's cached URL resolver, here and on restore
+        settings.ROOT_URLCONF = name
+
+    return serve
 
 
 def _body_schema(spec: dict[str, Any], path: str, status: str) -> dict[str, Any]:
@@ -99,6 +128,70 @@ def test_schema_is_generated_without_warnings_or_errors(
     assert response.status_code == 200
     assert capsys.readouterr().err == ""
     assert not GENERATOR_STATS
+
+
+# --- GET /docs ---
+
+
+def test_docs_is_an_html_page_when_debug_is_on(
+    client: Client, serve_urls: Callable[[bool], None]
+) -> None:
+    # GIVEN the addresses registered with debug on
+    serve_urls(True)
+
+    # WHEN the Swagger page is requested
+    response = client.get("/docs")
+
+    # THEN it answers 200 with HTML
+    assert response.status_code == 200
+    assert response["Content-Type"].split(";")[0] == "text/html"
+
+
+def test_docs_reads_our_schema_with_a_pinned_swagger_version(
+    client: Client, serve_urls: Callable[[bool], None]
+) -> None:
+    # GIVEN the addresses registered with debug on
+    serve_urls(True)
+
+    # WHEN the Swagger page is requested
+    body = client.get("/docs").content.decode()
+
+    # THEN it reads /schema, and its scripts are version 5, not whatever is the latest that day
+    assert '"/schema"' in body
+    assert "swagger-ui-dist@5" in body
+    assert "@latest" not in body
+
+
+def test_docs_answers_404_not_found_when_debug_is_off(
+    client: Client, serve_urls: Callable[[bool], None]
+) -> None:
+    # GIVEN the addresses registered with debug off, as in production
+    serve_urls(False)
+
+    # WHEN the Swagger page is requested
+    response = client.get("/docs")
+
+    # THEN the address is unknown: the same enveloped not_found as any other unknown address
+    assert response.status_code == 404
+    assert response.json() == {
+        "code": 404,
+        "message": "Not found.",
+        "data": {"reason": "not_found"},
+    }
+
+
+def test_docs_is_not_a_path_of_the_schema(
+    client: Client, serve_urls: Callable[[bool], None]
+) -> None:
+    # GIVEN the addresses registered with debug on, the only case where /docs exists
+    serve_urls(True)
+    assert client.get("/docs").status_code == 200
+
+    # WHEN the schema is generated
+    response = client.get("/schema", headers={"accept": "application/json"})
+
+    # THEN its paths are still the four /v1 paths
+    assert set(json.loads(response.content)["paths"]) == set(PATHS)
 
 
 # --- Paths and responses ---

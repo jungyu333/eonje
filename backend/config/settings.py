@@ -169,6 +169,10 @@ SPECTACULAR_SETTINGS = {
     # 3.1의 스키마는 JSON Schema 그대로다: 응답을 스펙에 대는 테스트가 변환 없이 검사한다
     "OAS_VERSION": "3.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    # Swagger 화면(/docs)의 스크립트. 기본은 @latest라 화면이 어느 날 바뀐다.
+    # 5는 OpenAPI 3.1을 그리는 버전이다
+    "SWAGGER_UI_DIST": "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5",
+    "SWAGGER_UI_FAVICON_HREF": "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/favicon-32x32.png",
     "SCHEMA_PATH_PREFIX": "/v1",
     "ENUM_GENERATE_CHOICE_DESCRIPTION": False,
     "ENUM_NAME_OVERRIDES": {
@@ -181,6 +185,9 @@ SPECTACULAR_SETTINGS = {
         "config.schema.wrap_in_envelope",
     ],
 }
+
+# Swagger 화면(/docs)의 틀 하나만을 위한 것이다. 패키지 안의 템플릿을 읽는다
+TEMPLATES = [{"BACKEND": "django.template.backends.django.DjangoTemplates", "APP_DIRS": True}]
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
