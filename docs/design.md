@@ -2134,7 +2134,7 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 - **헤더의 검색창은 넣지 않았다.** 검색창은 찾기 화면의 부품이라 찾기 PR에서 헤더에도 함께 들어온다. 좁은 화면 위쪽의 얇은 한 줄(화면 이름, 뒤로)도 화면마다의 것이라 넣지 않았다
 - **상태의 화면**: `not-found.tsx`("찾는 화면이 없어요"), `error.tsx`("불러오지 못했어요", "다시 불러오기"), `loading.tsx`(옅은 회색의 자리. 깜빡이지 않는다). 셋 다 틀 안에 그려진다. 말하는 모양은 한 부품(`StateMessage`)이다. 으뜸 단추의 모양(`components/ui/button.ts`의 `PRIMARY_BUTTON`)이 여기서 처음 들어왔다: `<button>`과 링크가 같은 모양이어야 해서 부품이 아니라 클래스의 묶음이다. **Next 16.3부터 다시 부르는 함수의 이름은 `retry`다** (`reset`이 아니다. 설치된 Next의 문서 `node_modules/next/dist/docs/`에서 확인했다)
 - **견본과 다른 값 둘**: 단추의 좌우 여백 24px (견본 22px), 아래 탭의 아이콘과 글자 사이 4px (견본 2px). 간격 토큰에 없는 값을 쓰지 않았다
-- **테스트는 74개다** (파일 13개. `make web-check`). 화면을 그리는 테스트는 파일 맨 위에 `// @vitest-environment jsdom`을 적는다: 기본 환경은 `node` 그대로다. `tests/setup.ts`가 `jest-dom`의 검사를 더하고 테스트마다 그린 것을 치운다 (Vitest의 전역을 켜지 않아서 Testing Library가 스스로 치우지 않는다). `next/link`는 가짜 없이 그려지고 `usePathname`만 가짜로 바꾼다
+- **테스트는 81개다** (파일 13개. `make web-check`). 화면을 그리는 테스트는 파일 맨 위에 `// @vitest-environment jsdom`을 적는다: 기본 환경은 `node` 그대로다. `tests/setup.ts`가 `jest-dom`의 검사를 더하고 테스트마다 그린 것을 치운다 (Vitest의 전역을 켜지 않아서 Testing Library가 스스로 치우지 않는다). `next/link`는 가짜 없이 그려지고 `usePathname`만 가짜로 바꾼다
 - 빌드: `/`, `/my`, `/_not-found`가 정적으로 만들어진다. CSS는 15KB다 (15,268바이트, 압축 전). `.next/static`은 1.3MB이고 그 절반이 글꼴이다
 - **리뷰에서 고친 것 둘** (2026.12.26):
   - `unwrap`이 200으로 온 답의 모양을 보지 않았다. 본문이 `{"status":"ok"}`, `"hello"`, `null`이면 `{ok: true, data: undefined}`를 돌려줬다 (버릴 테스트로 돌려 봤다). 타입은 스펙이 약속한 모양이라 컴파일러가 잡지 못한다. 성공 쪽도 "객체이고 `data`가 있는가"를 보고 아니면 `unreachable`로 보낸다. `data`의 안쪽은 보지 않는다. **실패 쪽만 모양을 확인하고 성공 쪽은 타입을 믿었던 것이다**: 밖에서 온 값은 두 쪽 다 확인한다
