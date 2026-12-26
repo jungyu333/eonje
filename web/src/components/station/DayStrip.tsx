@@ -25,7 +25,7 @@ export function DayStrip({
 }: {
   /** 시간마다의 단계 24개. 띠를 그릴 것이 없는 충전소는 `null`이다. */
   levels: readonly (number | null)[] | null;
-  /** 지금의 시(0~23). 그 칸에 테두리를 두른다. */
+  /** 지금의 시(0~23). 그 칸에 값이 있으면 테두리를 두른다. */
   nowHour: number;
 }) {
   return (
@@ -36,7 +36,11 @@ export function DayStrip({
           const level = levels?.[hour] ?? null;
           // 모르는 단계(backend가 웹보다 새 버전이다)도 빗금이다: 틀린 짙기를 칠하지 않는다
           const fill = (level === null ? undefined : LEVEL_CLASS[level]) ?? HATCH_CLASS;
-          const now = hour === nowHour ? " outline-2 -outline-offset-2 outline-now" : "";
+          // 값이 없는 칸은 지금이어도 두르지 않는다: 가리킬 값이 없고, 기록 없는 줄마다 네모가 되풀이된다
+          const now =
+            fill !== HATCH_CLASS && hour === nowHour
+              ? " outline-2 -outline-offset-2 outline-now"
+              : "";
           return <i key={hour} data-hour={hour} className={`block h-strip ${fill}${now}`} />;
         })}
       </div>

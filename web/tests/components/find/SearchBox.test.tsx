@@ -107,3 +107,42 @@ test("a condition that is not set has no hidden input", () => {
   // THEN no empty value is sent for the others
   expect(hiddenInputs(container)).toEqual([["speed", "fast"]]);
 });
+
+test("the compact search box is low", () => {
+  // GIVEN a place without room for a finger-sized box
+  // WHEN the search box is drawn compact
+  render(<SearchBox id="header-search" compact />);
+
+  // THEN both the input and the button are low
+  const input = screen.getByLabelText("충전소 이름이나 주소");
+  expect(input).toHaveClass("h-6");
+  expect(input).not.toHaveClass("h-touch");
+  const button = screen.getByRole("button", { name: "찾기" });
+  expect(button).toHaveClass("min-h-6");
+  expect(button).not.toHaveClass("min-h-touch");
+});
+
+test("the search box is finger-sized unless it is asked to be compact", () => {
+  // GIVEN a screen that is also used by touch
+  // WHEN the search box is drawn
+  render(<SearchBox id="find-search" />);
+
+  // THEN both the input and the button have the touch size
+  const input = screen.getByLabelText("충전소 이름이나 주소");
+  expect(input).toHaveClass("h-touch");
+  expect(input).not.toHaveClass("h-6");
+  const button = screen.getByRole("button", { name: "찾기" });
+  expect(button).toHaveClass("min-h-touch");
+  expect(button).not.toHaveClass("min-h-6");
+});
+
+test("typing in the search box darkens its border instead of drawing the focus ring", () => {
+  // GIVEN an input that gets the focus from a mouse click too
+  // WHEN the search box is drawn
+  render(<SearchBox id="find-search" />);
+
+  // THEN the form reacts with its border only
+  const form = screen.getByRole("search");
+  expect(form).toHaveClass("focus-within:border-strong");
+  expect(form).not.toHaveClass("focus-ring-within");
+});

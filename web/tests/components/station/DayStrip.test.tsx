@@ -112,6 +112,26 @@ test.each([0, 14, 23])("at %i o'clock only the cell of that hour is outlined", (
   expect(hoursWith(container, "outline-now")).toEqual([nowHour]);
 });
 
+test.each([null, 0, 6, 9])("a current hour with the level %s is not outlined", (level) => {
+  // GIVEN a current hour that is hatched because it has no level to point at
+  const levels = dayWith({ 14: level });
+
+  // WHEN the strip is drawn
+  const { container } = render(<DayStrip levels={levels} nowHour={14} />);
+
+  // THEN no cell is outlined, not a neighbor either
+  expect(hoursWith(container, "outline-now")).toEqual([]);
+});
+
+test("without levels no cell is outlined", () => {
+  // GIVEN a station that has no levels at all
+  // WHEN the strip is drawn
+  const { container } = render(<DayStrip levels={null} nowHour={14} />);
+
+  // THEN the current hour is hatched like the others
+  expect(hoursWith(container, "outline-now")).toEqual([]);
+});
+
 test("the only text in the strip is the hours 0, 6, 12 and 18", () => {
   // GIVEN levels for a whole day
   // WHEN the strip is drawn

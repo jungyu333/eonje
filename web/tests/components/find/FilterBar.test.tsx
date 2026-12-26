@@ -125,6 +125,20 @@ describe("pills", () => {
     expect(link("누구나 쓸 수 있는 곳만")).not.toHaveAttribute("aria-current");
   });
 
+  test("a chosen filter is painted in the inverse color, not in the main color", () => {
+    // GIVEN one chosen link and one chosen button
+    // WHEN the filter bar is drawn
+    const container = renderBar({ speed: "fast", sigungu_code: "11680" });
+
+    // THEN both leave the main color to the search button
+    const chosen = Array.from(container.querySelectorAll('[data-on="true"]'));
+    expect(chosen.map((pill) => pill.textContent)).toEqual(["강남구", "급속"]);
+    for (const pill of chosen) {
+      expect(pill).toHaveClass("data-[on=true]:bg-inverse");
+      expect(pill).not.toHaveClass("data-[on=true]:bg-action");
+    }
+  });
+
   test("no filter link carries the page", () => {
     // GIVEN the second page of a list with a filter on
     // WHEN the filter bar is drawn
