@@ -130,6 +130,7 @@ ALLOWED_HOSTS = list(dict.fromkeys([*_env.allowed_hosts, "127.0.0.1"]))
 # (design.md 9장)
 INSTALLED_APPS = [
     "rest_framework",
+    "drf_spectacular",
     "mart",
     "pipeline",
     "stations",
@@ -156,10 +157,37 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [],
     "UNAUTHENTICATED_USER": None,
     "EXCEPTION_HANDLER": "config.errors.exception_handler",
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     # 시각은 초까지만 준다. 기본 형식은 마이크로초가 있는 값에만 소수를 붙여 모양이 값마다 달라진다.
     # TIME_ZONE이 UTC인 동안만 맞는 형식이다: DRF는 그 시간대로 옮긴 뒤 찍는다
     "DATETIME_FORMAT": "%Y-%m-%dT%H:%M:%SZ",
 }
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "eonje API",
+    "VERSION": "1",
+    # 3.1의 스키마는 JSON Schema 그대로다: 응답을 스펙에 대는 테스트가 변환 없이 검사한다
+    "OAS_VERSION": "3.1.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    # Swagger 화면(/docs)의 스크립트. 기본은 @latest라 화면이 어느 날 바뀐다.
+    # 5는 OpenAPI 3.1을 그리는 버전이다
+    "SWAGGER_UI_DIST": "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5",
+    "SWAGGER_UI_FAVICON_HREF": "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/favicon-32x32.png",
+    "SCHEMA_PATH_PREFIX": "/v1",
+    "ENUM_GENERATE_CHOICE_DESCRIPTION": False,
+    "ENUM_NAME_OVERRIDES": {
+        "SentenceKind": "stations.serializers.SENTENCE_KINDS",
+        "StatusGroup": "stations.serializers.STATUS_GROUPS",
+        "ChargerSpeed": "mart.models.Charger.Speed",
+    },
+    "POSTPROCESSING_HOOKS": [
+        "drf_spectacular.hooks.postprocess_schema_enums",
+        "config.schema.wrap_in_envelope",
+    ],
+}
+
+# Swagger 화면(/docs)의 틀 하나만을 위한 것이다. 패키지 안의 템플릿을 읽는다
+TEMPLATES = [{"BACKEND": "django.template.backends.django.DjangoTemplates", "APP_DIRS": True}]
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -172,4 +200,6 @@ ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 
 USE_TZ = True
+# 번역을 쓰지 않는다. 켜 두면 /schema가 ?lang= 값마다 번역 객체를 만들어 프로세스에 남긴다
+USE_I18N = False
 TIME_ZONE = "UTC"
