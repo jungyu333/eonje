@@ -122,3 +122,27 @@ test("without options the list has no rows", () => {
   // THEN it is empty
   expect(screen.queryAllByRole("listitem")).toEqual([]);
 });
+
+test.each([
+  ["by default", {}],
+  ["with replace={false}", { replace: false }],
+])("%s the rows have the same addresses and texts", (_case, props) => {
+  // GIVEN a list used as a filter or as a way in; only the history differs, which jsdom cannot show
+  // WHEN the list is drawn
+  render(
+    <OptionList
+      label="지역"
+      options={[GANGNAM, SEOCHO]}
+      selected={[]}
+      hrefOf={hrefOf}
+      {...props}
+    />,
+  );
+
+  // THEN nothing on the screen depends on it
+  const links = screen.getAllByRole("link");
+  expect(links.map((link) => [link.getAttribute("href"), link.textContent])).toEqual([
+    ["/?code=11680&on=false", "강남구1,062곳"],
+    ["/?code=11650&on=false", "서초구5곳"],
+  ]);
+});

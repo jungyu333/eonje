@@ -13,6 +13,7 @@ export function OptionList({
   options,
   selected,
   hrefOf,
+  replace = true,
   onPick,
 }: {
   /** 목록의 이름. 읽어 주는 프로그램이 읽는다. */
@@ -22,6 +23,11 @@ export function OptionList({
   selected: readonly string[];
   /** 그 줄을 눌렀을 때 갈 주소. 고른 줄이면 그 조건을 뺀 주소다. */
   hrefOf: (code: string, on: boolean) => string;
+  /**
+   * 기록에 쌓지 않는가. 필터로 쓸 때는 쌓지 않는다 (web-design.md 4장 "화면 사이의 이동").
+   * 첫 화면의 "동네로 찾기"는 쌓는다: 뒤로 가면 첫 화면이다.
+   */
+  replace?: boolean;
   /** 줄을 눌렀을 때 (목록을 닫는다). */
   onPick?: () => void;
 }) {
@@ -32,11 +38,10 @@ export function OptionList({
         const on = selected.includes(option.code);
         return (
           <li key={option.code}>
-            {/* 필터를 누른 것은 기록에 쌓지 않는다 (web-design.md 4장 "화면 사이의 이동") */}
             <Link
               href={hrefOf(option.code, on)}
-              replace
-              scroll={false}
+              replace={replace}
+              scroll={!replace}
               onClick={onPick}
               aria-current={on ? "true" : undefined}
               className="flex min-h-touch items-center justify-between gap-2 border-b px-2 hover:bg-subtle aria-[current=true]:font-bold aria-[current=true]:text-main"

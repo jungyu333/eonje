@@ -1,9 +1,52 @@
-/** 찾기 (`/`). 검색, 필터, 목록이 여기에 들어온다. 지금은 메뉴가 갈 자리만 있다. */
-export default function HomePage() {
+import { redirect } from "next/navigation";
+
+import { api } from "@/api/client";
+import { unwrap } from "@/api/envelope";
+import { dataOrThrow } from "@/api/failure";
+import { FindHome } from "@/components/find/FindHome";
+import { FindResults } from "@/components/find/FindResults";
+import {
+  findHref,
+  hasConditions,
+  readConditions,
+  toApiQuery,
+  withoutFields,
+} from "@/find/conditions";
+
+/**
+ * 찾기 (`/`). 주소의 쿼리가 이 화면의 상태 전부다 (design.md 9장 "찾기 화면").
+ *
+ * 조건이 없으면 목록을 부르지 않는다. 있으면 목록과 필터의 선택지를 한 번에 부른다.
+ * API가 실패하면 던진다 (`error.tsx`가 받는다). 이 화면이 스스로 다루는 것은 틀린 값 하나다.
+ */
+export default async function FindPage({ searchParams }: PageProps<"/">) {
+  const conditions = readConditions(await searchParams);
+
+  if (!hasConditions(conditions)) {
+    const districts = dataOrThrow(await unwrap(api().GET("/v1/districts")));
+    return <FindHome districts={districts.results} />;
+  }
+
+  const [list, districts, facilities] = await Promise.all([
+    unwrap(api().GET("/v1/stations", { params: { query: toApiQuery(conditions) } })),
+    unwrap(api().GET("/v1/districts")),
+    unwrap(api().GET("/v1/facilities")),
+  ]);
+
+  if (!list.ok && list.reason === "invalid") {
+    // 틀린 값을 빼고 고친 주소로 다시 보낸다. 뺄 것이 없으면 고칠 수 없다: 아래에서 던진다
+    const fixed = withoutFields(conditions, Object.keys(list.fields ?? {}));
+    if (fixed !== null) {
+      redirect(findHref(fixed));
+    }
+  }
+
   return (
-    <>
-      <h1 className="text-title font-heavy">언제충전</h1>
-      <p className="mt-2 text-secondary">준비 중입니다.</p>
-    </>
+    <FindResults
+      conditions={conditions}
+      list={dataOrThrow(list)}
+      districts={dataOrThrow(districts).results}
+      facilities={dataOrThrow(facilities).results}
+    />
   );
 }
