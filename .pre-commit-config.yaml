@@ -45,6 +45,9 @@ repos:
       - id: check-yaml
         exclude: ^web/pnpm-lock\.yaml$
       - id: check-toml
+      # The web font (SUIT, 610 KB) is served from the repo instead of a CDN; cutting it to the
+      # common Hangul set only reaches 512 KB. The limit stays for every other file.
       - id: check-added-large-files
         args: [--maxkb=500]
+        exclude: ^web/src/fonts/
       - id: detect-private-key

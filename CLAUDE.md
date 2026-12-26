@@ -72,8 +72,12 @@ backend/      # Django + DRF. Owns the serving (mart) tables: models and migrati
               #   schema.yaml (the generated OpenAPI spec, committed so that an API change shows up as a diff),
               #   tests/ (pytest-django; conftest.py runs DB tests in a throwaway schema). No auth/admin apps yet.
 web/          # Next (TypeScript, App Router). Calls the API only; no business logic. Separate Node project (pnpm).
-              #   Runs as a container on node A behind the `web` compose profile. Skeleton only: no screens yet.
-              #   src/app/ (layout, page, healthz/route.ts), tests/ (Vitest; mirrors src/, imports through `@/`).
+              #   Runs as a container on node A behind the `web` compose profile. Foundation only: no real screens yet.
+              #   src/app/ (layout, page, my/, healthz/route.ts, not-found, error, loading, globals.css: the
+              #   Tailwind theme), src/api/ (schema.d.ts: generated types, client.ts, envelope.ts: unwrap),
+              #   src/env.ts, src/styles/tokens.css (every colour, size and spacing value), src/theme/ (light and
+              #   dark), src/components/ (shell/: header, bottom tabs, menu; state/; ui/), src/fonts/ (SUIT),
+              #   tests/ (Vitest; mirrors src/, imports through `@/`; setup.ts).
 dags/         # Thin Airflow DAGs (a plain folder, no __init__.py). DockerOperator running eonje.cli in a runtime image;
               #   EONJE_* settings are read at execution time and passed as private_environment. GitDagBundle in prod.
 docker/       # One Dockerfile per runtime image: tasks/collector, tasks/spark, tasks/ml, backend, web
@@ -169,6 +173,29 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   The root `.gitignore` is Python's (`lib/`, `build/`, `data/`, ...); `!web/**/` switches its folder rules off under
   `web/`, and `web/.gitignore` decides what is ignored there, including Next's env files (design.md section 9,
   "웹 골격"). `/healthz` is `force-dynamic`: a prerendered answer is cached for a year and would hide a dead server.
+- **The web calls the API in one place and styles with agreed names only** (design.md section 9, "화면의 기초").
+  `web/src/api/schema.d.ts` is generated from the spec: never edit it; after an API change run `make web-types`
+  (needs `make backend-run`) and commit it. Nothing checks that it is fresh. Screens never call `fetch` and never
+  read `code`/`message`/`data`: they call `unwrap(api().GET(...))` (`src/api/client.ts`, `src/api/envelope.ts`),
+  which never throws and returns `{ok, data}` or `{ok: false, status, reason}`. It checks the shape of what
+  arrived on both sides, success too: the generated types are a promise, not a check. `reason` is the backend's, plus
+  `unreachable`, which only the web adds (no answer, or an answer that is not an envelope). A screen branches on
+  `reason` and `kind` only and shows sentences (`text`, `free_text`) as received. The API is called from the Next
+  server only (`client.ts` imports `server-only`, so a client component that imports it stops the build; Vitest
+  reads that package through an alias to its empty file); `API_BASE_URL` is read at call time (`apiBaseUrl()`),
+  not at import, or `next build` needs it.
+  Values live in `src/styles/tokens.css` (same names as `docs/web-design.md`; the dark values are written twice,
+  for `data-theme="dark"` and for the device setting, and a test compares them); the class names a screen may
+  use are listed in `@theme inline reference` in `src/app/globals.css`. Tailwind's default theme is not
+  imported, so `text-red-500`, `p-6`, `rounded-lg`, `sm:` do not exist, and a class that is not generated fails
+  silently: after using a new class, look for it in the built CSS. Spacing numbers are the design's, not
+  Tailwind's (`p-1`..`p-7` = 4..48 px; `p-5` is 24 px). Never write a raw colour, a primitive (`cobalt-600`) or a
+  pixel value in a component; add a token instead, in `tokens.css`, `globals.css`, `docs/web-design.md` and
+  `docs/web-design/design-system.html` together. Parts (buttons, filters) come with the screen that uses them.
+  `menuOf` in `components/shell/menu.ts` decides which menu an address belongs to; a new screen's address goes
+  there. Before using a Next API, read its page under `web/node_modules/next/dist/docs/` (`error.tsx` gets
+  `retry`, not `reset`). A test that renders starts with `// @vitest-environment jsdom`; give the Test session
+  the whole behaviour list, it cannot see this conversation.
 - **External I/O lives only in `client/` and `storage/`.** `transform/` is pure: no HTTP, no DB, no filesystem.
   SparkSession creation, s3a reads, and JDBC writes belong in `storage/`.
 - **API vocabulary (`statId`, `chgerId`, `stat`, ...) is translated once in `transform/`** (`observations.py` for status
@@ -386,6 +413,7 @@ make web-install       # web/ dependencies from the lockfile (needs Node 26 and 
 make web-check         # web: ESLint + Prettier check + tsc + Vitest + next build — same as CI
 make web-test ARGS="tests/app/healthz.test.ts"   # paths relative to web/
 make web-run           # Next dev server on 127.0.0.1:3000
+make web-types         # regenerate web/src/api/schema.d.ts from the backend's /schema (make backend-run first)
 make web-up            # web container (compose profile `web`); make web-down removes it
 ```
 

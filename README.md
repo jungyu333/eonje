@@ -241,12 +241,16 @@ npm install -g pnpm@12.28.0    # 한 번. 버전은 web/package.json의 packageM
 make web-install               # 의존성 설치 (잠금 파일 그대로)
 make web-check                 # ESLint, Prettier, 타입 검사, Vitest, 빌드 (CI와 같음)
 make web-run                   # 개발 서버. 저장하면 바로 반영된다. http://127.0.0.1:3000
+make web-types                 # API가 바뀌면: 스펙에서 타입을 다시 만든다 (make backend-run 먼저)
 ```
 
 - `make web-check`가 Prettier에서 멈추면 `make web-format`으로 고친다
 - pnpm 9 이하는 잠금 파일을 읽지 못한다 (`ERR_PNPM_BROKEN_LOCKFILE`). `pnpm -v`가 12인지 본다. Homebrew의 pnpm이 먼저 잡히면 `brew upgrade pnpm`
 - Node 26에는 corepack이 없다. pnpm은 위처럼 npm으로 설치한다
 - 의존성을 바꾸면 `cd web && pnpm install`로 잠금 파일을 함께 고쳐 커밋한다
+- backend의 주소는 `API_BASE_URL`이다. 없으면 개발에서는 `http://127.0.0.1:8000`(`make backend-run`)을 부른다
+- `web/src/api/schema.d.ts`는 만든 파일이다. 손으로 고치지 않고 `make web-types`로 다시 만들어 커밋한다
+- 색과 크기는 정한 이름만 클래스가 된다 (`web/src/app/globals.css`). `p-5`는 24px이다 (Tailwind의 기본과 다르다)
 
 이미지로 띄우려면:
 
