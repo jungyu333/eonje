@@ -480,6 +480,9 @@ services:
     image: ${EONJE_IMAGE_REPO:-eonje}-web:${EONJE_IMAGE_TAG:-dev}
     profiles: [ "web" ]
     restart: unless-stopped
+    environment:
+      # backend를 compose 네트워크 안의 이름으로 부른다. Next 서버만 읽는 값이다 (web/src/env.ts)
+      API_BASE_URL: http://backend:8000
     ports:
       - "${WEB_BIND:-127.0.0.1}:3000:3000"
     healthcheck:
