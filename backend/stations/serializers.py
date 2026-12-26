@@ -5,6 +5,11 @@
 필드를 더하는 것은 같은 버전에서 하고, 지우거나 뜻을 바꾸지 않는다
 (design.md 9장 "조회 API의 규칙").
 
+null일 수 있는 필드는 allow_null=True로, 값이 정해진 문자열은 ChoiceField로 선언한다.
+둘 다 API 스펙을 위한 선언이고 응답의 값을 바꾸지 않는다: 응답만 만드는 serializer는 값을
+검사하지 않는다. 결과 객체에서 None일 수 있는 값을 더하면 여기에도 적는다
+(design.md 9장 "API 스펙").
+
 입력: 쿼리 파라미터를 읽어 값을 검사하고 selector의 인자 이름으로 옮긴다
 (StationListQuerySerializer. design.md 9장 "충전소 목록의 규칙").
 """
@@ -14,6 +19,7 @@ from typing import Any
 from rest_framework import serializers
 
 from mart.models import Charger
+from stations import codes, sentences
 
 # 한 파라미터에 쉼표로 줄 수 있는 값의 수. 넘으면 400이다
 MAX_VALUES = 50
@@ -22,22 +28,27 @@ DEFAULT_PAGE_SIZE = 20
 # 검색어의 가장 긴 길이(글자 수). 넘으면 400이다
 MAX_QUERY_LENGTH = 50
 
+# 값이 정해진 문자열의 목록. 한번 내보낸 값은 바꾸지 않는다. 값을 더하면 웹이 모르는 값을
+# 받게 된다: 스펙의 diff에 보인다
+SENTENCE_KINDS = [kind.value for kind in sentences.Kind]
+STATUS_GROUPS = [group.value for group in codes.StatusGroup]
+
 
 class _ReadOnlySerializer(serializers.Serializer[Any]):
     """응답만 만드는 serializer. 입력을 받지 않는다."""
 
 
 class FacilitySerializer(_ReadOnlySerializer):
-    code = serializers.CharField(source="station.kind")
+    code = serializers.CharField(source="station.kind", allow_null=True)
     # label은 DRF Field의 속성과 이름이 같다. 선언한 필드는 클래스에서 빠져 실행에는 문제가 없다
-    label = serializers.CharField(source="facility_label")  # type: ignore[assignment]
-    detail_code = serializers.CharField(source="station.kind_detail")
+    label = serializers.CharField(source="facility_label", allow_null=True)  # type: ignore[assignment]
+    detail_code = serializers.CharField(source="station.kind_detail", allow_null=True)
 
 
 class OperatorSerializer(_ReadOnlySerializer):
-    id = serializers.CharField(source="busi_id")
-    name = serializers.CharField(source="busi_nm")
-    phone = serializers.CharField(source="busi_call")
+    id = serializers.CharField(source="busi_id", allow_null=True)
+    name = serializers.CharField(source="busi_nm", allow_null=True)
+    phone = serializers.CharField(source="busi_call", allow_null=True)
 
 
 class ChargerCountSerializer(_ReadOnlySerializer):
@@ -47,35 +58,41 @@ class ChargerCountSerializer(_ReadOnlySerializer):
 
 
 class OutputRangeSerializer(_ReadOnlySerializer):
-    min = serializers.IntegerField(source="lowest")
-    max = serializers.IntegerField(source="highest")
+    """충전기 출력(kW)의 범위. 출력을 아는 충전기가 없으면 둘 다 null이다."""
+
+    min = serializers.IntegerField(source="lowest", allow_null=True)
+    max = serializers.IntegerField(source="highest", allow_null=True)
 
 
 class ConnectorSerializer(_ReadOnlySerializer):
-    code = serializers.CharField(source="charger.chger_type")
-    label = serializers.CharField(source="connector_label")  # type: ignore[assignment]
+    code = serializers.CharField(source="charger.chger_type", allow_null=True)
+    label = serializers.CharField(source="connector_label", allow_null=True)  # type: ignore[assignment]
 
 
 class FloorSerializer(_ReadOnlySerializer):
-    type = serializers.CharField(source="floor_type")
-    number = serializers.CharField(source="floor_num")
+    type = serializers.CharField(source="floor_type", allow_null=True)
+    number = serializers.CharField(source="floor_num", allow_null=True)
 
 
 class ChargerStatusSerializer(_ReadOnlySerializer):
-    code = serializers.CharField(source="status_code")
-    label = serializers.CharField()  # type: ignore[assignment]
-    group = serializers.CharField()
+    code = serializers.CharField(source="status_code", allow_null=True)
+    label = serializers.CharField(allow_null=True)  # type: ignore[assignment]
+    group = serializers.ChoiceField(choices=STATUS_GROUPS)
     observed_at = serializers.DateTimeField()
 
 
 class ChargerSerializer(_ReadOnlySerializer):
+    """충전기 한 대. 상태를 한 번도 보지 못했으면 status는 null이다."""
+
     id = serializers.CharField(source="charger.charger_id")
     connector = ConnectorSerializer(source="*")
-    output_kw = serializers.IntegerField(source="charger.output_kw")
-    speed = serializers.CharField(source="charger.speed")
-    charging_method = serializers.CharField(source="charger.method")
+    output_kw = serializers.IntegerField(source="charger.output_kw", allow_null=True)
+    speed = serializers.ChoiceField(
+        source="charger.speed", choices=Charger.Speed.choices, allow_null=True
+    )
+    charging_method = serializers.CharField(source="charger.method", allow_null=True)
     floor = FloorSerializer(source="charger")
-    status = ChargerStatusSerializer()
+    status = ChargerStatusSerializer(allow_null=True)
 
 
 class SlotSerializer(_ReadOnlySerializer):
@@ -92,49 +109,60 @@ class PeriodSerializer(_ReadOnlySerializer):
 
 
 class CellSerializer(_ReadOnlySerializer):
-    """칸 하나 (selectors.PatternCell). 값은 cell에, 문장은 그 옆에 있다."""
+    """칸 하나 (selectors.PatternCell). 값은 cell에, 문장은 그 옆에 있다.
+
+    "부족"인 칸은 rate, level, free_text가 null이다.
+    세션이 없는 칸은 avg_session_seconds가 null이다.
+    """
 
     dow = serializers.IntegerField(source="cell.dow")
     hour = serializers.IntegerField(source="cell.hour")
-    rate = serializers.FloatField(source="cell.rate")
-    level = serializers.IntegerField(source="cell.level")
-    free_text = serializers.CharField()
+    rate = serializers.FloatField(source="cell.rate", allow_null=True)
+    level = serializers.IntegerField(source="cell.level", allow_null=True)
+    free_text = serializers.CharField(allow_null=True)
     insufficient = serializers.BooleanField(source="cell.insufficient")
     observable_weeks = serializers.IntegerField(source="cell.observable_weeks")
     session_count = serializers.IntegerField(source="cell.session_count")
-    avg_session_seconds = serializers.IntegerField(source="cell.avg_session_seconds")
+    avg_session_seconds = serializers.IntegerField(
+        source="cell.avg_session_seconds", allow_null=True
+    )
 
 
 class OccupancySerializer(_ReadOnlySerializer):
     period = PeriodSerializer()
     session_count = serializers.IntegerField(source="sessions.session_count")
-    avg_session_seconds = serializers.IntegerField(source="sessions.avg_session_seconds")
+    avg_session_seconds = serializers.IntegerField(
+        source="sessions.avg_session_seconds", allow_null=True
+    )
     cells = CellSerializer(many=True)
 
 
 class SentenceSerializer(_ReadOnlySerializer):
-    """문장 하나 (sentences.Sentence). kind로 갈라 쓰고 text를 그대로 보여 준다."""
+    """문장 하나 (sentences.Sentence). kind로 갈라 쓰고 text를 그대로 보여 준다.
 
-    kind = serializers.CharField()
+    highlight는 text 안에서 밑줄을 칠 부분이고 없으면 null이다.
+    """
+
+    kind = serializers.ChoiceField(choices=SENTENCE_KINDS)
     text = serializers.CharField()
-    highlight = serializers.CharField()
+    highlight = serializers.CharField(allow_null=True)
 
 
 class ConclusionSerializer(_ReadOnlySerializer):
     """결론 문장의 세 자리. all이 있으면 나머지 둘이 null이고, 없으면 둘이 있다."""
 
-    all = SentenceSerializer()
-    weekday = SentenceSerializer()
-    weekend = SentenceSerializer()
+    all = SentenceSerializer(allow_null=True)
+    weekday = SentenceSerializer(allow_null=True)
+    weekend = SentenceSerializer(allow_null=True)
 
 
 class DaySentenceSerializer(_ReadOnlySerializer):
     """한 요일의 문장 (sentences.DaySentence)."""
 
     dow = serializers.IntegerField()
-    kind = serializers.CharField(source="sentence.kind")
+    kind = serializers.ChoiceField(source="sentence.kind", choices=SENTENCE_KINDS)
     text = serializers.CharField(source="sentence.text")
-    highlight = serializers.CharField(source="sentence.highlight")
+    highlight = serializers.CharField(source="sentence.highlight", allow_null=True)
 
 
 class SpeedPatternSerializer(_ReadOnlySerializer):
@@ -149,29 +177,29 @@ class SpeedPatternSerializer(_ReadOnlySerializer):
 class BySpeedSerializer(_ReadOnlySerializer):
     """종류별 패턴. 그 종류의 집계가 없으면 null이다. 키는 언제나 둘 다 있다."""
 
-    fast = SpeedPatternSerializer()
-    slow = SpeedPatternSerializer()
+    fast = SpeedPatternSerializer(allow_null=True)
+    slow = SpeedPatternSerializer(allow_null=True)
 
 
 class StationDetailSerializer(_ReadOnlySerializer):
-    """GET /v1/stations/{stat_id}의 본문."""
+    """GET /v1/stations/{stat_id}의 본문. 집계가 없는 충전소는 days와 occupancy가 null이다."""
 
     id = serializers.CharField(source="station.stat_id")
-    name = serializers.CharField(source="station.stat_nm")
-    address = serializers.CharField(source="station.addr")
-    address_detail = serializers.CharField(source="station.addr_detail")
-    location = serializers.CharField(source="station.location")
-    lat = serializers.FloatField(source="station.lat")
-    lng = serializers.FloatField(source="station.lng")
-    sido_code = serializers.CharField(source="station.zcode")
-    sigungu_code = serializers.CharField(source="station.zscode")
+    name = serializers.CharField(source="station.stat_nm", allow_null=True)
+    address = serializers.CharField(source="station.addr", allow_null=True)
+    address_detail = serializers.CharField(source="station.addr_detail", allow_null=True)
+    location = serializers.CharField(source="station.location", allow_null=True)
+    lat = serializers.FloatField(source="station.lat", allow_null=True)
+    lng = serializers.FloatField(source="station.lng", allow_null=True)
+    sido_code = serializers.CharField(source="station.zcode", allow_null=True)
+    sigungu_code = serializers.CharField(source="station.zscode", allow_null=True)
     facility = FacilitySerializer(source="*")
     operator = OperatorSerializer(source="station")
-    opening_hours = serializers.CharField(source="station.use_time")
-    free_parking = serializers.BooleanField()
-    restricted = serializers.BooleanField()
-    restriction_detail = serializers.CharField(source="station.limit_detail")
-    note = serializers.CharField(source="station.note")
+    opening_hours = serializers.CharField(source="station.use_time", allow_null=True)
+    free_parking = serializers.BooleanField(allow_null=True)
+    restricted = serializers.BooleanField(allow_null=True)
+    restriction_detail = serializers.CharField(source="station.limit_detail", allow_null=True)
+    note = serializers.CharField(source="station.note", allow_null=True)
     charger_count = ChargerCountSerializer()
     output_kw = OutputRangeSerializer()
     abnormal_count = serializers.IntegerField()
@@ -179,16 +207,16 @@ class StationDetailSerializer(_ReadOnlySerializer):
     chargers = ChargerSerializer(many=True)
     now = SlotSerializer()
     conclusion = ConclusionSerializer()
-    days = DaySentenceSerializer(many=True)
-    occupancy = OccupancySerializer()
+    days = DaySentenceSerializer(many=True, allow_null=True)
+    occupancy = OccupancySerializer(allow_null=True)
     by_speed = BySpeedSerializer()
 
 
 class StationRowFacilitySerializer(_ReadOnlySerializer):
     """목록의 시설. 상세와 달리 detail_code가 없다."""
 
-    code = serializers.CharField(source="station.kind")
-    label = serializers.CharField(source="facility_label")  # type: ignore[assignment]
+    code = serializers.CharField(source="station.kind", allow_null=True)
+    label = serializers.CharField(source="facility_label", allow_null=True)  # type: ignore[assignment]
 
 
 class SummarySerializer(_ReadOnlySerializer):
@@ -197,7 +225,7 @@ class SummarySerializer(_ReadOnlySerializer):
     밑줄을 칠 부분이 없는 문장이라 highlight는 내보내지 않는다.
     """
 
-    kind = serializers.CharField()
+    kind = serializers.ChoiceField(choices=SENTENCE_KINDS)
     text = serializers.CharField()
 
 
@@ -216,18 +244,18 @@ class StationRowSerializer(_ReadOnlySerializer):
     """목록의 한 줄. 이름은 상세와 같다: 한 필드가 두 주소에서 다른 이름을 갖지 않는다."""
 
     id = serializers.CharField(source="station.stat_id")
-    name = serializers.CharField(source="station.stat_nm")
-    address = serializers.CharField(source="station.addr")
-    lat = serializers.FloatField(source="station.lat")
-    lng = serializers.FloatField(source="station.lng")
-    sigungu_code = serializers.CharField(source="station.zscode")
+    name = serializers.CharField(source="station.stat_nm", allow_null=True)
+    address = serializers.CharField(source="station.addr", allow_null=True)
+    lat = serializers.FloatField(source="station.lat", allow_null=True)
+    lng = serializers.FloatField(source="station.lng", allow_null=True)
+    sigungu_code = serializers.CharField(source="station.zscode", allow_null=True)
     facility = StationRowFacilitySerializer(source="*")
-    restricted = serializers.BooleanField()
+    restricted = serializers.BooleanField(allow_null=True)
     charger_count = ChargerCountSerializer()
     abnormal_count = serializers.IntegerField()
     out_of_service = serializers.BooleanField()
     summary = SummarySerializer()
-    occupancy = DayOccupancySerializer(source="*")
+    occupancy = DayOccupancySerializer(source="*", allow_null=True)
 
 
 class StationListSerializer(_ReadOnlySerializer):
@@ -237,7 +265,7 @@ class StationListSerializer(_ReadOnlySerializer):
     page = serializers.IntegerField()
     page_size = serializers.IntegerField()
     now = SlotSerializer()
-    period = PeriodSerializer()
+    period = PeriodSerializer(allow_null=True)
     results = StationRowSerializer(source="stations", many=True)
 
 
@@ -245,7 +273,7 @@ class CodeCountSerializer(_ReadOnlySerializer):
     """필터의 선택지 한 줄 (selectors.CodeCount). 표에 없는 코드는 label이 null이다."""
 
     code = serializers.CharField()
-    label = serializers.CharField()  # type: ignore[assignment]
+    label = serializers.CharField(allow_null=True)  # type: ignore[assignment]
     station_count = serializers.IntegerField()
 
 
