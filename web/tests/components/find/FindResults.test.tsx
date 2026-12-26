@@ -158,6 +158,37 @@ describe("stations", () => {
     expect(outlined.map((cell) => cell.dataset.hour)).toEqual(["9"]);
   });
 
+  test("with a period every row has a day strip", () => {
+    // GIVEN two stations and a period behind their levels
+    const list = listWith({
+      count: 2,
+      results: [stationWith("ME000001"), stationWith("ME000002")],
+    });
+
+    // WHEN the results are drawn
+    const container = renderResults({ q: "강남" }, list);
+
+    // THEN each one has its 24 cells
+    expect(container.querySelectorAll("[data-hour]")).toHaveLength(2 * 24);
+  });
+
+  test("without a period the rows have no day strip", () => {
+    // GIVEN two stations before anything was aggregated
+    const list = listWith({
+      count: 2,
+      period: null,
+      results: [stationWith("ME000001"), stationWith("ME000002")],
+    });
+
+    // WHEN the results are drawn
+    const container = renderResults({ q: "강남" }, list);
+
+    // THEN only the strips are missing: the list can still be used
+    expect(container.querySelectorAll("[data-hour]")).toHaveLength(0);
+    expect(stationLinks(container)).toEqual(["/stations/ME000001", "/stations/ME000002"]);
+    expect(screen.getByRole("navigation", { name: "페이지" })).toBeInTheDocument();
+  });
+
   test("the pager is made from the page, the count and the page size of the answer", () => {
     // GIVEN the second page of 137 stations
     // WHEN the results are drawn

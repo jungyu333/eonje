@@ -126,8 +126,8 @@
 
 /*
  * 자료가 모자란 칸의 빗금 (bg-hatch. web-design.md 7장). 색이 아니라 무늬라서 테마에 둘 이름이 없다.
- * 줄의 굵기와 간격은 견본(web-design/mockup.html의 .thin)의 값이다. 줄의 색은 견본과 다르게 선의 색(회색)이다:
- * 견본은 붐비는 정도의 둘째 단계(파랑)로 그었는데, 기록이 없는 줄이 이어지면 목록 전체가 파랗게 보였다.
+ * 줄의 굵기와 간격은 견본(web-design/mockup.html의 .thin)의 값이다. 줄의 색은 선의 색(회색)이다:
+ * 처음에는 붐비는 정도의 둘째 단계(파랑)였는데, 기록이 없는 줄이 이어지면 목록 전체가 파랗게 보였다.
  */
 @utility bg-hatch {
   background-image: repeating-linear-gradient(

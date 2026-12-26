@@ -96,7 +96,7 @@ function Body({ conditions, list }: { conditions: Conditions; list: StationList 
       <ul>
         {list.results.map((station) => (
           <li key={station.id}>
-            <StationRow station={station} nowHour={list.now.hour} />
+            <StationRow station={station} nowHour={list.now.hour} strip={list.period !== null} />
           </li>
         ))}
       </ul>

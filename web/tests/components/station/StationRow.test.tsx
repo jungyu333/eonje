@@ -117,6 +117,12 @@ describe("chargers and address", () => {
     [{ total: 2, fast: 2, slow: 0 }, "급속 2대"],
     [{ total: 8, fast: 0, slow: 8 }, "완속 8대"],
     [{ total: 3, fast: 0, slow: 0 }, "충전기 3대"],
+    [{ total: 4, fast: 0, slow: 0 }, "충전기 4대"],
+    [{ total: 5, fast: 2, slow: 0 }, "급속 2대, 그 밖 3대"],
+    [{ total: 10, fast: 2, slow: 5 }, "급속 2대, 완속 5대, 그 밖 3대"],
+    [{ total: 7, fast: 2, slow: 5 }, "급속 2대, 완속 5대"],
+    // More fast chargers than chargers: a wrong answer must not turn into a negative count
+    [{ total: 1, fast: 2, slow: 0 }, "급속 2대"],
   ])("the charger count %o reads as %s", (charger_count, text) => {
     // GIVEN a station with that many chargers, and no address after the count
     const station = stationWith({ charger_count, address: null });
@@ -124,7 +130,7 @@ describe("chargers and address", () => {
     // WHEN its row is drawn
     render(<StationRow station={station} nowHour={14} />);
 
-    // THEN only the speeds it has are named, or the total when no speed is known
+    // THEN the speeds it has are named and the rest is counted, or the total when no speed is known
     expect(screen.getByText(text)).toBeInTheDocument();
   });
 
@@ -178,6 +184,37 @@ describe("restriction", () => {
 });
 
 describe("day strip", () => {
+  test("the row has a strip of 24 cells unless it is told otherwise", () => {
+    // GIVEN a row nobody said anything about the strip for
+    // WHEN it is drawn
+    const { container } = render(<StationRow station={stationWith()} nowHour={14} />);
+
+    // THEN the whole day is there
+    expect(container.querySelectorAll("[data-hour]")).toHaveLength(24);
+  });
+
+  test("without the strip neither its cells nor its hours are drawn", () => {
+    // GIVEN a list that has no aggregate at all
+    // WHEN the row is drawn without the strip
+    const { container } = render(<StationRow station={stationWith()} nowHour={14} strip={false} />);
+
+    // THEN no part of it is left
+    expect(container.querySelectorAll("[data-hour]")).toHaveLength(0);
+    expect(screen.queryByText(/^\d+시$/)).not.toBeInTheDocument();
+  });
+
+  test("without the strip the rest of the row stays", () => {
+    // GIVEN a station with everything to say
+    // WHEN the row is drawn without the strip
+    render(<StationRow station={stationWith()} nowHour={14} strip={false} />);
+
+    // THEN the name, the sentence, the chargers and address, and the link are there
+    expect(screen.getByText("강남구청 주차장")).toBeInTheDocument();
+    expect(screen.getByText("보통 5대 비어 있어요")).toBeInTheDocument();
+    expect(screen.getByText("급속 2대, 완속 8대, 서울 강남구 1")).toBeInTheDocument();
+    expect(screen.getByRole("link")).toHaveAttribute("href", "/stations/ME000001");
+  });
+
   test("the cells follow the levels of today", () => {
     // GIVEN a day that starts at level 3 and stays at level 1 after it
     const today_levels = HOURS.map((hour) => (hour === 0 ? 3 : 1));

@@ -16,10 +16,16 @@ type Row = components["schemas"]["StationRow"];
 export function StationRow({
   station,
   nowHour,
+  strip = true,
 }: {
   station: Row;
   /** 목록 응답의 `now.hour`. 띠에서 지금의 칸을 가리킨다. */
   nowHour: number;
+  /**
+   * 하루 띠를 그릴지. 집계가 통째로 없으면(목록 응답의 `period`가 `null`) 그리지 않는다:
+   * 모든 줄이 설명 없는 빗금이 된다 (web-design.md 4장 "막힌 곳과 나가는 길").
+   */
+  strip?: boolean;
 }) {
   // 패턴을 말하는 문장(`free`)만 짙다. 고장과 기록 없음은 흐린 글자다
   const quiet = station.summary.kind !== "free";
@@ -53,17 +59,24 @@ export function StationRow({
           {station.summary.text}
         </p>
       </div>
-      <p className="mt-1 mb-2 text-caption text-tertiary">{where}</p>
-      <DayStrip levels={levels} nowHour={nowHour} />
+      <p className={`mt-1 text-caption text-tertiary ${strip ? "mb-2" : ""}`}>{where}</p>
+      {strip && <DayStrip levels={levels} nowHour={nowHour} />}
     </Link>
   );
 }
 
-/** "급속 2대, 완속 8대". 속도를 모르는 충전기뿐이면 전체 대수만 말한다. */
+/**
+ * "급속 2대, 완속 8대". 속도를 모르는 충전기는 `total`에만 들어 있다: 섞여 있으면 "그 밖 3대"로 적어
+ * 대수가 줄어 보이지 않게 하고, 그것뿐이면 전체 대수만 말한다.
+ */
 function chargers(count: Row["charger_count"]): string {
-  const parts = [
+  const known = [
     count.fast > 0 ? `급속 ${count.fast}대` : "",
     count.slow > 0 ? `완속 ${count.slow}대` : "",
   ].filter(Boolean);
-  return parts.length > 0 ? parts.join(", ") : `충전기 ${count.total}대`;
+  if (known.length === 0) {
+    return `충전기 ${count.total}대`;
+  }
+  const rest = count.total - count.fast - count.slow;
+  return [...known, rest > 0 ? `그 밖 ${rest}대` : ""].filter(Boolean).join(", ");
 }
