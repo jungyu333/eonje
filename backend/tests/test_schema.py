@@ -130,6 +130,43 @@ def test_schema_is_generated_without_warnings_or_errors(
     assert not GENERATOR_STATS
 
 
+def test_schema_answers_200_when_the_version_parameter_holds_a_line_break(client: Client) -> None:
+    # GIVEN a version value that may not stand in a response header
+    # WHEN the schema is requested with it
+    response = client.get("/schema?version=%0a")
+
+    # THEN it answers as usual: the value never reaches a header
+    assert response.status_code == 200
+
+
+def test_schema_file_name_does_not_take_the_version_parameter(client: Client) -> None:
+    # GIVEN the file name the schema has without a version
+    plain = client.get("/schema")["Content-Disposition"]
+    assert "filename=" in plain
+
+    # WHEN the schema is requested with a version
+    response = client.get("/schema?version=2")
+
+    # THEN the file name is the same
+    assert response["Content-Disposition"] == plain
+
+
+@pytest.mark.parametrize("query", ["version=2", "lang=ko"])
+def test_schema_body_is_the_same_with_a_parameter_the_package_reads(
+    client: Client, query: str
+) -> None:
+    # GIVEN the document without parameters
+    plain = client.get("/schema")
+    assert plain.status_code == 200
+
+    # WHEN the schema is requested with a parameter the package's own view would read
+    response = client.get(f"/schema?{query}")
+
+    # THEN the document is the same, byte for byte
+    assert response.status_code == 200
+    assert response.content == plain.content
+
+
 # --- GET /docs ---
 
 

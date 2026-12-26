@@ -200,4 +200,6 @@ ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 
 USE_TZ = True
+# 번역을 쓰지 않는다. 켜 두면 /schema가 ?lang= 값마다 번역 객체를 만들어 프로세스에 남긴다
+USE_I18N = False
 TIME_ZONE = "UTC"

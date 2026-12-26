@@ -1,12 +1,12 @@
 from django.conf import settings
 from django.urls import URLPattern, URLResolver, include, path
-from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
+from drf_spectacular.views import SpectacularSwaggerView
 
-from config.views import healthz
+from config.views import SchemaView, healthz
 
 urlpatterns: list[URLPattern | URLResolver] = [
     path("healthz", healthz, name="healthz"),
-    path("schema", SpectacularAPIView.as_view(http_method_names=["get", "head"]), name="schema"),
+    path("schema", SchemaView.as_view(), name="schema"),
     path("v1/", include("stations.urls")),
 ]
 
