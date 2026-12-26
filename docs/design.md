@@ -1403,7 +1403,7 @@ API 스펙으로 만든 것 (2026.12.26, 윈도우. 브랜치 `feat/api-schema`)
 - **어긋남 검사는 테스트다** (`tests/test_schema_file.py`): 스펙을 다시 뽑아 `backend/schema.yaml`과 견준다. `make backend-check`에 pytest가 들어 있어 CI에서 멈추는 것은 규칙대로다. Makefile의 셸 명령으로 하지 않은 까닭은 `diff`가 PowerShell과 CI에서 다르게 돌 수 있어서다. 다시 뽑는 명령은 `make backend-schema`다
 - **응답을 스펙에 대는 테스트** (`tests/test_schema_responses.py`): 주소 넷의 실제 응답과 오류 응답을 스펙의 스키마로 검사한다. 만들기 전에 손으로 해 봤다: serializer의 출력 넷이 모두 맞았고, 스펙에서 `name`의 `null` 허용을 일부러 지우니 `None is not of type 'string'`으로 걸렸다
 - 잰 것 (2026.12.26, 개발 PC. drf-spectacular 0.30.0): 스펙은 21,983바이트(YAML, 909줄)이고 3.0일 때 21,722바이트였다. JSON은 44,944바이트였다 (3.0일 때 쟀다). 스키마는 31개, nullable로 나온 필드는 56개로 선언한 수와 같다. `/schema`는 첫 요청 뒤 7ms였다 (테스트 클라이언트, 3.0일 때). 스펙을 뽑을 때 경고와 오류는 0건이다 (`--validate --fail-on-warn`)
-- 테스트는 891개다 (`make backend-check`, 2026.12.26. 틀 PR 뒤에는 815개였다). 새 파일은 넷이다: `test_station_serializers.py`, `test_schema.py`, `test_schema_file.py`, `test_schema_responses.py`
+- 테스트는 895개다 (CI의 `backend-check`, 2026.12.26. 틀 PR 뒤에는 815개였다). 새 파일은 넷이다: `test_station_serializers.py`, `test_schema.py`, `test_schema_file.py`, `test_schema_responses.py`
 - **예상과 달랐던 것**: 규칙을 정할 때 `None`일 수 있는 값을 "40개쯤"으로 어림했는데 56개였다. 어림은 세지 않고 낸 수다. 지금은 세는 방법이 있다: 스펙에서 nullable로 나온 필드의 수가 선언한 수와 같아야 한다
 - 스펙에 `security: - {}`가 주소마다 나온다: 인증 클래스가 없다는 뜻이다. 그대로 두었다
 - **보지 못한 것**: 운영 이미지에서의 `/schema` (머지 뒤 노드에서 부른다). `openapi-typescript`가 이 3.1 스펙에서 타입을 만드는지 (화면 PR의 첫 커밋. 3.0일 때는 만들었다)
