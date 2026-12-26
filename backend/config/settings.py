@@ -166,6 +166,8 @@ REST_FRAMEWORK = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "eonje API",
     "VERSION": "1",
+    # 3.1의 스키마는 JSON Schema 그대로다: 응답을 스펙에 대는 테스트가 변환 없이 검사한다
+    "OAS_VERSION": "3.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "SCHEMA_PATH_PREFIX": "/v1",
     "ENUM_GENERATE_CHOICE_DESCRIPTION": False,
