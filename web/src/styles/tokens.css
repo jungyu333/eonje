@@ -108,6 +108,7 @@
 
   /* 3층: 부품 */
   --size-header: 60px;
+  --size-logo: 28px;
   --size-tabbar: 56px;
   --strip-height: 16px;
   --heatmap-gap: 2px;
