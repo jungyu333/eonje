@@ -401,7 +401,9 @@ jobs:
             sleep 1
           done
           curl -fs http://127.0.0.1:3000/healthz | grep -q '"status":"ok"'
-          curl -fs http://127.0.0.1:3000/ | grep -q '언제충전'
+          # A page that calls no API: `/` needs the backend, and its first bytes are the loading
+          # placeholder, so it answers 200 with the layout even when the page itself failed.
+          curl -fs http://127.0.0.1:3000/my | grep -q '내 충전소'
           test "$(docker exec web id -u)" != "0"
       - name: web logs on failure
         if: failure()
