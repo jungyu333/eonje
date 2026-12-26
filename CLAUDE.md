@@ -72,11 +72,14 @@ backend/      # Django + DRF. Owns the serving (mart) tables: models and migrati
               #   schema.yaml (the generated OpenAPI spec, committed so that an API change shows up as a diff),
               #   tests/ (pytest-django; conftest.py runs DB tests in a throwaway schema). No auth/admin apps yet.
 web/          # Next (TypeScript, App Router). Calls the API only; no business logic. Separate Node project (pnpm).
-              #   Runs as a container on node A behind the `web` compose profile. Foundation only: no real screens yet.
-              #   src/app/ (layout, page, my/, healthz/route.ts, not-found, error, loading, globals.css: the
-              #   Tailwind theme), src/api/ (schema.d.ts: generated types, client.ts, envelope.ts: unwrap),
+              #   Runs as a container on node A behind the `web` compose profile; not in production yet. Screens: find (`/`).
+              #   src/app/ (layout, page: the find screen, my/, healthz/route.ts, not-found, error, loading,
+              #   globals.css: the Tailwind theme), src/api/ (schema.d.ts: generated types, client.ts, envelope.ts:
+              #   unwrap, failure.ts: dataOrThrow), src/find/conditions.ts (URL query <-> conditions, no React),
               #   src/env.ts, src/styles/tokens.css (every colour, size and spacing value), src/theme/ (light and
-              #   dark), src/components/ (shell/: header, bottom tabs, menu; state/; ui/), src/fonts/ (SUIT),
+              #   dark), src/components/ (shell/: header, header search, bottom tabs, menu; find/: search box,
+              #   filter bar, option list, pager, the two find views; station/: row, day strip; state/; ui/),
+              #   src/fonts/ (SUIT),
               #   tests/ (Vitest; mirrors src/, imports through `@/`; setup.ts).
 dags/         # Thin Airflow DAGs (a plain folder, no __init__.py). DockerOperator running eonje.cli in a runtime image;
               #   EONJE_* settings are read at execution time and passed as private_environment. GitDagBundle in prod.
@@ -196,6 +199,22 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   there. Before using a Next API, read its page under `web/node_modules/next/dist/docs/` (`error.tsx` gets
   `retry`, not `reset`). A test that renders starts with `// @vitest-environment jsdom`; give the Test session
   the whole behaviour list, it cannot see this conversation.
+- **A screen's state is its URL, and an API failure is thrown** (design.md section 9, "찾기 화면"). The find
+  screen reads the query, calls the API and draws; filters and pages are links to the next URL and search is a
+  GET form (`next/form`), so no client state holds a condition. Reading the query and building the next URL
+  live in `web/src/find/conditions.ts` (plain functions, tested without rendering): query names are the API's,
+  values go to the API as raw strings (the web never validates them), and changing a condition drops `page`.
+  Filter links use `replace scroll={false}` (no history entry); search and page links push. On `400 invalid`
+  the page redirects once to the URL without the names in `fields`; when nothing can be removed it throws, so
+  it never redirects to the same URL. Every other failure goes through `dataOrThrow` (`src/api/failure.ts`) to
+  `error.tsx`: a screen handles a `reason` itself only when it has something else to show (`invalid` here,
+  `station_not_found` on the detail screen). API calls are cut at 8 s in `client.ts` (`API_TIMEOUT_MS`): above
+  the backend's 5 s query limit, so its `500` arrives first. The parts added for it are client components only
+  where they hold "which list is open" (`FilterBar`, `DistrictFinder`) or read the address (`HeaderSearch`: the
+  header has no search box on `/`, where the screen has its own). A selected filter uses the inverse colours, not the main
+  colour; the search box shows focus as a thin border on the pill, the one exception to the 3px focus ring.
+  A sentence that contains the search word must not attach a particle that depends on the final consonant
+  (`"강남"에 맞는 ...`, never `"강남"로 ...`). An option with `label: null` is not listed.
 - **External I/O lives only in `client/` and `storage/`.** `transform/` is pure: no HTTP, no DB, no filesystem.
   SparkSession creation, s3a reads, and JDBC writes belong in `storage/`.
 - **API vocabulary (`statId`, `chgerId`, `stat`, ...) is translated once in `transform/`** (`observations.py` for status
