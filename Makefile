@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks lint format typecheck test check build run ensure-iceberg-tables test-pdb test-debug up down psql migrate migration test-db migration-check buckets migrate-image airflow-recreate dags-check dag-test dag-pause dags-verify spark-check test-spark load-dims load-dim-date dedupe-load-obs derive-transitions upsert-sessions copy-dims agg-occupancy lake-compact lake-expire lake-list-orphans lake-remove-orphans backend-install backend-lint backend-typecheck backend-test backend-django-check backend-check backend-run backend-up backend-down backend-migrate backend-migrate-image backend-migration-check backend-schema web-install web-lint web-format web-typecheck web-test web-build web-check web-run web-up web-down
+.PHONY: help install hooks lint format typecheck test check build run ensure-iceberg-tables test-pdb test-debug up down psql migrate migration test-db migration-check buckets migrate-image airflow-recreate dags-check dag-test dag-pause dags-verify spark-check test-spark load-dims load-dim-date dedupe-load-obs derive-transitions upsert-sessions copy-dims agg-occupancy lake-compact lake-expire lake-list-orphans lake-remove-orphans backend-install backend-lint backend-typecheck backend-test backend-django-check backend-check backend-run backend-up backend-down backend-migrate backend-migrate-image backend-migration-check backend-schema web-install web-lint web-format web-typecheck web-test web-build web-check web-run web-up web-down web-types
 
 TAG ?= dev
 # Spark 테스트를 나눠 돌릴 워커 수. 0이면 나누지 않는다. CI는 러너의 코어 수에 맞춰 넘긴다
@@ -190,7 +190,7 @@ backend-down:    ## backend 컨테이너만 중지·삭제
 	$(COMPOSE) rm -sf backend
 
 # Next는 기본으로 사용 통계를 Vercel에 보낸다. 끈다
-web-install web-lint web-format web-typecheck web-test web-build web-check web-run: export NEXT_TELEMETRY_DISABLED ?= 1
+web-install web-lint web-format web-typecheck web-test web-build web-check web-run web-types: export NEXT_TELEMETRY_DISABLED ?= 1
 
 web-install:     ## web 의존성 설치 (web/node_modules). Node 26, pnpm 12 필요
 	cd web && pnpm install --frozen-lockfile
@@ -211,6 +211,13 @@ web-build:       ## web 운영 빌드 (.next/standalone)
 	cd web && pnpm build
 
 web-check: web-lint web-typecheck web-test web-build ## web 검사 전부 (CI와 같음)
+
+# backend의 개발 서버가 떠 있어야 한다 (make backend-run). 도구는 web/의 의존성이 아니다:
+# TypeScript 5를 요구해서 웹의 6 고정과 부딪친다. dlx로 따로 돌린다
+SCHEMA_URL ?= http://127.0.0.1:8000/schema
+
+web-types:       ## web의 API 타입을 backend의 스펙에서 다시 만든다 (web/src/api/schema.d.ts). make backend-run 먼저
+	cd web && pnpm dlx openapi-typescript@7.13.0 $(SCHEMA_URL) -o src/api/schema.d.ts
 
 web-run:         ## web 개발 서버. 저장하면 바로 반영된다. http://127.0.0.1:3000
 	cd web && pnpm dev
