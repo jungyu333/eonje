@@ -1,9 +1,11 @@
 from django.urls import URLPattern, URLResolver, include, path
+from drf_spectacular.views import SpectacularAPIView
 
 from config.views import healthz
 
 urlpatterns: list[URLPattern | URLResolver] = [
     path("healthz", healthz, name="healthz"),
+    path("schema", SpectacularAPIView.as_view(http_method_names=["get", "head"]), name="schema"),
     path("v1/", include("stations.urls")),
 ]
 

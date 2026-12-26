@@ -39,6 +39,8 @@ class _ReadOnlySerializer(serializers.Serializer[Any]):
 
 
 class FacilitySerializer(_ReadOnlySerializer):
+    """시설 유형. 표에 없는 코드는 label이 null이다."""
+
     code = serializers.CharField(source="station.kind", allow_null=True)
     # label은 DRF Field의 속성과 이름이 같다. 선언한 필드는 클래스에서 빠져 실행에는 문제가 없다
     label = serializers.CharField(source="facility_label", allow_null=True)  # type: ignore[assignment]
@@ -46,12 +48,16 @@ class FacilitySerializer(_ReadOnlySerializer):
 
 
 class OperatorSerializer(_ReadOnlySerializer):
+    """운영기관."""
+
     id = serializers.CharField(source="busi_id", allow_null=True)
     name = serializers.CharField(source="busi_nm", allow_null=True)
     phone = serializers.CharField(source="busi_call", allow_null=True)
 
 
 class ChargerCountSerializer(_ReadOnlySerializer):
+    """충전기 수. 속도를 모르는 충전기는 total에만 들어간다."""
+
     total = serializers.IntegerField()
     fast = serializers.IntegerField()
     slow = serializers.IntegerField()
@@ -65,16 +71,22 @@ class OutputRangeSerializer(_ReadOnlySerializer):
 
 
 class ConnectorSerializer(_ReadOnlySerializer):
+    """충전기 타입. 표에 없는 코드는 label이 null이다."""
+
     code = serializers.CharField(source="charger.chger_type", allow_null=True)
     label = serializers.CharField(source="connector_label", allow_null=True)  # type: ignore[assignment]
 
 
 class FloorSerializer(_ReadOnlySerializer):
+    """충전기가 있는 층. 받은 값 그대로다."""
+
     type = serializers.CharField(source="floor_type", allow_null=True)
     number = serializers.CharField(source="floor_num", allow_null=True)
 
 
 class ChargerStatusSerializer(_ReadOnlySerializer):
+    """충전기가 마지막으로 보고한 상태. 화면은 code가 아니라 group으로 갈라 쓴다."""
+
     code = serializers.CharField(source="status_code", allow_null=True)
     label = serializers.CharField(allow_null=True)  # type: ignore[assignment]
     group = serializers.ChoiceField(choices=STATUS_GROUPS)
@@ -96,11 +108,15 @@ class ChargerSerializer(_ReadOnlySerializer):
 
 
 class SlotSerializer(_ReadOnlySerializer):
+    """요일과 시간의 한 칸. dow는 1=월 ... 7=일, hour는 KST 0~23."""
+
     dow = serializers.IntegerField()
     hour = serializers.IntegerField()
 
 
 class PeriodSerializer(_ReadOnlySerializer):
+    """집계가 담은 기간. 날짜는 KST이고 end도 기간에 들어간다."""
+
     start = serializers.DateField(source="period_start")
     end = serializers.DateField(source="period_end")
     weeks = serializers.IntegerField()
@@ -129,6 +145,8 @@ class CellSerializer(_ReadOnlySerializer):
 
 
 class OccupancySerializer(_ReadOnlySerializer):
+    """점유 패턴. cells는 언제나 168칸이고 요일, 시간 순서다."""
+
     period = PeriodSerializer()
     session_count = serializers.IntegerField(source="sessions.session_count")
     avg_session_seconds = serializers.IntegerField(

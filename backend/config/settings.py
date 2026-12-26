@@ -130,6 +130,7 @@ ALLOWED_HOSTS = list(dict.fromkeys([*_env.allowed_hosts, "127.0.0.1"]))
 # (design.md 9장)
 INSTALLED_APPS = [
     "rest_framework",
+    "drf_spectacular",
     "mart",
     "pipeline",
     "stations",
@@ -156,9 +157,27 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [],
     "UNAUTHENTICATED_USER": None,
     "EXCEPTION_HANDLER": "config.errors.exception_handler",
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     # 시각은 초까지만 준다. 기본 형식은 마이크로초가 있는 값에만 소수를 붙여 모양이 값마다 달라진다.
     # TIME_ZONE이 UTC인 동안만 맞는 형식이다: DRF는 그 시간대로 옮긴 뒤 찍는다
     "DATETIME_FORMAT": "%Y-%m-%dT%H:%M:%SZ",
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "eonje API",
+    "VERSION": "1",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "SCHEMA_PATH_PREFIX": "/v1",
+    "ENUM_GENERATE_CHOICE_DESCRIPTION": False,
+    "ENUM_NAME_OVERRIDES": {
+        "SentenceKind": "stations.serializers.SENTENCE_KINDS",
+        "StatusGroup": "stations.serializers.STATUS_GROUPS",
+        "ChargerSpeed": "mart.models.Charger.Speed",
+    },
+    "POSTPROCESSING_HOOKS": [
+        "drf_spectacular.hooks.postprocess_schema_enums",
+        "config.schema.wrap_in_envelope",
+    ],
 }
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
