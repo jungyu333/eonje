@@ -20,6 +20,8 @@ dev = [
     "mypy>=1.10",
     "django-stubs>=5.2",
     "djangorestframework-stubs>=3.18.2",
+    "jsonschema>=4.26.0",
+    "types-jsonschema>=4.26.0.20261224",
 ]
 
 # 설치할 패키지가 아니라 실행하는 앱이다. 빌드하지 않는다
