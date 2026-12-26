@@ -75,7 +75,6 @@ function calledPaths(): string[] {
 async function findPage(searchParams: SearchParams) {
   const { default: FindPage } = await import("@/app/page");
   return FindPage({
-    params: Promise.resolve({}),
     searchParams: Promise.resolve(searchParams),
   });
 }

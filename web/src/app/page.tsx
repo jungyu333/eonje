@@ -6,6 +6,7 @@ import { dataOrThrow } from "@/api/failure";
 import { FindHome } from "@/components/find/FindHome";
 import { FindResults } from "@/components/find/FindResults";
 import {
+  type SearchParams,
   findHref,
   hasConditions,
   readConditions,
@@ -19,7 +20,13 @@ import {
  * 조건이 없으면 목록을 부르지 않는다. 있으면 목록과 필터의 선택지를 한 번에 부른다.
  * API가 실패하면 던진다 (`error.tsx`가 받는다). 이 화면이 스스로 다루는 것은 틀린 값 하나다.
  */
-export default async function FindPage({ searchParams }: PageProps<"/">) {
+export default async function FindPage({
+  searchParams,
+}: {
+  // Next가 만들어 주는 `PageProps<"/">`를 쓰지 않는다: 그 타입은 dev나 build가 돈 뒤에야 생겨서
+  // 깨끗한 체크아웃에서 타입 검사가 먼저 돌면 없다 (CI가 그 순서다)
+  searchParams: Promise<SearchParams>;
+}) {
   const conditions = readConditions(await searchParams);
 
   if (!hasConditions(conditions)) {

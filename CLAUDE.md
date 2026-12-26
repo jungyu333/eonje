@@ -197,7 +197,9 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   `docs/web-design/design-system.html` together. Parts (buttons, filters) come with the screen that uses them.
   `menuOf` in `components/shell/menu.ts` decides which menu an address belongs to; a new screen's address goes
   there. Before using a Next API, read its page under `web/node_modules/next/dist/docs/` (`error.tsx` gets
-  `retry`, not `reset`). A test that renders starts with `// @vitest-environment jsdom`; give the Test session
+  `retry`, not `reset`). Never use Next's generated global types (`PageProps<"/">`, `LayoutProps`): they exist
+  only after `next dev` or `next build` has run, CI type-checks before it builds, and a dev PC that already has
+  `.next/` passes. Write the props type out. A test that renders starts with `// @vitest-environment jsdom`; give the Test session
   the whole behaviour list, it cannot see this conversation.
 - **A screen's state is its URL, and an API failure is thrown** (design.md section 9, "찾기 화면"). The find
   screen reads the query, calls the API and draws; filters and pages are links to the next URL and search is a
