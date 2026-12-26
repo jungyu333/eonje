@@ -1374,12 +1374,13 @@ API 스펙으로 만든 것 (2026.12.26, 윈도우. 브랜치 `feat/api-schema`)
 - **직접 만든 입력 필드 셋은 `stations/schema.py`가 알려 준다**: `restricted`는 `boolean`, `q`는 길이 50의 `string`, 쉼표 목록은 `string`이다. 클래스를 정의하는 것으로 등록되므로 `stations/views.py`가 이 모듈을 import한다
 - **enum에 이름을 붙였다** (`ENUM_NAME_OVERRIDES`): `SentenceKind`, `StatusGroup`, `ChargerSpeed`. 그대로 두면 필드 이름에서 온 `KindEnum`, `GroupEnum`, `SpeedEnum`이다
 - **설명글이 없는 serializer는 부모의 설명글이 스펙에 나간다** ("응답만 만드는 serializer. 입력을 받지 않는다."). 아홉 개에 설명글을 적었다. 새 serializer에도 적는다
+- **`/schema`는 쿼리의 `version`과 `lang`을 읽지 않는다** (리뷰에서 찾았다, 2026.12.26). 패키지의 뷰는 `?version=` 값을 응답 헤더(`Content-Disposition`)에 그대로 넣는다: `/schema?version=%0a`가 500이었고 (저장소에서 재현) `?version=2`는 파일 이름이 `eonje API (2).yaml`로 바뀌어 나왔다. `config/views.py`의 `SchemaView`가 그 값을 읽는 자리를 막았다. 뷰에 `api_version="1"`을 주는 방법은 스펙의 `info.version`이 `1 (1)`로 바뀌어 쓰지 않았다 (스펙 파일과 달라진다). `?lang=`은 값마다 번역 객체가 프로세스에 남는다고 해서 (리뷰가 따로 재현했다. 여기서는 재지 않았다) `USE_I18N = False`로 껐다: backend는 번역을 쓰지 않는다. 고친 뒤 `version=%0a`, `version=2`, `lang=xx`, `lang=ko` 모두 200이고 본문이 스펙 파일과 같다
 - **`/schema`는 GET과 HEAD만 받는다.** 패키지의 기본은 OPTIONS에 200과 설명글로 답한다. 이 주소를 잘못 부른 답(405, 406)은 세 필드의 틀이지만 YAML로 나간다: 이 뷰가 자기 렌더러를 쓴다. 그대로 두었다
 - **규칙과 달라진 것 1: 스펙은 OpenAPI 3.1.0이다** (`OAS_VERSION`). 패키지의 기본은 3.0.3이고 ③까지는 그렇게 냈다. 3.0은 `null`을 `nullable: true`라는 자기만의 표시로 적어서, 응답을 스펙에 대려면 변환을 따로 짜야 한다. 3.1은 `type: [string, 'null']`이고 JSON Schema 그대로라 `jsonschema`로 바로 검사한다. 테스트용 의존성으로 `jsonschema`와 `types-jsonschema`를 적었다 (`jsonschema`는 패키지에 딸려 이미 들어온다)
 - **규칙과 달라진 것 2: Swagger 화면을 넣었다** (`/docs`, 디버그일 때만. 위 규칙에 고쳐 적었다). 브라우저에서 열리는 것을 봤다 (2026.12.26, 개발 PC)
 - **어긋남 검사는 테스트다** (`tests/test_schema_file.py`): 스펙을 다시 뽑아 `backend/schema.yaml`과 견준다. `make backend-check`에 pytest가 들어 있어 CI에서 멈추는 것은 규칙대로다. Makefile의 셸 명령으로 하지 않은 까닭은 `diff`가 PowerShell과 CI에서 다르게 돌 수 있어서다. 다시 뽑는 명령은 `make backend-schema`다
 - **응답을 스펙에 대는 테스트** (`tests/test_schema_responses.py`): 주소 넷의 실제 응답과 오류 응답을 스펙의 스키마로 검사한다. 만들기 전에 손으로 해 봤다: serializer의 출력 넷이 모두 맞았고, 스펙에서 `name`의 `null` 허용을 일부러 지우니 `None is not of type 'string'`으로 걸렸다
-- 잰 것 (2026.12.26, 개발 PC. drf-spectacular 0.30.0): 스펙은 21,983바이트(YAML, 905줄)이고 3.0일 때 21,722바이트였다. JSON은 44,944바이트였다 (3.0일 때 쟀다). 스키마는 31개, nullable로 나온 필드는 56개로 선언한 수와 같다. `/schema`는 첫 요청 뒤 7ms였다 (테스트 클라이언트, 3.0일 때). 스펙을 뽑을 때 경고와 오류는 0건이다 (`--validate --fail-on-warn`)
+- 잰 것 (2026.12.26, 개발 PC. drf-spectacular 0.30.0): 스펙은 21,983바이트(YAML, 909줄)이고 3.0일 때 21,722바이트였다. JSON은 44,944바이트였다 (3.0일 때 쟀다). 스키마는 31개, nullable로 나온 필드는 56개로 선언한 수와 같다. `/schema`는 첫 요청 뒤 7ms였다 (테스트 클라이언트, 3.0일 때). 스펙을 뽑을 때 경고와 오류는 0건이다 (`--validate --fail-on-warn`)
 - 테스트는 891개다 (`make backend-check`, 2026.12.26. 틀 PR 뒤에는 815개였다). 새 파일은 넷이다: `test_station_serializers.py`, `test_schema.py`, `test_schema_file.py`, `test_schema_responses.py`
 - **예상과 달랐던 것**: 규칙을 정할 때 `None`일 수 있는 값을 "40개쯤"으로 어림했는데 56개였다. 어림은 세지 않고 낸 수다. 지금은 세는 방법이 있다: 스펙에서 nullable로 나온 필드의 수가 선언한 수와 같아야 한다
 - 스펙에 `security: - {}`가 주소마다 나온다: 인증 클래스가 없다는 뜻이다. 그대로 두었다
@@ -1458,7 +1459,7 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 | 표현 | `serializers.py` | 결과 객체의 값을 응답의 이름과 모양으로 옮긴다 (위 "옮기는 곳은 한 곳이다") | 쿼리, 계산 |
 | 쓰기 | `services.py` | DB에 쓰는 일. **1단계에는 없다.** 관심 충전소 같은 쓰기가 생길 때(2단계) 둔다 | |
 
-- 의존은 한 방향이다: 뷰 → 읽기 → 규칙, 뷰 → 표현. 아래 층은 위 층을 import하지 않는다
+- 의존은 한 방향이다: 뷰 → 읽기 → 규칙, 뷰 → 표현. 아래 층은 위 층을 import하지 않는다. 표현이 규칙 모듈에서 읽는 것은 enum(값의 목록)뿐이다: 스펙에 값의 목록을 적으려는 것이고 (2026.12.26, "API 스펙"), 규칙의 함수를 부르지 않는다
 - **ORM 쿼리는 `selectors.py`에만 있다.** 요청 하나가 쿼리를 몇 번 보내는지 한 파일에서 보이고, 테스트가 그 수를 고정한다
 - **serializer는 DB를 읽지 않는다.** selector가 다 읽은 객체만 받는다. DRF에서 serializer가 관계를 따라가며 행마다 쿼리를 보내는 것(N+1)이 가장 흔한 함정이다
 - 규칙 모듈은 Django 모델을 import하지 않는다. 필요한 필드만 적은 `Protocol`로 받는다 (`occupancy.Measures`). 테스트가 DB 없이 돈다

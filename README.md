@@ -184,7 +184,9 @@ make backend-install   # backend 의존성 설치
 make up SERVICES=postgres   # Postgres. 마이그레이션과 테스트가 쓴다 (make up은 backend 컨테이너까지 띄운다. 아래)
 make backend-migrate   # mart 스키마를 만들고 마이그레이션 적용
 make backend-check     # ruff, mypy, manage.py check, 마이그레이션 누락 검사, pytest (CI와 같음)
+make backend-schema    # API 스펙 파일(backend/schema.yaml)을 다시 만든다. API를 바꾸면 돌리고 함께 커밋한다
 make backend-run       # 개발 서버. 저장하면 다시 읽는다. http://127.0.0.1:8000/healthz
+                       # API 스펙은 /schema, Swagger 화면은 /docs (개발 서버에서만 열린다)
 ```
 
 마트 테이블은 `eonje` DB의 `mart` 스키마에 생긴다 (파이프라인 테이블은 `public`, Alembic). 모델(`backend/mart/models.py`)을 바꾸면:

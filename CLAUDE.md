@@ -59,7 +59,7 @@ eonje/        # Pure Python package. Never imports airflow.
               #   hourly aggregate rows (charger, station, station by speed).
   codes/      # Versioned code tables (YAML) + loader
 backend/      # Django + DRF. Owns the serving (mart) tables: models and migrations. Reads pipeline tables as unmanaged models.
-              #   Separate uv project. config/ (settings.py: Env via pydantic-settings, urls.py, views.py: /healthz, wsgi.py,
+              #   Separate uv project. config/ (settings.py: Env via pydantic-settings, urls.py, views.py: /healthz and /schema, wsgi.py,
               #   errors.py: the one error body shape, the DRF exception handler, handler400..500,
               #   envelope.py: the three top-level response fields and the renderer that wraps success answers,
               #   schema.py: the OpenAPI hook that wraps the spec in the envelope, and the list of error reasons),
@@ -126,7 +126,8 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   the spec in one place, `wrap_in_envelope` in `backend/config/schema.py`, and a new error `reason` (a new
   `code=` on a raised exception) goes into `REASONS` in that file: nothing ties that list to the code. A new
   hand-made serializer field needs its entry in `stations/schema.py`. `/schema` and `/docs` live outside `/v1`
-  and are not wrapped. `/docs` (Swagger UI, scripts from a CDN pinned to major 5) is registered only when
+  and are not wrapped. `/schema` is `SchemaView` in `config/views.py`, not the package's view as it is: that one
+  copies the `version` query value into a response header (500 on a line break). `USE_I18N` stays off. `/docs` (Swagger UI, scripts from a CDN pinned to major 5) is registered only when
   `DEBUG` is on: never open it in production as it is (design.md section 9, "API 스펙").
 - **Backend layers go one way: view -> selector -> rules; view -> serializer.** `views.py` does HTTP only (read
   the URL values, call a selector, answer through a serializer, raise a DRF exception). `selectors.py` holds every
@@ -136,7 +137,8 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   numbers from one and passes them to the other. A sentence's `kind` once served is never renamed (the web
   app branches on it, like an error `reason`); its thresholds are constants in the rule modules, not settings, and
   change together with `docs/web-design.md` section 7. `serializers.py` is the only place
-  where a column name meets a response name; a serializer never queries and never computes. Response and query
+  where a column name meets a response name; a serializer never queries and never computes. The only thing it
+  imports from a rule module is an enum, to declare a field's fixed values for the API spec; it never calls a rule function. Response and query
   parameter names are chosen for the API, not copied from columns. A query that sorts by a name a user will see
   states its collation (`Collate(..., NAME_COLLATION)` in `stations/selectors.py`, `ko-x-icu`): the database
   default (`en_US.utf8`) does not put Korean in dictionary order and took 1.7 s to sort 13,000 names. Sorting by
