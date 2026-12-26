@@ -61,3 +61,60 @@ test("the header marks nothing as current on an address outside the menus", () =
     expect(link).not.toHaveAttribute("aria-current");
   }
 });
+
+test("the header has a search box of its own that keeps no filters", () => {
+  // GIVEN a visitor away from the find screen
+  vi.mocked(usePathname).mockReturnValue("/my");
+
+  // WHEN the header is drawn
+  render(<Header />);
+
+  // THEN the form is inside the header, and searching from here clears the filters
+  const form = within(screen.getByRole("banner")).getByRole("search");
+  expect(within(form).getByLabelText("충전소 이름이나 주소")).toHaveAttribute(
+    "id",
+    "header-search",
+  );
+  expect(form.querySelectorAll('input[type="hidden"]')).toHaveLength(0);
+});
+
+test("the header of a station's page has the search box too", () => {
+  // GIVEN a visitor on the page of a station, which belongs to the find menu
+  vi.mocked(usePathname).mockReturnValue("/stations/PL000809");
+
+  // WHEN the header is drawn
+  render(<Header />);
+
+  // THEN only the address / itself goes without it
+  expect(within(screen.getByRole("banner")).getByRole("search")).toBeInTheDocument();
+});
+
+test("on the find screen the header has no search box but keeps its name and menu", () => {
+  // GIVEN a visitor on the find screen, which has a search box of its own
+  vi.mocked(usePathname).mockReturnValue("/");
+
+  // WHEN the header is drawn
+  render(<Header />);
+
+  // THEN only the search box is missing
+  const header = within(screen.getByRole("banner"));
+  expect(header.queryByRole("search")).not.toBeInTheDocument();
+  expect(header.getAllByRole("link").map((link) => link.textContent)).toEqual([
+    "언제충전",
+    "찾기",
+    "내 충전소",
+  ]);
+});
+
+test("the search box of the header is the low one", () => {
+  // GIVEN a visitor away from the find screen
+  vi.mocked(usePathname).mockReturnValue("/my");
+
+  // WHEN the header is drawn
+  render(<Header />);
+
+  // THEN the input leaves room above and below in the header
+  const input = screen.getByLabelText("충전소 이름이나 주소");
+  expect(input).toHaveClass("h-6");
+  expect(input).not.toHaveClass("h-touch");
+});

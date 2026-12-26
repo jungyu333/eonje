@@ -1,8 +1,24 @@
 /**
  * 단추의 모양 (web-design.md 7장). 누르면 일이 일어나는 것은 <button>, 다른 화면으로 가는 것은 링크다:
  * 둘이 같은 모양이어야 해서 부품이 아니라 클래스의 묶음으로 둔다.
- *
- * 지금은 으뜸 단추 하나다. 버금 단추는 그것을 쓰는 화면과 함께 들어온다.
  */
+
+/** 으뜸 단추: 메인 색 바탕. 화면에 하나다. */
 export const PRIMARY_BUTTON =
   "inline-flex min-h-7 cursor-pointer items-center rounded-pill bg-action px-5 font-bold text-action transition-colors duration-fast ease-out hover:bg-action-hover active:bg-action-active";
+
+/** 버금 단추: 테두리만 있다 (이전, 다음). */
+export const SECONDARY_BUTTON =
+  "inline-flex min-h-7 cursor-pointer items-center rounded-pill border border-strong bg-base px-5 font-bold transition-colors duration-fast ease-out hover:bg-subtle";
+
+/** 못 누르는 단추: 갈 곳이 없는 쪽 (첫 페이지의 이전). 크기는 버금 단추와 같아 자리가 밀리지 않는다. */
+export const DISABLED_BUTTON =
+  "inline-flex min-h-7 cursor-not-allowed items-center rounded-pill border border-transparent bg-disabled px-5 font-bold text-disabled";
+
+/**
+ * 알약: 필터 (web-design.md 7장 "필터"). 고른 것은 뒤집힌 바탕(밝은 화면에서 먹색)이다.
+ * 메인 색을 쓰지 않는다: 필터는 여럿을 고르는데 으뜸 단추와 띠의 색까지 같으면 화면이 온통 파랗다.
+ * 고른 것은 `aria-current`(링크)나 `aria-expanded`가 아니라 `data-on`으로 표시한다: 링크와 단추가 함께 쓴다.
+ */
+export const PILL =
+  "inline-flex min-h-touch cursor-pointer items-center rounded-pill border bg-base px-4 text-caption font-bold whitespace-nowrap transition-colors duration-fast ease-out hover:bg-subtle data-[on=true]:border-transparent data-[on=true]:bg-inverse data-[on=true]:text-inverse data-[on=true]:hover:bg-inverse";

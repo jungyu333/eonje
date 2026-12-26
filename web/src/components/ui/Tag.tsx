@@ -1,0 +1,13 @@
+import type { ReactNode } from "react";
+
+/**
+ * 이름 옆의 작은 표시 (web-design.md 7장 "이용 제한 표시"). 테두리만 있고 각지다: 누르는 것이 아니다.
+ * 살구 바탕은 고장에만 쓰므로 여기에 쓰지 않는다.
+ */
+export function Tag({ children }: { children: ReactNode }) {
+  return (
+    <span className="border border-strong px-1 align-middle text-micro font-bold whitespace-nowrap">
+      {children}
+    </span>
+  );
+}
