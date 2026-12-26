@@ -177,10 +177,13 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   `web/src/api/schema.d.ts` is generated from the spec: never edit it; after an API change run `make web-types`
   (needs `make backend-run`) and commit it. Nothing checks that it is fresh. Screens never call `fetch` and never
   read `code`/`message`/`data`: they call `unwrap(api().GET(...))` (`src/api/client.ts`, `src/api/envelope.ts`),
-  which never throws and returns `{ok, data}` or `{ok: false, status, reason}`. `reason` is the backend's, plus
+  which never throws and returns `{ok, data}` or `{ok: false, status, reason}`. It checks the shape of what
+  arrived on both sides, success too: the generated types are a promise, not a check. `reason` is the backend's, plus
   `unreachable`, which only the web adds (no answer, or an answer that is not an envelope). A screen branches on
   `reason` and `kind` only and shows sentences (`text`, `free_text`) as received. The API is called from the Next
-  server only; `API_BASE_URL` is read at call time (`apiBaseUrl()`), not at import, or `next build` needs it.
+  server only (`client.ts` imports `server-only`, so a client component that imports it stops the build; Vitest
+  reads that package through an alias to its empty file); `API_BASE_URL` is read at call time (`apiBaseUrl()`),
+  not at import, or `next build` needs it.
   Values live in `src/styles/tokens.css` (same names as `docs/web-design.md`; the dark values are written twice,
   for `data-theme="dark"` and for the device setting, and a test compares them); the class names a screen may
   use are listed in `@theme inline reference` in `src/app/globals.css`. Tailwind's default theme is not
