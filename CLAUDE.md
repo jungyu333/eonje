@@ -61,13 +61,15 @@ eonje/        # Pure Python package. Never imports airflow.
 backend/      # Django + DRF. Owns the serving (mart) tables: models and migrations. Reads pipeline tables as unmanaged models.
               #   Separate uv project. config/ (settings.py: Env via pydantic-settings, urls.py, views.py: /healthz, wsgi.py,
               #   errors.py: the one error body shape, the DRF exception handler, handler400..500,
-              #   envelope.py: the three top-level response fields and the renderer that wraps success answers),
+              #   envelope.py: the three top-level response fields and the renderer that wraps success answers,
+              #   schema.py: the OpenAPI hook that wraps the spec in the envelope, and the list of error reasons),
               #   mart/ (models.py: the mart tables, migrations/, management/commands/ensure_schema.py),
               #   pipeline/ (models.py: unmanaged, read-only models of pipeline tables: charger_state),
               #   stations/ (GET /v1/stations, /v1/stations/{stat_id}, /v1/districts, /v1/facilities: urls.py, views.py, selectors.py,
               #   serializers.py (responses, and the query serializer that maps parameter names to model
-              #   names), and the rule modules occupancy.py, codes.py and sentences.py (the Korean sentences the
-              #   screens show as they are); no models),
+              #   names), schema.py (how the hand-made query fields appear in the OpenAPI spec), and the rule modules
+              #   occupancy.py, codes.py and sentences.py (the Korean sentences the screens show as they are); no models),
+              #   schema.yaml (the generated OpenAPI spec, committed so that an API change shows up as a diff),
               #   tests/ (pytest-django; conftest.py runs DB tests in a throwaway schema). No auth/admin apps yet.
 web/          # Next (TypeScript, App Router). Calls the API only; no business logic. Separate Node project (pnpm).
               #   Runs as a container on node A behind the `web` compose profile. Skeleton only: no screens yet.
@@ -110,6 +112,22 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   and never put exception text in a response. Logs go to stdout through `logging_config` (`DJANGO_LOG_LEVEL`,
   upper-case names only); use `logging.getLogger(__name__)`, never `print`. DRF has no authentication classes
   because there is no `auth` app: with DRF's defaults every DRF view answers 500 (design.md section 9).
+- **The API spec is generated, served at `GET /schema` (OpenAPI 3.1, `drf-spectacular`) and committed as
+  `backend/schema.yaml`.** After any change to a serializer, a view's `@extend_schema`, a query parameter or
+  `SPECTACULAR_SETTINGS`, run `make backend-schema` and commit the file with the change: `tests/test_schema_file.py`
+  regenerates it and fails on a difference, and generation must end with no warnings. The web app's types will
+  be built from this spec, so what a serializer declares is what the web compiles against. A response field
+  that can be `None` is declared `allow_null=True` (the declaration does not change the answer; a missing one
+  makes the web skip a null check, and `tests/test_schema_responses.py` validates real answers against the spec).
+  A string with a fixed set of values is a `ChoiceField` whose choices come from the rule module's enum; adding
+  a value is a change the web has not seen. Every response serializer has its own docstring (without one the
+  base class's docstring is published). Each view names its `data` serializer with `@extend_schema` and an
+  explicit `operation_id`; never write the envelope there. The envelope and the error responses are added to
+  the spec in one place, `wrap_in_envelope` in `backend/config/schema.py`, and a new error `reason` (a new
+  `code=` on a raised exception) goes into `REASONS` in that file: nothing ties that list to the code. A new
+  hand-made serializer field needs its entry in `stations/schema.py`. `/schema` and `/docs` live outside `/v1`
+  and are not wrapped. `/docs` (Swagger UI, scripts from a CDN pinned to major 5) is registered only when
+  `DEBUG` is on: never open it in production as it is (design.md section 9, "API 스펙").
 - **Backend layers go one way: view -> selector -> rules; view -> serializer.** `views.py` does HTTP only (read
   the URL values, call a selector, answer through a serializer, raise a DRF exception). `selectors.py` holds every
   ORM query of the app and returns plain result objects. Rule modules (`stations/occupancy.py`, `stations/codes.py`,
@@ -359,7 +377,8 @@ make backend-migrate-image   # the same through the image, as the deploy does (m
 make backend-check     # backend: ruff + mypy + manage.py check + makemigrations --check + pytest — same as CI
                        # (tests need Postgres: make up first)
 make backend-test ARGS="tests/test_health.py"   # paths relative to backend/
-make backend-run       # Django dev server on 127.0.0.1:8000 (DJANGO_DEBUG=1)
+make backend-schema    # regenerate backend/schema.yaml (run after an API change, commit the result)
+make backend-run       # Django dev server on 127.0.0.1:8000 (DJANGO_DEBUG=1); Swagger UI at /docs
 make backend-up        # restart only the backend container (make up starts it too); make backend-down removes it
 make web-install       # web/ dependencies from the lockfile (needs Node 26 and pnpm 12; no corepack in Node 26)
 make web-check         # web: ESLint + Prettier check + tsc + Vitest + next build — same as CI
