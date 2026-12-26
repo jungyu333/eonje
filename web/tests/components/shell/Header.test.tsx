@@ -61,3 +61,19 @@ test("the header marks nothing as current on an address outside the menus", () =
     expect(link).not.toHaveAttribute("aria-current");
   }
 });
+
+test("the header has a search box of its own that keeps no filters", () => {
+  // GIVEN a visitor on the first page
+  vi.mocked(usePathname).mockReturnValue("/");
+
+  // WHEN the header is drawn
+  render(<Header />);
+
+  // THEN the form is inside the header, and searching from here clears the filters
+  const form = within(screen.getByRole("banner")).getByRole("search");
+  expect(within(form).getByLabelText("충전소 이름이나 주소")).toHaveAttribute(
+    "id",
+    "header-search",
+  );
+  expect(form.querySelectorAll('input[type="hidden"]')).toHaveLength(0);
+});

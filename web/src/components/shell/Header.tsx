@@ -1,23 +1,28 @@
 import Link from "next/link";
 
+import { SearchBox } from "@/components/find/SearchBox";
+
 import { Logo } from "./Logo";
 import { MENU } from "./menu";
 import { MenuLink } from "./MenuLink";
 
 /**
- * 넓은 화면(PC)의 헤더: 이름과 메뉴 (web-design.md 3장). 좁은 화면에서는 보이지 않고 아래 탭이 대신한다.
+ * 넓은 화면(PC)의 헤더: 이름, 검색창, 메뉴 (web-design.md 3장). 좁은 화면에서는 보이지 않고 아래 탭이 대신한다.
  * 메뉴는 글자만 쓴다. 고른 메뉴는 메인 색 글자와 아래의 2px 줄이다.
- * 검색창은 찾기 화면과 함께 들어온다.
+ * 검색창은 어느 화면에서나 `/?q=`로 간다. 걸려 있던 필터는 지운다 (web-design.md 4장 "화면 사이의 이동").
  */
 export function Header() {
   return (
     <header className="hidden border-b md:block">
       <div className="mx-auto flex h-header max-w-content items-center gap-5 px-5">
-        <Link href="/" className="mr-auto flex items-center gap-2 text-heading font-heavy">
+        <Link href="/" className="flex shrink-0 items-center gap-2 text-heading font-heavy">
           <Logo className="size-logo" />
           언제충전
         </Link>
-        <nav aria-label="메뉴" className="flex gap-5">
+        <div className="min-w-0 flex-1">
+          <SearchBox id="header-search" />
+        </div>
+        <nav aria-label="메뉴" className="flex shrink-0 gap-5">
           {MENU.map((item) => (
             <MenuLink
               key={item.key}
