@@ -50,7 +50,9 @@ export async function unwrap<T>(request: Promise<Fetched<T>>): Promise<ApiResult
     return { ok: false, status: null, reason: "unreachable" };
   }
   const { data, error, response } = fetched;
-  if (data !== undefined) {
+  // 타입은 스펙이 약속한 모양이고 실제로 온 것은 다를 수 있다 (주소가 다른 서비스를 가리킨다 등).
+  // 틀이 아닌 200을 성공으로 넘기면 화면이 없는 data를 읽다가 죽는다
+  if (isEnvelope(data)) {
     return { ok: true, data: data.data };
   }
   if (isError(error)) {
@@ -61,6 +63,11 @@ export async function unwrap<T>(request: Promise<Fetched<T>>): Promise<ApiResult
   }
   console.error("api: answer is not an envelope", response.status);
   return { ok: false, status: response.status, reason: "unreachable" };
+}
+
+/** 성공의 틀인가: 객체이고 `data`가 있다. `data`의 안쪽은 보지 않는다 (스펙과 backend의 테스트가 맡는다). */
+function isEnvelope<T>(value: Envelope<T> | undefined): value is Envelope<T> {
+  return typeof value === "object" && value !== null && "data" in value;
 }
 
 function isError(value: unknown): value is components["schemas"]["Error"] {

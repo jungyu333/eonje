@@ -9,6 +9,23 @@ function clientAnswering(fetch: () => Promise<Response>) {
   return createClient<paths>({ baseUrl: "http://backend.test:8000", fetch });
 }
 
+/** The app's own `api` over a stubbed global fetch that answers 200 with `body` as JSON. */
+async function apiAnsweringOk(body: unknown) {
+  vi.stubEnv("API_BASE_URL", "http://backend.test:8000");
+  vi.stubGlobal("fetch", async () => Response.json(body));
+  // The client is built once per module load and keeps the fetch of that moment
+  vi.resetModules();
+  const { api } = await import("@/api/client");
+  return api;
+}
+
+/** Bodies that are valid JSON but not `{code, message, data}`, as another service could answer. */
+const NOT_ENVELOPES: { name: string; body: unknown }[] = [
+  { name: "an object without data", body: { status: "ok" } },
+  { name: "a JSON string", body: "hello" },
+  { name: "null", body: null },
+];
+
 beforeEach(() => {
   // Failures are logged on purpose; keep them out of the test output
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -16,6 +33,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 test("a success gives the data without the envelope", async () => {
@@ -109,4 +128,37 @@ test("an error page from a proxy is unreachable with its status", async () => {
 
   // THEN it is told apart from an error of the backend
   expect(result).toStrictEqual({ ok: false, status: 502, reason: "unreachable" });
+});
+
+test.each(NOT_ENVELOPES)("a 200 whose body is $name is unreachable", async ({ body }) => {
+  // GIVEN an address that answers 200 with something other than the envelope
+  const api = await apiAnsweringOk(body);
+
+  // WHEN the answer is unwrapped
+  const result = await unwrap(api().GET("/v1/districts"));
+
+  // THEN it is a failure with the status that came, not a success without data
+  expect(result).toStrictEqual({ ok: false, status: 200, reason: "unreachable" });
+});
+
+test.each(NOT_ENVELOPES)("a 200 whose body is $name is logged", async ({ body }) => {
+  // GIVEN an address that answers 200 with something other than the envelope
+  const api = await apiAnsweringOk(body);
+
+  // WHEN the answer is unwrapped
+  await unwrap(api().GET("/v1/districts"));
+
+  // THEN the server log has a trace of it
+  expect(console.error).toHaveBeenCalledOnce();
+});
+
+test("a success whose data is null is still a success", async () => {
+  // GIVEN a backend that answers with the envelope around null
+  const api = await apiAnsweringOk({ code: 200, message: "OK", data: null });
+
+  // WHEN the answer is unwrapped
+  const result = await unwrap(api().GET("/v1/districts"));
+
+  // THEN having the data key is enough, whatever its value
+  expect(result).toStrictEqual({ ok: true, data: null });
 });
