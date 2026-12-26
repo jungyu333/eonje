@@ -79,13 +79,27 @@ export function FilterBar({
             label={PICKER_NAME[open]}
             options={options[open]}
             selected={listValues(conditions[open])}
-            hrefOf={(code, on) => findHref(withCondition(conditions, open, on ? undefined : code))}
+            hrefOf={(code, on) =>
+              findHref(withCondition(conditions, open, pick(conditions[open], code, on)))
+            }
             onPick={() => setOpen(null)}
           />
         )}
       </div>
     </div>
   );
+}
+
+/**
+ * 목록의 줄을 눌렀을 때의 값. 고르지 않은 줄이면 그것 하나가 된다 (화면에서는 하나만 고른다).
+ * 고른 줄이면 그것만 뺀다: 여럿이 든 주소에서 하나를 풀었는데 나머지까지 풀리지 않게 한다.
+ */
+function pick(value: string | undefined, code: string, on: boolean): string | undefined {
+  if (!on) {
+    return code;
+  }
+  const rest = listValues(value).filter((item) => item !== code);
+  return rest.length > 0 ? rest.join(",") : undefined;
 }
 
 /** 알약의 글자. 하나를 골랐으면 그 이름, 여럿이면 수만 적는다 ("지역 2곳"). */

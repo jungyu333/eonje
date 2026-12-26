@@ -10,14 +10,20 @@ const DISTRICTS: Option[] = [
   { code: "11680", label: "강남구", station_count: 1062 },
   { code: "11650", label: "서초구", station_count: 5 },
 ];
+const SONGPA: Option = { code: "11710", label: "송파구", station_count: 700 };
 const FACILITIES: Option[] = [
   { code: "B0", label: "주차", station_count: 3 },
   { code: "BO", label: null, station_count: 11 },
 ];
+const PUBLIC: Option = { code: "A0", label: "공공", station_count: 20 };
 
-function renderBar(conditions: Conditions): HTMLElement {
+function renderBar(
+  conditions: Conditions,
+  districts: readonly Option[] = DISTRICTS,
+  facilities: readonly Option[] = FACILITIES,
+): HTMLElement {
   const { container } = render(
-    <FilterBar conditions={conditions} districts={DISTRICTS} facilities={FACILITIES} />,
+    <FilterBar conditions={conditions} districts={districts} facilities={facilities} />,
   );
   return container;
 }
@@ -267,5 +273,71 @@ describe("opening the lists", () => {
     // THEN the list does not cover what was chosen
     expect(screen.queryByRole("list")).not.toBeInTheDocument();
     expect(button("지역")).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+describe("addresses that hold several values", () => {
+  test("every chosen area is marked and pressing one takes away only that one", () => {
+    // GIVEN an address with two areas, and a third one to choose from
+    renderBar({ sigungu_code: "11680,11650" }, [...DISTRICTS, SONGPA]);
+
+    // WHEN the list of areas is opened
+    fireEvent.click(button("지역 2곳"));
+
+    // THEN each chosen row leaves the other area in the address
+    const list = within(screen.getByRole("list", { name: "지역" }));
+    const chosen = list.getAllByRole("link", { current: true });
+    expect(chosen.map((row) => row.getAttribute("href"))).toEqual([
+      "/?sigungu_code=11650",
+      "/?sigungu_code=11680",
+    ]);
+    expect(chosen[0]).toHaveTextContent("강남구");
+    expect(chosen[1]).toHaveTextContent("서초구");
+  });
+
+  test("a row that is not chosen takes the place of all of them", () => {
+    // GIVEN an address with two areas, and a third one to choose from
+    renderBar({ sigungu_code: "11680,11650" }, [...DISTRICTS, SONGPA]);
+
+    // WHEN the list of areas is opened
+    fireEvent.click(button("지역 2곳"));
+
+    // THEN the third row is not marked and asks for itself alone: the screen chooses one at a time
+    expect(link(/송파구/)).not.toHaveAttribute("aria-current");
+    expect(link(/송파구/)).toHaveAttribute("href", "/?sigungu_code=11710");
+  });
+
+  test("taking away the only area leaves no empty condition behind", () => {
+    // GIVEN an address with one area and nothing else
+    renderBar({ sigungu_code: "11680" });
+
+    // WHEN the list of areas is opened
+    fireEvent.click(button("강남구"));
+
+    // THEN the chosen row leads to the first screen
+    expect(link(/강남구/)).toHaveAttribute("href", "/");
+  });
+
+  test("a chosen facility is taken away by itself too", () => {
+    // GIVEN an address with two facilities
+    renderBar({ facility: "A0,B0" }, DISTRICTS, [PUBLIC, ...FACILITIES]);
+
+    // WHEN the list of facilities is opened
+    fireEvent.click(button("시설 2곳"));
+
+    // THEN each row leaves the other facility
+    expect(link(/공공/)).toHaveAttribute("href", "/?facility=B0");
+    expect(link(/주차/)).toHaveAttribute("href", "/?facility=A0");
+  });
+
+  test("the other conditions stay and the page is dropped", () => {
+    // GIVEN the third page of a filtered list with two areas
+    renderBar({ sigungu_code: "11680,11650", speed: "fast", page: "3" });
+
+    // WHEN the list of areas is opened
+    fireEvent.click(button("지역 2곳"));
+
+    // THEN only the area and the page are gone
+    expect(link(/강남구/)).toHaveAttribute("href", "/?sigungu_code=11650&speed=fast");
   });
 });
