@@ -4,6 +4,8 @@ import type { components } from "@/api/schema";
 import { StateMessage } from "@/components/state/StateMessage";
 import { StationRow } from "@/components/station/StationRow";
 import { PRIMARY_BUTTON } from "@/components/ui/button";
+import { PENDING_GROUP, PENDING_LIST } from "@/components/ui/pending";
+import { PendingMark } from "@/components/ui/PendingMark";
 import { CONDITION_KEYS, type Conditions, findHref, withPage } from "@/find/conditions";
 
 import { FilterBar } from "./FilterBar";
@@ -29,14 +31,17 @@ export function FindResults({
   facilities: readonly Option[];
 }) {
   return (
-    <>
+    <div className={PENDING_GROUP}>
       <h1 className="mb-3 text-title leading-tight font-heavy tracking-snug">찾기</h1>
       <SearchBox id="find-search" q={conditions.q} keep={conditions} />
       <div className="mt-3">
         <FilterBar conditions={conditions} districts={districts} facilities={facilities} />
       </div>
-      <Body conditions={conditions} list={list} />
-    </>
+      {/* 필터, 페이지, 검색이 기다리는 동안 앞의 목록을 흐리게 둔다. 자리를 비우지 않는다 */}
+      <div className={PENDING_LIST}>
+        <Body conditions={conditions} list={list} />
+      </div>
+    </div>
   );
 }
 
@@ -64,6 +69,7 @@ function Body({ conditions, list }: { conditions: Conditions; list: StationList 
         >
           <Link href={onlyQuery ? findHref({ q }) : "/"} className={PRIMARY_BUTTON}>
             조건 지우기
+            <PendingMark scope="list" />
           </Link>
         </StateMessage>
       </div>
@@ -81,6 +87,7 @@ function Body({ conditions, list }: { conditions: Conditions; list: StationList 
         >
           <Link href={findHref(withPage(conditions, 1))} className={PRIMARY_BUTTON}>
             첫 페이지로
+            <PendingMark scope="list" />
           </Link>
         </StateMessage>
       </div>

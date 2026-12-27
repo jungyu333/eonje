@@ -2,6 +2,8 @@ import Form from "next/form";
 
 import { type Conditions, CONDITION_KEYS } from "@/find/conditions";
 
+import { SubmitButton } from "./SubmitButton";
+
 /**
  * 검색창 (web-design.md 7장 "그 밖"). 찾기 화면과 PC의 헤더가 같은 부품을 쓰고 같은 주소(`/?q=`)로 간다.
  *
@@ -57,12 +59,7 @@ export function SearchBox({
             <input key={key} type="hidden" name={key} value={keep[key]} />
           ),
         )}
-      <button
-        type="submit"
-        className={`inline-flex cursor-pointer items-center rounded-pill bg-action font-bold text-action transition-colors duration-fast ease-out hover:bg-action-hover active:bg-action-active ${compact ? "min-h-6 px-3 text-caption" : "min-h-touch px-4"}`}
-      >
-        찾기
-      </button>
+      <SubmitButton compact={compact} />
     </Form>
   );
 }

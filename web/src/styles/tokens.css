@@ -100,6 +100,9 @@
   --duration-fast: 120ms;
   --duration-normal: 200ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  /* 바뀌는 중: 답이 이만큼 늦어야 앞의 내용이 이만큼 흐려진다 (components/ui/pending.ts) */
+  --delay-pending: 300ms;
+  --opacity-pending: 0.5;
   --breakpoint-md: 768px;
   --width-content: 720px;
   --z-header: 10;

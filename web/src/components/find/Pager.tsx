@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { DISABLED_BUTTON, SECONDARY_BUTTON } from "@/components/ui/button";
+import { PendingMark } from "@/components/ui/PendingMark";
 import { type Conditions, findHref, lastPage, withPage } from "@/find/conditions";
 
 /**
@@ -25,6 +26,7 @@ export function Pager({
       {page > 1 ? (
         <Link href={findHref(withPage(conditions, page - 1))} className={SECONDARY_BUTTON}>
           이전
+          <PendingMark scope="list" />
         </Link>
       ) : (
         <span aria-disabled="true" className={DISABLED_BUTTON}>
@@ -37,6 +39,7 @@ export function Pager({
       {page < last ? (
         <Link href={findHref(withPage(conditions, page + 1))} className={SECONDARY_BUTTON}>
           다음
+          <PendingMark scope="list" />
         </Link>
       ) : (
         <span aria-disabled="true" className={DISABLED_BUTTON}>

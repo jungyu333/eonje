@@ -91,6 +91,9 @@
   --transition-duration-fast: var(--duration-fast);
   --transition-duration-normal: var(--duration-normal);
   --ease-out: var(--ease-out);
+  /* 바뀌는 중 (delay-pending, opacity-pending) */
+  --transition-delay-pending: var(--delay-pending);
+  --opacity-pending: var(--opacity-pending);
   --z-index-header: var(--z-header);
   --z-index-popover: var(--z-popover);
   --z-index-toast: var(--z-toast);

@@ -1,6 +1,8 @@
 import Link from "next/link";
 
 import type { components } from "@/api/schema";
+import { PENDING_SELF } from "@/components/ui/pending";
+import { PendingMark } from "@/components/ui/PendingMark";
 import { Tag } from "@/components/ui/Tag";
 
 import { DayStrip } from "./DayStrip";
@@ -36,8 +38,9 @@ export function StationRow({
   return (
     <Link
       href={`/stations/${encodeURIComponent(station.id)}`}
-      className="group block border-b py-4"
+      className={`group block border-b py-4 ${PENDING_SELF}`}
     >
+      <PendingMark />
       <div className="md:flex md:items-baseline md:justify-between md:gap-3">
         {/* 이름은 자르지 않고 줄을 바꾼다. 같은 이름이 이어지므로 아래의 주소가 꼭 있다 */}
         <p className="text-heading leading-tight font-bold break-keep group-hover:underline">

@@ -1,9 +1,17 @@
 // @vitest-environment jsdom
 import { render, screen } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { components } from "@/api/schema";
 import { StationRow } from "@/components/station/StationRow";
+import { PENDING_SELF } from "@/components/ui/pending";
+
+const pendingLink = vi.hoisted(() => ({ pending: false }));
+
+vi.mock("next/link", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useLinkStatus: () => ({ pending: pendingLink.pending }),
+}));
 
 type Row = components["schemas"]["StationRow"];
 
@@ -41,6 +49,10 @@ function hoursWith(container: HTMLElement, className: string): number[] {
     .filter((cell) => cell.classList.contains(className))
     .map((cell) => Number(cell.dataset.hour));
 }
+
+beforeEach(() => {
+  pendingLink.pending = false;
+});
 
 describe("link", () => {
   test.each([
@@ -260,5 +272,30 @@ describe("day strip", () => {
 
     // THEN the cell of that hour is the outlined one
     expect(hoursWith(container, "outline-now")).toEqual([7]);
+  });
+});
+
+describe("waiting for the detail page", () => {
+  test("the row can be dimmed by its own mark, and has none at rest", () => {
+    // GIVEN a row nobody has pressed
+    // WHEN it is drawn
+    render(<StationRow station={stationWith()} nowHour={14} />);
+
+    // THEN the classes that look for the mark are on the link, and they find nothing
+    expect(screen.getByRole("link")).toHaveClass(PENDING_SELF);
+    expect(screen.getByRole("link").querySelector("[data-pending]")).toBeNull();
+  });
+
+  test("a row that waits marks itself and not the whole list", () => {
+    // GIVEN a pressed row whose detail page has not arrived
+    pendingLink.pending = true;
+
+    // WHEN it is drawn
+    render(<StationRow station={stationWith()} nowHour={14} />);
+
+    // THEN the other rows stay as they are
+    const marks = screen.getByRole("link").querySelectorAll("[data-pending]");
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toHaveAttribute("data-pending", "self");
   });
 });
