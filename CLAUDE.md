@@ -77,12 +77,13 @@ web/          # Next (TypeScript, App Router). Calls the API only; no business l
               #   src/app/ (layout, page: the find screen, stations/[id]/, my/, healthz/route.ts, not-found, error,
               #   globals.css: the Tailwind theme, icon.svg, favicon.ico, apple-icon.png), src/api/ (schema.d.ts: generated types, client.ts, envelope.ts:
               #   unwrap, failure.ts: dataOrThrow), src/find/conditions.ts (URL query <-> conditions, no React),
-              #   src/station/ (what the detail screen shows, as plain functions: pattern, chargers, facts, levels),
+              #   src/station/ (what the detail screen shows, as plain functions: pattern, chargers, facts, links,
+              #   source; the hook useSelectedSlot),
               #   src/recents/ (recently viewed stations in localStorage: list functions, store, hook),
               #   src/env.ts, src/styles/tokens.css (every colour, size and spacing value), src/theme/ (light and
               #   dark), src/components/ (shell/: header, header search, bottom tabs, menu; find/: search box,
               #   filter bar, option list, pager, the two find views; station/: row, day strip and the detail
-              #   screen's parts; my/: recent rows, theme switch; state/; ui/),
+              #   screen's parts and levels.ts (heatmap colour classes); my/: recent rows, theme switch; state/; ui/),
               #   src/fonts/ (SUIT),
               #   tests/ (Vitest; mirrors src/, imports through `@/`; setup.ts).
 dags/         # Thin Airflow DAGs (a plain folder, no __init__.py). DockerOperator running eonje.cli in a runtime image;
