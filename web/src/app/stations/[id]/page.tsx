@@ -1,0 +1,97 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { cache } from "react";
+
+import { api } from "@/api/client";
+import { unwrap } from "@/api/envelope";
+import { dataOrThrow } from "@/api/failure";
+import { ChargerSection } from "@/components/station/ChargerSection";
+import { Conclusion } from "@/components/station/Conclusion";
+import { DaySentences } from "@/components/station/DaySentences";
+import { Section } from "@/components/station/Section";
+import { StationHead } from "@/components/station/StationHead";
+import { StationInfo } from "@/components/station/StationInfo";
+import { LINK } from "@/components/ui/button";
+import { PENDING_SELF } from "@/components/ui/pending";
+import { PendingMark } from "@/components/ui/PendingMark";
+import { type SearchParams, findHref } from "@/find/conditions";
+import { conclusionFor, patternOf, readSpeed, stayText } from "@/station/pattern";
+
+// Next가 만들어 주는 `PageProps`를 쓰지 않는다 (CLAUDE.md): 빌드 전의 타입 검사에는 없다
+type Props = { params: Promise<{ id: string }>; searchParams: Promise<SearchParams> };
+
+/** 제목과 화면이 같은 충전소를 읽는다. 한 요청 안에서는 한 번만 부른다. */
+const loadStation = cache((id: string) =>
+  unwrap(api().GET("/v1/stations/{stat_id}", { params: { path: { stat_id: stationId(id) } } })),
+);
+
+/**
+ * 주소의 ID를 푼다. Next는 주소의 구간을 인코딩된 채로 넘기고 API를 부르는 쪽이 한 번 더 인코딩한다:
+ * 풀지 않으면 빈칸이나 한글이 든 ID가 두 번 인코딩되어 없는 충전소가 된다. 풀 수 없는 글자(`%E0%`)는
+ * 그대로 둔다: 그런 ID는 없으므로 API가 없는 충전소라고 답한다.
+ */
+function stationId(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const result = await loadStation((await params).id);
+  if (result.ok) {
+    return { title: result.data.name ?? "이름 없는 충전소" };
+  }
+  // 그 밖의 실패는 화면이 던진다. 여기서는 제목만 정한다
+  return result.reason === "station_not_found" ? { title: "이 충전소를 찾을 수 없어요" } : {};
+}
+
+/**
+ * 충전소 상세 (`/stations/{id}`. design.md 9장 "상세 화면", web-design.md 4장 "상세 화면의 순서").
+ *
+ * 순서는 갈 수 있는 곳인가, 결론, 요일과 시간, 충전기, 기본 정보다. 주소의 `speed`가 볼 종류를 고른다.
+ * 없는 충전소는 `404`다 (이 폴더의 `not-found.tsx`). 그 밖의 실패는 던진다 (`error.tsx`).
+ */
+export default async function StationPage({ params, searchParams }: Props) {
+  const result = await loadStation((await params).id);
+  if (!result.ok && result.reason === "station_not_found") {
+    notFound();
+  }
+  const detail = dataOrThrow(result);
+
+  const view = patternOf(detail, readSpeed((await searchParams).speed, detail));
+  const sentence = conclusionFor(view.conclusion, detail.now.dow);
+  const stay = stayText(view.occupancy?.avg_session_seconds ?? null);
+
+  return (
+    <article>
+      <StationHead detail={detail} view={view} />
+      {sentence !== null && (
+        <div className="mt-5">
+          <Conclusion sentence={sentence} />
+        </div>
+      )}
+      {view.occupancy !== null && (
+        <Section title="요일과 시간">
+          {stay !== null && <p>{stay}.</p>}
+          {view.days !== null && <DaySentences days={view.days} />}
+        </Section>
+      )}
+      <ChargerSection detail={detail} />
+      <StationInfo detail={detail} />
+      {detail.sigungu_code !== null && (
+        <Section>
+          <Link
+            href={findHref({ sigungu_code: detail.sigungu_code })}
+            className={`${LINK} ${PENDING_SELF}`}
+          >
+            이 동네의 다른 충전소
+            <PendingMark />
+          </Link>
+        </Section>
+      )}
+    </article>
+  );
+}

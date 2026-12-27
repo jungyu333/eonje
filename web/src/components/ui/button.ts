@@ -15,6 +15,10 @@ export const SECONDARY_BUTTON =
 export const DISABLED_BUTTON =
   "inline-flex min-h-7 cursor-not-allowed items-center rounded-pill border border-transparent bg-disabled px-5 font-bold text-disabled";
 
+/** 글 속의 링크: 메인 색 글자에 밑줄 (web-design.md 7장 "그 밖"). 누르는 자리는 44px이다. */
+export const LINK =
+  "inline-flex min-h-touch items-center font-bold text-main underline underline-offset-4";
+
 /**
  * 알약: 필터 (web-design.md 7장 "필터"). 고른 것은 뒤집힌 바탕(밝은 화면에서 먹색)이다.
  * 메인 색을 쓰지 않는다: 필터는 여럿을 고르는데 으뜸 단추와 띠의 색까지 같으면 화면이 온통 파랗다.

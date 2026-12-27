@@ -28,9 +28,12 @@ const DOW_NAMES = ["월요일", "화요일", "수요일", "목요일", "금요�
 const DAYS = 7;
 const HOURS = 24;
 
-/** 전체, 급속, 완속을 고르게 할 것인가. 급속과 완속이 함께 있고 둘 다 패턴이 있는 충전소에서만이다. */
+/**
+ * 전체, 급속, 완속을 고르게 할 것인가. 급속과 완속이 함께 있고 둘 다 패턴이 있는 충전소에서만이다.
+ * 죽은 충전소는 고르게 하지 않는다: 어느 종류로 봐도 보여 줄 패턴이 없다 (web-design.md 7장 "결론 문장").
+ */
 export function hasSpeedSwitch(detail: Detail): boolean {
-  return detail.by_speed.fast !== null && detail.by_speed.slow !== null;
+  return !detail.out_of_service && detail.by_speed.fast !== null && detail.by_speed.slow !== null;
 }
 
 /**

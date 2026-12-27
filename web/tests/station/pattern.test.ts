@@ -132,6 +132,15 @@ describe("hasSpeedSwitch", () => {
     // THEN there is only when both have one
     expect(hasSpeedSwitch(detailWith({ by_speed }))).toBe(expected);
   });
+
+  test("a dead station has nothing to choose, even with both patterns", () => {
+    // GIVEN a station whose chargers are all broken
+    const detail = detailWith({ out_of_service: true, by_speed: { fast: FAST, slow: SLOW } });
+
+    // WHEN the screen asks whether there is something to choose
+    // THEN there is no pattern to show for either speed
+    expect(hasSpeedSwitch(detail)).toBe(false);
+  });
 });
 
 describe("readSpeed", () => {
@@ -160,6 +169,15 @@ describe("readSpeed", () => {
 
     // WHEN an address written by hand asks for a speed
     // THEN the whole station is shown, even for the speed it has
+    expect(readSpeed(raw, detail)).toBe("all");
+  });
+
+  test.each(["fast", "slow"])("%s is not chosen at a dead station", (raw) => {
+    // GIVEN a dead station with a pattern for each speed
+    const detail = detailWith({ out_of_service: true });
+
+    // WHEN an address from before it died asks for a speed
+    // THEN the whole station is shown: there is no switch to go back with
     expect(readSpeed(raw, detail)).toBe("all");
   });
 });

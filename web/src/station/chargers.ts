@@ -66,3 +66,19 @@ export function outputLabel(range: { min: number | null; max: number | null }): 
 function kw(value: number): string {
   return String(Math.round(value * 10) / 10);
 }
+
+/**
+ * "급속 2대, 완속 8대". 속도를 모르는 충전기는 `total`에만 들어 있다: 섞여 있으면 "그 밖 3대"로 적어
+ * 대수가 줄어 보이지 않게 하고, 그것뿐이면 전체 대수만 말한다.
+ */
+export function countLabel(count: components["schemas"]["ChargerCount"]): string {
+  const known = [
+    count.fast > 0 ? `급속 ${count.fast}대` : "",
+    count.slow > 0 ? `완속 ${count.slow}대` : "",
+  ].filter(Boolean);
+  if (known.length === 0) {
+    return `충전기 ${count.total}대`;
+  }
+  const rest = count.total - count.fast - count.slow;
+  return [...known, rest > 0 ? `그 밖 ${rest}대` : ""].filter(Boolean).join(", ");
+}

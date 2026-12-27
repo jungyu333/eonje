@@ -1,7 +1,13 @@
 import { describe, expect, test } from "vitest";
 
 import type { components } from "@/api/schema";
-import { type ChargerGroup, chargerGroups, groupLabel, outputLabel } from "@/station/chargers";
+import {
+  type ChargerGroup,
+  chargerGroups,
+  countLabel,
+  groupLabel,
+  outputLabel,
+} from "@/station/chargers";
 
 type Charger = components["schemas"]["Charger"];
 type StatusGroup = components["schemas"]["StatusGroup"];
@@ -134,5 +140,21 @@ describe("outputLabel", () => {
     // WHEN the label is made
     // THEN a range is written only when there is one
     expect(outputLabel({ min, max })).toBe(label);
+  });
+});
+
+describe("countLabel", () => {
+  test.each([
+    [{ total: 39, fast: 2, slow: 37 }, "급속 2대, 완속 37대"],
+    [{ total: 2, fast: 2, slow: 0 }, "급속 2대"],
+    [{ total: 8, fast: 0, slow: 8 }, "완속 8대"],
+    [{ total: 4, fast: 0, slow: 0 }, "충전기 4대"],
+    [{ total: 5, fast: 2, slow: 0 }, "급속 2대, 그 밖 3대"],
+    [{ total: 10, fast: 2, slow: 5 }, "급속 2대, 완속 5대, 그 밖 3대"],
+  ])("%o reads as %s", (count, label) => {
+    // GIVEN how many chargers of each speed there are
+    // WHEN the count is written
+    // THEN no charger is lost: those of unknown speed are the rest, or all there is to say
+    expect(countLabel(count)).toBe(label);
   });
 });
