@@ -73,7 +73,7 @@ backend/      # Django + DRF. Owns the serving (mart) tables: models and migrati
               #   tests/ (pytest-django; conftest.py runs DB tests in a throwaway schema). No auth/admin apps yet.
 web/          # Next (TypeScript, App Router). Calls the API only; no business logic. Separate Node project (pnpm).
               #   Runs as a container on node A behind the `web` compose profile; not in production yet. Screens: find (`/`).
-              #   src/app/ (layout, page: the find screen, my/, healthz/route.ts, not-found, error, loading,
+              #   src/app/ (layout, page: the find screen, my/, healthz/route.ts, not-found, error,
               #   globals.css: the Tailwind theme), src/api/ (schema.d.ts: generated types, client.ts, envelope.ts:
               #   unwrap, failure.ts: dataOrThrow), src/find/conditions.ts (URL query <-> conditions, no React),
               #   src/env.ts, src/styles/tokens.css (every colour, size and spacing value), src/theme/ (light and
@@ -217,6 +217,15 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   colour; the search box shows focus as a thin border on the pill, the one exception to the 3px focus ring.
   A sentence that contains the search word must not attach a particle that depends on the final consonant
   (`"강남"에 맞는 ...`, never `"강남"로 ...`). An option with `label: null` is not listed.
+- **No `loading.tsx` wraps a screen** (design.md section 9, "상세 화면"). A fallback that is sent first fixes the
+  status at 200, so `notFound()` would answer 200 and a redirect would not be a 307 (measured; moving the file
+  into the screen's folder does not help). Waiting is shown on the old screen instead: a `<Link>` that should
+  show it has `<PendingMark />` inside (`useLinkStatus`), and what dims reads it through CSS `:has` with the
+  class sets in `components/ui/pending.ts` (`PENDING_SELF` on the link, `PENDING_GROUP`/`PENDING_LIST` for the
+  find list; `scope="list"` on links that change the list). Nothing dims before `delay-pending` (300 ms), the
+  same wait after which the search button reads "찾는 중". Do not close or unmount a link on click: its pending
+  state goes with it. `FilterBar` remembers the URL its list was opened at and treats another URL as closed;
+  never remount it with a `key`, which drops keyboard focus from the filter just pressed.
 - **External I/O lives only in `client/` and `storage/`.** `transform/` is pure: no HTTP, no DB, no filesystem.
   SparkSession creation, s3a reads, and JDBC writes belong in `storage/`.
 - **API vocabulary (`statId`, `chgerId`, `stat`, ...) is translated once in `transform/`** (`observations.py` for status
