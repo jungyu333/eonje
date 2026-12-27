@@ -9,14 +9,24 @@ import { dataOrThrow } from "@/api/failure";
 import { ChargerSection } from "@/components/station/ChargerSection";
 import { Conclusion } from "@/components/station/Conclusion";
 import { DaySentences } from "@/components/station/DaySentences";
+import { HeatLegend } from "@/components/station/HeatLegend";
+import { PatternExplorer } from "@/components/station/PatternExplorer";
 import { Section } from "@/components/station/Section";
+import { SpeedSwitch } from "@/components/station/SpeedSwitch";
 import { StationHead } from "@/components/station/StationHead";
 import { StationInfo } from "@/components/station/StationInfo";
 import { LINK } from "@/components/ui/button";
-import { PENDING_SELF } from "@/components/ui/pending";
+import { PENDING_GROUP, PENDING_LIST, PENDING_SELF } from "@/components/ui/pending";
 import { PendingMark } from "@/components/ui/PendingMark";
 import { type SearchParams, findHref } from "@/find/conditions";
-import { conclusionFor, patternOf, readSpeed, stayText } from "@/station/pattern";
+import {
+  conclusionFor,
+  hasSpeedSwitch,
+  heatCells,
+  patternOf,
+  readSpeed,
+  stayText,
+} from "@/station/pattern";
 
 // Next가 만들어 주는 `PageProps`를 쓰지 않는다 (CLAUDE.md): 빌드 전의 타입 검사에는 없다
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<SearchParams> };
@@ -66,19 +76,29 @@ export default async function StationPage({ params, searchParams }: Props) {
   const stay = stayText(view.occupancy?.avg_session_seconds ?? null);
 
   return (
-    <article>
+    <article className={PENDING_GROUP}>
       <StationHead detail={detail} view={view} />
-      {sentence !== null && (
-        <div className="mt-5">
-          <Conclusion sentence={sentence} />
+      {hasSpeedSwitch(detail) && (
+        <div className="mt-4">
+          <SpeedSwitch id={detail.id} speed={view.speed} />
         </div>
       )}
-      {view.occupancy !== null && (
-        <Section title="요일과 시간">
-          {stay !== null && <p>{stay}.</p>}
-          {view.days !== null && <DaySentences days={view.days} />}
-        </Section>
-      )}
+      {/* 종류를 바꾸는 동안 앞의 결론과 그림을 흐리게 둔다. 자리를 비우지 않는다 */}
+      <div className={PENDING_LIST}>
+        {sentence !== null && (
+          <div className="mt-5">
+            <Conclusion sentence={sentence} />
+          </div>
+        )}
+        {view.occupancy !== null && (
+          <Section title="요일과 시간">
+            <PatternExplorer cells={heatCells(view.occupancy.cells)} now={detail.now} />
+            <HeatLegend period={view.occupancy.period} />
+            {stay !== null && <p className="mt-4">{stay}.</p>}
+            {view.days !== null && <DaySentences days={view.days} />}
+          </Section>
+        )}
+      </div>
       <ChargerSection detail={detail} />
       <StationInfo detail={detail} />
       {detail.sigungu_code !== null && (

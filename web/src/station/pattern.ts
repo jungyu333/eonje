@@ -202,3 +202,42 @@ export function stayText(seconds: number | null): string | null {
   }
   return `한번 자리가 차면 보통 ${span}쯤 뒤에 비어요`;
 }
+
+/** 히트맵의 칸 하나에서 화면이 쓰는 것. 브라우저로 넘기므로 필요한 것만 남긴다. */
+export interface HeatCell {
+  /** 단계(1~5). 자료가 모자라면 `null`이다. */
+  level: number | null;
+  /** 빈 자리의 문장. 자료가 모자라면 `null`이다. */
+  text: string | null;
+}
+
+/** 칸이 `heatCells`의 몇 번째인가: 월요일 0시가 0이고 일요일 23시가 167이다. */
+export function slotIndex(slot: Slot): number {
+  return (slot.dow - 1) * HOURS + slot.hour;
+}
+
+/**
+ * 히트맵에 그릴 168칸. 순서는 월요일 0시부터 일요일 23시까지다 (`slotIndex`).
+ * 응답에 없는 칸은 자료가 모자란 칸과 같게 둔다: 빗금이다.
+ */
+export function heatCells(cells: readonly Cell[]): HeatCell[] {
+  const grid: HeatCell[] = Array.from({ length: DAYS * HOURS }, () => ({
+    level: null,
+    text: null,
+  }));
+  for (const cell of cells) {
+    if (cell.dow >= 1 && cell.dow <= DAYS && cell.hour >= 0 && cell.hour < HOURS) {
+      grid[slotIndex(cell)] = { level: cell.level, text: cell.free_text };
+    }
+  }
+  return grid;
+}
+
+/** 범례에 적는 기간: "11월 29일 ~ 12월 26일". 날짜는 `2026-11-29` 모양으로 온다. */
+export function periodLabel(period: { start: string; end: string }): string {
+  const day = (iso: string) => {
+    const [, month, date] = iso.split("-").map(Number);
+    return `${month}월 ${date}일`;
+  };
+  return `${day(period.start)} ~ ${day(period.end)}`;
+}

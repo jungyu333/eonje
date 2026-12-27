@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { PENDING_GROUP, PENDING_LIST } from "@/components/ui/pending";
 import type { SearchParams } from "@/find/conditions";
 
 import {
@@ -15,6 +16,9 @@ import {
 
 const { notFound } = vi.hoisted(() => ({ notFound: vi.fn<() => never>() }));
 vi.mock("next/navigation", () => ({ notFound, usePathname: () => "/stations/ME000001" }));
+
+/** The name of the heatmap. The folded sentences below it are a group too, without a name. */
+const PICTURE = /^요일과 시간의 그림/;
 
 /** The addresses the page asked the backend for. */
 let called: URL[];
@@ -206,6 +210,66 @@ describe("the chosen speed", () => {
   });
 });
 
+describe("the switch of the speeds", () => {
+  test.each<[string, SearchParams, string]>([
+    ["no speed", {}, "전체"],
+    ["the fast chargers", { speed: "fast" }, "급속"],
+    ["the slow chargers", { speed: "slow" }, "완속"],
+  ])("an address for %s has it with that one current", async (_case, searchParams, name) => {
+    // GIVEN a station with a pattern for each speed
+    serveStation({ by_speed: BOTH_SPEEDS });
+
+    // WHEN the page is opened
+    render(await stationPage(searchParams));
+
+    // THEN the switch shows what the rest of the screen is about
+    const current = within(screen.getByRole("navigation", { name: "충전기 종류" })).getAllByRole(
+      "link",
+      { current: true },
+    );
+    expect(current.map((link) => link.textContent)).toEqual([name]);
+  });
+
+  test.each<[string, Partial<Detail>]>([
+    ["fast chargers only", { by_speed: { fast: BOTH_SPEEDS.fast, slow: null } }],
+    ["slow chargers only", { by_speed: { fast: null, slow: BOTH_SPEEDS.slow } }],
+    ["no pattern", {}],
+    ["both speeds but none that works", { by_speed: BOTH_SPEEDS, out_of_service: true }],
+  ])("a station with %s has none", async (_case, fields) => {
+    // GIVEN a station with nothing to choose between
+    serveStation(fields);
+
+    // WHEN the page is opened for a speed
+    render(await stationPage({ speed: "fast" }));
+
+    // THEN there is no switch
+    expect(screen.queryByRole("navigation", { name: "충전기 종류" })).not.toBeInTheDocument();
+  });
+
+  test("while it waits the conclusion and the picture are dimmed, the switch is not", async () => {
+    // GIVEN a station with a pattern for each speed
+    serveStation({ by_speed: BOTH_SPEEDS });
+
+    // WHEN the page is opened
+    const { container } = render(await stationPage());
+
+    // THEN what the answer will replace is in the dimmed part, and the switch is where it is seen from
+    const withAll = (classes: string) =>
+      Array.from(container.querySelectorAll<HTMLElement>("*")).filter((element) =>
+        classes.split(" ").every((name) => element.classList.contains(name)),
+      );
+    const [group, ...otherGroups] = withAll(PENDING_GROUP);
+    const [dimmed, ...otherDimmed] = withAll(PENDING_LIST);
+    expect([otherGroups, otherDimmed]).toEqual([[], []]);
+    expect(dimmed).toContainElement(screen.getByText("저녁 6시부터 밤 10시까지 붐벼요"));
+    expect(dimmed).toContainElement(screen.getByRole("group", { name: PICTURE }));
+    const speeds = screen.getByRole("navigation", { name: "충전기 종류" });
+    expect(dimmed).not.toContainElement(speeds);
+    expect(group).toContainElement(speeds);
+    expect(group).toContainElement(dimmed!);
+  });
+});
+
 describe("a dead station", () => {
   test("an address for one speed shows the whole of it", async () => {
     // GIVEN a dead station with a pattern for each speed
@@ -245,9 +309,43 @@ describe("the pattern section", () => {
 
     // THEN neither the section nor a part of it is there, and the chargers still are
     expect(screen.queryByRole("heading", { name: "요일과 시간" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("group")).not.toBeInTheDocument();
+    expect(screen.queryByText("자료 부족")).not.toBeInTheDocument();
     expect(container.querySelector("details")).toBeNull();
     expect(container).not.toHaveTextContent("한번 자리가 차면");
     expect(screen.getByRole("heading", { level: 2, name: "충전기 5대" })).toBeInTheDocument();
+  });
+
+  test("the picture starts at now and its legend tells the period", async () => {
+    // GIVEN a station with one cell that has something to say, at the time of the answer
+    const pattern = occupancyWith(3600);
+    pattern.cells = [
+      {
+        dow: 3,
+        hour: 18,
+        rate: 0.6,
+        level: 4,
+        free_text: "보통 5대 중 2대가 비어 있어요",
+        insufficient: false,
+        observable_weeks: 4,
+        session_count: 9,
+        avg_session_seconds: 3600,
+      },
+    ];
+    serveStation({ now: { dow: 3, hour: 18 }, occupancy: pattern });
+
+    // WHEN the page is opened
+    render(await stationPage());
+
+    // THEN both are in the section, and the cell is at its place in the week
+    const section = screen.getByRole("heading", { level: 2, name: "요일과 시간" }).parentElement!;
+    const picture = within(section).getByRole("group", { name: PICTURE });
+    expect(picture.querySelector('[data-slot="3-18"]')).toHaveClass("bg-ramp-4");
+    expect(picture.querySelectorAll(".bg-hatch")).toHaveLength(167);
+    expect(within(section).getByText("수요일 저녁 6시")).toBeInTheDocument();
+    expect(within(section).getByText("보통 5대 중 2대가 비어 있어요")).toBeInTheDocument();
+    expect(within(section).getByText("자료 부족")).toBeInTheDocument();
+    expect(within(section).getByText("11월 30일 ~ 12월 27일")).toBeInTheDocument();
   });
 
   test("the stay is a sentence with a full stop", async () => {
@@ -269,9 +367,9 @@ describe("the pattern section", () => {
     const { container } = render(await stationPage());
 
     // THEN the section is there without that line, and without a stray full stop
-    const heading = screen.getByRole("heading", { level: 2, name: "요일과 시간" });
+    expect(screen.getByRole("heading", { level: 2, name: "요일과 시간" })).toBeInTheDocument();
     expect(container).not.toHaveTextContent("한번 자리가 차면");
-    expect(heading.parentElement!.querySelector("p")).toBeNull();
+    expect(screen.queryByText(".")).not.toBeInTheDocument();
   });
 });
 

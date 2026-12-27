@@ -7,13 +7,16 @@ import {
   conclusionFor,
   dowName,
   hasSpeedSwitch,
+  heatCells,
   hourName,
   moveByKey,
   moveSlot,
   patternOf,
+  periodLabel,
   readSpeed,
   sameSlot,
   type Slot,
+  slotIndex,
   slotName,
   stationHref,
   stayText,
@@ -558,5 +561,92 @@ describe("stayText", () => {
     // WHEN the line is made
     // THEN it is rounded in the unit that reads best
     expect(stayText(seconds)).toBe(`한번 자리가 차면 보통 ${span} 뒤에 비어요`);
+  });
+});
+
+describe("slotIndex", () => {
+  test.each<[string, Slot, number]>([
+    ["the first hour of Monday", { dow: 1, hour: 0 }, 0],
+    ["the last hour of Monday", { dow: 1, hour: 23 }, 23],
+    ["the first hour of Tuesday", { dow: 2, hour: 0 }, 24],
+    ["the last hour of Sunday", { dow: 7, hour: 23 }, 167],
+  ])("%s", (_case, slot, index) => {
+    // GIVEN a slot
+    // WHEN its place in the week is asked for
+    // THEN the days follow each other without a gap
+    expect(slotIndex(slot)).toBe(index);
+  });
+});
+
+describe("heatCells", () => {
+  function cell(dow: number, hour: number, level: number | null, free_text: string | null): Cell {
+    return {
+      dow,
+      hour,
+      rate: 0.5,
+      level,
+      free_text,
+      insufficient: level === null,
+      observable_weeks: 4,
+      session_count: 1,
+      avg_session_seconds: 3600,
+    };
+  }
+
+  const MISSING = { level: null, text: null };
+
+  test("each cell lands at its slot, whatever the order of the answer", () => {
+    // GIVEN three cells from the end of the week to its start, one of them without enough data
+    const cells = [
+      cell(7, 23, 5, "모두 차 있어요"),
+      cell(2, 0, null, null),
+      cell(1, 0, 1, "비어 있어요"),
+    ];
+
+    // WHEN the picture is laid out
+    const grid = heatCells(cells);
+
+    // THEN only the level and the sentence go to the browser, and every other cell is missing
+    expect(grid).toHaveLength(168);
+    expect(grid[0]).toStrictEqual({ level: 1, text: "비어 있어요" });
+    expect(grid[24]).toStrictEqual(MISSING);
+    expect(grid[167]).toStrictEqual({ level: 5, text: "모두 차 있어요" });
+    expect(grid.slice(1, 167).every((item) => item.level === null && item.text === null)).toBe(
+      true,
+    );
+  });
+
+  test("without cells there are 168 missing ones", () => {
+    // GIVEN an answer without cells
+    // WHEN the picture is laid out
+    // THEN it has its shape
+    expect(heatCells([])).toStrictEqual(Array.from({ length: 168 }, () => MISSING));
+  });
+
+  test.each([
+    ["day 0", 0, 5],
+    ["day 8", 8, 5],
+    ["hour 24", 1, 24],
+    ["hour -1", 2, -1],
+  ])("a cell of %s is dropped", (_case, dow, hour) => {
+    // GIVEN a cell outside of the week, which would land on another slot or make the picture longer
+    // WHEN the picture is laid out
+    const grid = heatCells([cell(dow, hour, 5, "틀린 칸")]);
+
+    // THEN no other cell gets its value
+    expect(grid).toStrictEqual(Array.from({ length: 168 }, () => MISSING));
+  });
+});
+
+describe("periodLabel", () => {
+  test.each([
+    [{ start: "2026-11-29", end: "2026-12-26" }, "11월 29일 ~ 12월 26일"],
+    [{ start: "2026-01-05", end: "2026-02-01" }, "1월 5일 ~ 2월 1일"],
+    [{ start: "2026-12-07", end: "2027-01-03" }, "12월 7일 ~ 1월 3일"],
+  ])("%o reads as %s", (period, label) => {
+    // GIVEN the first and the last day of the aggregate
+    // WHEN the label is made
+    // THEN the days are those of the answer, whatever the time zone of this machine
+    expect(periodLabel(period)).toBe(label);
   });
 });
