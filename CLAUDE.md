@@ -433,7 +433,8 @@ make backend-up        # restart only the backend container (make up starts it t
 make web-install       # web/ dependencies from the lockfile (needs Node 26 and pnpm 12; no corepack in Node 26)
 make web-check         # web: ESLint + Prettier check + tsc + Vitest + next build — same as CI
 make web-test ARGS="tests/app/healthz.test.ts"   # paths relative to web/
-make web-run           # Next dev server on 127.0.0.1:3000
+make web-run           # Next dev server on 127.0.0.1:3000; API=http://<addr>:8000 points it at another backend
+                       # (the node's Tailscale address shows production data; never write that address in the repo)
 make web-types         # regenerate web/src/api/schema.d.ts from the backend's /schema (make backend-run first)
 make web-up            # web container (compose profile `web`); make web-down removes it
 ```

@@ -249,6 +249,7 @@ make web-types                 # API가 바뀌면: 스펙에서 타입을 다시
 - Node 26에는 corepack이 없다. pnpm은 위처럼 npm으로 설치한다
 - 의존성을 바꾸면 `cd web && pnpm install`로 잠금 파일을 함께 고쳐 커밋한다
 - backend의 주소는 `API_BASE_URL`이다. 없으면 개발에서는 `http://127.0.0.1:8000`(`make backend-run`)을 부른다
+- 운영의 실제 데이터로 화면을 보려면 `make web-run API=http://<노드의 Tailscale 주소>:8000`. 로컬 backend는 필요 없고 조회만 한다. 주소는 노드 `.env`의 `BACKEND_BIND`다
 - 찾기 화면은 API를 부른다. backend가 떠 있지 않으면 "불러오지 못했어요" 화면이 나온다. 목록에 줄이 나오려면 마트에 데이터가 있어야 한다 (`make copy-dims`, `make agg-occupancy`)
 - 목록의 줄을 누르면 가는 상세(`/stations/{id}`)는 아직 없다 (다음 PR)
 - `web/src/api/schema.d.ts`는 만든 파일이다. 손으로 고치지 않고 `make web-types`로 다시 만들어 커밋한다
