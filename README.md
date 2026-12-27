@@ -232,7 +232,7 @@ make backend-down      # backend만 내릴 때
 
 ## 웹 돌려 보기
 
-`web/`은 화면이 들어 있는 Next 프로젝트다. 지금은 찾기 화면(`/`: 검색, 필터, 목록)과 `GET /healthz`가 있다
+`web/`은 화면이 들어 있는 Next 프로젝트다. 지금은 찾기 화면(`/`: 검색, 필터, 목록), 상세 화면(`/stations/{id}`: 결론, 히트맵, 충전기, 기본 정보), 내 충전소(`/my`: 최근 본 충전소)와 `GET /healthz`가 있다
 ([설계 §9](docs/design.md#9-서빙-초안)). Python 쪽과 따로 선 Node 프로젝트라 Node 26과 pnpm 12가 필요하다.
 
 ```bash
@@ -249,8 +249,8 @@ make web-types                 # API가 바뀌면: 스펙에서 타입을 다시
 - Node 26에는 corepack이 없다. pnpm은 위처럼 npm으로 설치한다
 - 의존성을 바꾸면 `cd web && pnpm install`로 잠금 파일을 함께 고쳐 커밋한다
 - backend의 주소는 `API_BASE_URL`이다. 없으면 개발에서는 `http://127.0.0.1:8000`(`make backend-run`)을 부른다
+- 운영의 실제 데이터로 화면을 보려면 `make web-run API=http://<노드의 Tailscale 주소>:8000`. 로컬 backend는 필요 없고 조회만 한다. 주소는 노드 `.env`의 `BACKEND_BIND`다
 - 찾기 화면은 API를 부른다. backend가 떠 있지 않으면 "불러오지 못했어요" 화면이 나온다. 목록에 줄이 나오려면 마트에 데이터가 있어야 한다 (`make copy-dims`, `make agg-occupancy`)
-- 목록의 줄을 누르면 가는 상세(`/stations/{id}`)는 아직 없다 (다음 PR)
 - `web/src/api/schema.d.ts`는 만든 파일이다. 손으로 고치지 않고 `make web-types`로 다시 만들어 커밋한다
 - 색과 크기는 정한 이름만 클래스가 된다 (`web/src/app/globals.css`). `p-5`는 24px이다 (Tailwind의 기본과 다르다)
 
@@ -293,7 +293,7 @@ main에 머지되면 CI가 이미지를 GHCR에 푸시하고 eonje-a에 배포�
 매일 맞춘다. 수집한 상태는 10분마다 관측 테이블(`stg.obs_status`)로 적재하고, 이어서 관측을 직전 상태와 비교해
 상태 전이(`core.evt_transition`)를 만들고, 전이에서 충전기가 점유된 구간(`core.fact_session`)을 만든다.
 Iceberg 테이블은 매일 정리한다(`lake_maintenance_daily`). 서빙 쪽은 Django 프로젝트(`backend/`)와 마트 테이블,
-웹(`web/`)의 찾기 화면까지 있다 (운영에는 아직 띄우지 않았다). 마트 테이블은 운영 DB에도 만들어져 있다 (배포가 마이그레이션을 적용한다).
+웹(`web/`)의 찾기, 상세, 내 충전소 화면까지 있다 (운영에는 아직 띄우지 않았다). 마트 테이블은 운영 DB에도 만들어져 있다 (배포가 마이그레이션을 적용한다).
 충전소·충전기 정보의 복사와 점유 집계는 DAG(`ev_aggregate_daily`, KST 04:00)가 매일 돌린다 (2026.12.15에 켰다).
 조회 API는 충전소 목록(`GET /v1/stations`)과 상세(`GET /v1/stations/{stat_id}`), 목록을 거르는 선택지(`GET /v1/districts`, `GET /v1/facilities`)가 있고, 운영에서는 Tailscale 주소로만 연다.
 디자인 검토는 끝났다 ([화면 디자인](docs/web-design.md)). 화면 전에 API에 더할 것(속도별 패턴, 문장, 고장 표시)도 넣었다.

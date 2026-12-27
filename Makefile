@@ -219,7 +219,14 @@ SCHEMA_URL ?= http://127.0.0.1:8000/schema
 web-types:       ## web의 API 타입을 backend의 스펙에서 다시 만든다 (web/src/api/schema.d.ts). make backend-run 먼저
 	cd web && pnpm dlx openapi-typescript@7.13.0 $(SCHEMA_URL) -o src/api/schema.d.ts
 
-web-run:         ## web 개발 서버. 저장하면 바로 반영된다. http://127.0.0.1:3000
+# web 개발 서버가 부를 backend. 비우면 web/src/env.ts의 기본값(http://127.0.0.1:8000)이다.
+# 운영의 실제 데이터로 보려면 노드의 Tailscale 주소를 넘긴다 (조회만 한다). 주소는 저장소에 적지 않는다
+API ?=
+ifneq ($(strip $(API)),)
+web-run: export API_BASE_URL := $(strip $(API))
+endif
+
+web-run:         ## web 개발 서버. http://127.0.0.1:3000. 부를 backend는 API=http://<주소>:8000 (없으면 make backend-run의 것)
 	cd web && pnpm dev
 
 web-up:          ## web 컨테이너 시작 (make build 먼저). http://127.0.0.1:3000/healthz

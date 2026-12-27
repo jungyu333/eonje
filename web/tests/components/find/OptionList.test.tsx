@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 import { type Option, OptionList } from "@/components/find/OptionList";
+import { PENDING_SELF } from "@/components/ui/pending";
+
+const pendingLink = vi.hoisted(() => ({ pending: false }));
+
+vi.mock("next/link", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useLinkStatus: () => ({ pending: pendingLink.pending }),
+}));
 
 const GANGNAM: Option = { code: "11680", label: "강남구", station_count: 1062 };
 const SEOCHO: Option = { code: "11650", label: "서초구", station_count: 5 };
@@ -13,17 +21,8 @@ function hrefOf(code: string, on: boolean): string {
   return `/?code=${code}&on=${on}`;
 }
 
-/** jsdom cannot open another page; stop the click after the component has seen it. */
-function stopNavigation(event: Event): void {
-  event.preventDefault();
-}
-
 beforeEach(() => {
-  window.addEventListener("click", stopNavigation);
-});
-
-afterEach(() => {
-  window.removeEventListener("click", stopNavigation);
+  pendingLink.pending = false;
 });
 
 test("the list has the given name", () => {
@@ -86,34 +85,6 @@ test("only the chosen row is marked as current", () => {
   expect(screen.getByRole("link", { name: /강남구/ })).not.toHaveAttribute("aria-current");
 });
 
-test("pressing a row calls onPick once", () => {
-  // GIVEN a list that tells when a row is pressed
-  const onPick = vi.fn<() => void>();
-  render(
-    <OptionList label="지역" options={[GANGNAM]} selected={[]} hrefOf={hrefOf} onPick={onPick} />,
-  );
-
-  // WHEN the row is pressed
-  fireEvent.click(screen.getByRole("link"));
-
-  // THEN the screen hears of it
-  expect(onPick).toHaveBeenCalledTimes(1);
-});
-
-test("pressing a row without onPick raises no error", () => {
-  // GIVEN a list nobody listens to; React reports an error in a click handler to the window
-  const onError = vi.fn<(event: ErrorEvent) => void>();
-  window.addEventListener("error", onError);
-  render(<OptionList label="지역" options={[GANGNAM]} selected={[]} hrefOf={hrefOf} />);
-
-  // WHEN the row is pressed
-  fireEvent.click(screen.getByRole("link"));
-  window.removeEventListener("error", onError);
-
-  // THEN nothing was reported
-  expect(onError).not.toHaveBeenCalled();
-});
-
 test("without options the list has no rows", () => {
   // GIVEN nothing to choose from
   // WHEN the list is drawn
@@ -145,4 +116,48 @@ test.each([
     ["/?code=11680&on=false", "강남구1,062곳"],
     ["/?code=11650&on=false", "서초구5곳"],
   ]);
+});
+
+test.each([
+  ["by default", {}, true],
+  ["with topLine", { topLine: true }, true],
+  ["with topLine={false}", { topLine: false }, false],
+])("%s the dark line at the top is there or not", (_case, props, line) => {
+  // GIVEN a list under a filter bar, or under a box of its own
+  // WHEN the list is drawn
+  render(<OptionList label="지역" options={[GANGNAM]} selected={[]} hrefOf={hrefOf} {...props} />);
+
+  // THEN the line does not cut the list from the box
+  const classes = Array.from(screen.getByRole("list").classList);
+  expect(classes.includes("border-strong")).toBe(line);
+  expect(classes.includes("border-t")).toBe(line);
+});
+
+test("every row can be dimmed by its own mark", () => {
+  // GIVEN two options, one of them chosen
+  // WHEN the list is drawn
+  render(
+    <OptionList label="지역" options={[GANGNAM, SEOCHO]} selected={["11650"]} hrefOf={hrefOf} />,
+  );
+
+  // THEN both rows have the classes that look for the mark, and nothing is marked at rest
+  const links = screen.getAllByRole("link");
+  expect(links).toHaveLength(2);
+  for (const link of links) {
+    expect(link).toHaveClass(PENDING_SELF);
+    expect(link.querySelector("[data-pending]")).toBeNull();
+  }
+});
+
+test("a row that waits says that the station list waits too", () => {
+  // GIVEN a pressed row whose next screen has not arrived
+  pendingLink.pending = true;
+
+  // WHEN the list is drawn
+  render(<OptionList label="지역" options={[GANGNAM]} selected={[]} hrefOf={hrefOf} />);
+
+  // THEN the mark is in the row
+  const marks = screen.getByRole("link").querySelectorAll("[data-pending]");
+  expect(marks).toHaveLength(1);
+  expect(marks[0]).toHaveAttribute("data-pending", "list");
 });

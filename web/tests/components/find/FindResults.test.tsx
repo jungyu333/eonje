@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
-import { render, screen, within } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { components } from "@/api/schema";
 import { FindResults } from "@/components/find/FindResults";
 import type { Option } from "@/components/find/OptionList";
+import { PENDING_GROUP, PENDING_LIST } from "@/components/ui/pending";
 import type { Conditions } from "@/find/conditions";
+
+const pendingLink = vi.hoisted(() => ({ pending: false }));
+
+vi.mock("next/link", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useLinkStatus: () => ({ pending: pendingLink.pending }),
+}));
 
 type StationList = components["schemas"]["StationList"];
 type Row = components["schemas"]["StationRow"];
@@ -61,16 +69,19 @@ function listWith(fields: Partial<StationList> = {}): StationList {
 const NOTHING_FOUND = listWith({ count: 0, results: [] });
 const PAST_THE_END = listWith({ count: 1105, page: 9999, results: [] });
 
-function renderResults(conditions: Conditions, list: StationList): HTMLElement {
-  const { container } = render(
+function results(conditions: Conditions, list: StationList) {
+  return (
     <FindResults
       conditions={conditions}
       list={list}
       districts={DISTRICTS}
       facilities={FACILITIES}
-    />,
+    />
   );
-  return container;
+}
+
+function renderResults(conditions: Conditions, list: StationList): HTMLElement {
+  return render(results(conditions, list)).container;
 }
 
 /** Where the station rows lead, in the order they are drawn. */
@@ -79,6 +90,10 @@ function stationLinks(container: HTMLElement): (string | null)[] {
     link.getAttribute("href"),
   );
 }
+
+beforeEach(() => {
+  pendingLink.pending = false;
+});
 
 describe("the top of the screen", () => {
   test("the search box holds the search word and keeps the filters", () => {
@@ -265,5 +280,125 @@ describe("a page past the end", () => {
       "/?q=%EA%B0%95%EB%82%A8",
     );
     expect(screen.queryByRole("navigation", { name: "페이지" })).not.toBeInTheDocument();
+  });
+});
+
+describe("waiting for the next list", () => {
+  /** The only element with all of the classes; throws when there is none or more than one. */
+  function theOneWith(container: HTMLElement, classes: string): Element {
+    const names = classes.split(" ");
+    const found = Array.from(container.querySelectorAll("*")).filter((element) =>
+      names.every((name) => element.classList.contains(name)),
+    );
+    if (found.length !== 1) throw new Error(`${found.length} elements have "${classes}"`);
+    return found[0]!;
+  }
+
+  test("the rows and the pager are dimmed, the search box and the filters are not", () => {
+    // GIVEN a list of stations
+    // WHEN the results are drawn
+    const container = renderResults({ q: "강남" }, listWith());
+
+    // THEN only what is about to be replaced is in the part that is dimmed
+    const dimmed = theOneWith(container, PENDING_LIST);
+    expect(dimmed).toContainElement(screen.getByRole("link", { name: /충전소 ME000001/ }));
+    expect(dimmed).toContainElement(screen.getByRole("navigation", { name: "페이지" }));
+    expect(dimmed).not.toContainElement(screen.getByRole("search"));
+    expect(dimmed).not.toContainElement(screen.getByRole("link", { name: "급속" }));
+    expect(dimmed).not.toContainElement(screen.getByRole("button", { name: "지역" }));
+  });
+
+  test.each<[string, StationList, string]>([
+    ["nothing found", NOTHING_FOUND, '"강남"에 맞는 충전소가 없어요'],
+    ["a page past the end", PAST_THE_END, "마지막 페이지를 지났어요"],
+  ])("with %s the message is dimmed", (_case, list, title) => {
+    // GIVEN an answer without rows
+    // WHEN the results are drawn
+    const container = renderResults({ q: "강남" }, list);
+
+    // THEN the message is in the part that is dimmed, as the rows would be
+    expect(theOneWith(container, PENDING_LIST)).toContainElement(
+      screen.getByRole("heading", { level: 2, name: title }),
+    );
+  });
+
+  test("everything that can start the wait is in the group the dimmed part looks at", () => {
+    // GIVEN a list of stations
+    // WHEN the results are drawn
+    const container = renderResults({ q: "강남" }, listWith());
+
+    // THEN the marks of the search button, the filters and the pager are all seen from the list
+    const group = theOneWith(container, PENDING_GROUP);
+    expect(group).toContainElement(theOneWith(container, PENDING_LIST) as HTMLElement);
+    expect(group).toContainElement(screen.getByRole("button", { name: "찾기" }));
+    expect(group).toContainElement(screen.getByRole("link", { name: "급속" }));
+    expect(group).toContainElement(screen.getByRole("navigation", { name: "페이지" }));
+  });
+
+  test("the pressed filter keeps the focus when its list arrives", () => {
+    // GIVEN a keyboard user on the fast filter
+    const { rerender } = render(results({ q: "강남" }, listWith()));
+    const fast = screen.getByRole("link", { name: "급속" });
+    fast.focus();
+    expect(fast).toHaveFocus();
+
+    // WHEN the list with that filter is drawn
+    rerender(results({ q: "강남", speed: "fast" }, listWith()));
+
+    // THEN the next key press goes on from the same place, not from the top of the page
+    expect(fast).toHaveFocus();
+    expect(screen.getByRole("link", { name: "급속" })).toBe(fast);
+    expect(fast).toHaveAttribute("aria-current", "true");
+  });
+
+  test.each<[string, StationList, string]>([
+    ["nothing found", NOTHING_FOUND, "조건 지우기"],
+    ["a page past the end", PAST_THE_END, "첫 페이지로"],
+  ])("with %s the way out says that the station list waits", (_case, list, name) => {
+    // GIVEN a pressed way out whose list has not arrived
+    pendingLink.pending = true;
+
+    // WHEN the results are drawn
+    renderResults({ q: "강남", page: "2" }, list);
+
+    // THEN the mark is inside that link
+    const marks = screen.getByRole("link", { name }).querySelectorAll("[data-pending]");
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toHaveAttribute("data-pending", "list");
+  });
+
+  test.each<[string, StationList]>([
+    ["stations", listWith()],
+    ["nothing found", NOTHING_FOUND],
+    ["a page past the end", PAST_THE_END],
+  ])("with %s nothing is marked at rest", (_case, list) => {
+    // GIVEN a screen on which nothing was pressed
+    // WHEN the results are drawn
+    const container = renderResults({ q: "강남", page: "2" }, list);
+
+    // THEN there is no mark anywhere
+    expect(container.querySelectorAll("[data-pending]")).toHaveLength(0);
+  });
+
+  test("the open list of areas is closed when the address changes, not before", () => {
+    // GIVEN the open list of areas
+    const { rerender } = render(results({ q: "강남" }, listWith()));
+    fireEvent.click(screen.getByRole("button", { name: "지역" }));
+
+    // WHEN the same address is drawn again
+    rerender(results({ q: "강남" }, listWith()));
+
+    // THEN the list stays open
+    expect(screen.getByRole("list", { name: "지역" })).toBeInTheDocument();
+
+    // WHEN the answer for the chosen area is drawn
+    rerender(results({ q: "강남", sigungu_code: "11680" }, listWith()));
+
+    // THEN it does not cover the new list
+    expect(screen.queryByRole("list", { name: "지역" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "강남구" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
   });
 });

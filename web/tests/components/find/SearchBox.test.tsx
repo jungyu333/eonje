@@ -31,6 +31,18 @@ test("the input is found by its label and has the name q and the given id", () =
   expect(input).toHaveAttribute("name", "q");
 });
 
+test("the empty input shows an example, and its label says what it is for", () => {
+  // GIVEN nothing searched yet
+  // WHEN the search box is drawn
+  render(<SearchBox id="find-search" />);
+
+  // THEN the example does not replace the label, which only a screen reader reads
+  const input = screen.getByPlaceholderText("예) 강남구청 또는 테헤란로 152");
+  expect(input).toHaveAccessibleName("충전소 이름이나 주소");
+  expect(input).toHaveClass("placeholder:text-caption");
+  expect(screen.getByText("충전소 이름이나 주소")).toHaveClass("sr-only");
+});
+
 test("the current search word is in the input", () => {
   // GIVEN a visitor who searched for a word
   // WHEN the search box is drawn
@@ -118,8 +130,8 @@ test("the compact search box is low", () => {
   expect(input).toHaveClass("h-6");
   expect(input).not.toHaveClass("h-touch");
   const button = screen.getByRole("button", { name: "찾기" });
-  expect(button).toHaveClass("min-h-6");
-  expect(button).not.toHaveClass("min-h-touch");
+  expect(button).toHaveClass("size-6");
+  expect(button).not.toHaveClass("size-touch");
 });
 
 test("the search box is finger-sized unless it is asked to be compact", () => {
@@ -132,8 +144,8 @@ test("the search box is finger-sized unless it is asked to be compact", () => {
   expect(input).toHaveClass("h-touch");
   expect(input).not.toHaveClass("h-6");
   const button = screen.getByRole("button", { name: "찾기" });
-  expect(button).toHaveClass("min-h-touch");
-  expect(button).not.toHaveClass("min-h-6");
+  expect(button).toHaveClass("size-touch");
+  expect(button).not.toHaveClass("size-6");
 });
 
 test("typing in the search box darkens its border instead of drawing the focus ring", () => {

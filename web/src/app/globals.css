@@ -65,7 +65,7 @@
   --tracking-snug: var(--tracking-snug);
   --tracking-normal: var(--tracking-normal);
 
-  /* 간격 (p-1 ~ p-7, gap-1 ~ gap-7)과 크기 (h-header, min-h-touch, size-icon) */
+  /* 간격 (p-1 ~ p-7, gap-1 ~ gap-7)과 크기 (h-header, min-h-touch, size-icon, size-icon-sm) */
   /* 0은 토큰이 아니지만 없으면 bottom-0, inset-x-0, p-0이 만들어지지 않는다 */
   --spacing-0: 0px;
   --spacing-1: var(--space-1);
@@ -77,6 +77,8 @@
   --spacing-7: var(--space-7);
   --spacing-touch: var(--size-touch);
   --spacing-icon: var(--size-icon);
+  --spacing-icon-sm: var(--size-icon-sm);
+  --spacing-popover: var(--size-popover);
   --spacing-header: var(--size-header);
   --spacing-logo: var(--size-logo);
   --spacing-tabbar: var(--size-tabbar);
@@ -88,9 +90,13 @@
 
   /* 모양과 움직임 */
   --radius-pill: var(--radius-pill);
+  --radius-box: var(--radius-box);
   --transition-duration-fast: var(--duration-fast);
   --transition-duration-normal: var(--duration-normal);
   --ease-out: var(--ease-out);
+  /* 바뀌는 중 (delay-pending, opacity-pending) */
+  --transition-delay-pending: var(--delay-pending);
+  --opacity-pending: var(--opacity-pending);
   --z-index-header: var(--z-header);
   --z-index-popover: var(--z-popover);
   --z-index-toast: var(--z-toast);
@@ -122,6 +128,14 @@
     outline: var(--focus-ring-width) solid var(--color-focus);
     outline-offset: var(--focus-ring-offset);
   }
+}
+
+/*
+ * 결론 문장에서 말한 때의 밑줄 (bg-underline. web-design.md 2장). 글자의 아래쪽에 깔리는 옅은 띠다.
+ * 높이는 견본(web-design/mockup.html의 .concl span)의 값이다.
+ */
+@utility bg-underline {
+  background-image: linear-gradient(transparent 58%, var(--conclusion-underline) 58%);
 }
 
 /*

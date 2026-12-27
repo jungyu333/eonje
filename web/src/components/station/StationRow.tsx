@@ -1,7 +1,10 @@
 import Link from "next/link";
 
 import type { components } from "@/api/schema";
+import { PENDING_SELF } from "@/components/ui/pending";
+import { PendingMark } from "@/components/ui/PendingMark";
 import { Tag } from "@/components/ui/Tag";
+import { countLabel } from "@/station/chargers";
 
 import { DayStrip } from "./DayStrip";
 
@@ -31,13 +34,14 @@ export function StationRow({
   const quiet = station.summary.kind !== "free";
   // 죽은 충전소는 집계가 있어도 띠를 그리지 않는다: 찬 적이 없어 모두 "여유"로 칠해진다 (web-design.md 7장)
   const levels = station.out_of_service ? null : (station.occupancy?.today_levels ?? null);
-  const where = [chargers(station.charger_count), station.address].filter(Boolean).join(", ");
+  const where = [countLabel(station.charger_count), station.address].filter(Boolean).join(", ");
 
   return (
     <Link
       href={`/stations/${encodeURIComponent(station.id)}`}
-      className="group block border-b py-4"
+      className={`group block border-b py-4 ${PENDING_SELF}`}
     >
+      <PendingMark />
       <div className="md:flex md:items-baseline md:justify-between md:gap-3">
         {/* 이름은 자르지 않고 줄을 바꾼다. 같은 이름이 이어지므로 아래의 주소가 꼭 있다 */}
         <p className="text-heading leading-tight font-bold break-keep group-hover:underline">
@@ -63,20 +67,4 @@ export function StationRow({
       {strip && <DayStrip levels={levels} nowHour={nowHour} />}
     </Link>
   );
-}
-
-/**
- * "급속 2대, 완속 8대". 속도를 모르는 충전기는 `total`에만 들어 있다: 섞여 있으면 "그 밖 3대"로 적어
- * 대수가 줄어 보이지 않게 하고, 그것뿐이면 전체 대수만 말한다.
- */
-function chargers(count: Row["charger_count"]): string {
-  const known = [
-    count.fast > 0 ? `급속 ${count.fast}대` : "",
-    count.slow > 0 ? `완속 ${count.slow}대` : "",
-  ].filter(Boolean);
-  if (known.length === 0) {
-    return `충전기 ${count.total}대`;
-  }
-  const rest = count.total - count.fast - count.slow;
-  return [...known, rest > 0 ? `그 밖 ${rest}대` : ""].filter(Boolean).join(", ");
 }

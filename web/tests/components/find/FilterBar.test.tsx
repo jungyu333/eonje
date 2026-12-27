@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { FilterBar } from "@/components/find/FilterBar";
 import type { Option } from "@/components/find/OptionList";
 import type { Conditions } from "@/find/conditions";
+
+const pendingLink = vi.hoisted(() => ({ pending: false }));
+
+vi.mock("next/link", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useLinkStatus: () => ({ pending: pendingLink.pending }),
+}));
 
 const DISTRICTS: Option[] = [
   { code: "11680", label: "강남구", station_count: 1062 },
@@ -42,6 +49,7 @@ function stopNavigation(event: Event): void {
 }
 
 beforeEach(() => {
+  pendingLink.pending = false;
   window.addEventListener("click", stopNavigation);
 });
 
@@ -262,7 +270,7 @@ describe("opening the lists", () => {
     expect(link(/강남구/)).toHaveAttribute("href", "/?q=a&speed=fast");
   });
 
-  test("pressing a row closes the list", () => {
+  test("pressing a row leaves the list open", () => {
     // GIVEN the open list of areas
     renderBar({});
     fireEvent.click(button("지역"));
@@ -270,9 +278,74 @@ describe("opening the lists", () => {
     // WHEN a row is pressed
     fireEvent.click(link(/서초구/));
 
-    // THEN the list does not cover what was chosen
+    // THEN the pressed link is still there to say that it waits; the next address closes the list
+    expect(screen.getByRole("list", { name: "지역" })).toBeInTheDocument();
+    expect(link(/서초구/)).toBeInTheDocument();
+    expect(button("지역")).toHaveAttribute("aria-expanded", "true");
+  });
+});
+
+describe("an open list when the bar is drawn again", () => {
+  /** Draws the bar, opens the list of areas and returns how to draw the bar for other conditions. */
+  function openAreas(conditions: Conditions): (next: Conditions) => void {
+    const bar = (given: Conditions) => (
+      <FilterBar conditions={given} districts={DISTRICTS} facilities={FACILITIES} />
+    );
+    const { rerender } = render(bar(conditions));
+    fireEvent.click(button("지역"));
+    return (next) => rerender(bar(next));
+  }
+
+  test("with the same conditions it stays open", () => {
+    // GIVEN the open list of areas
+    const redraw = openAreas({ q: "a" });
+
+    // WHEN the bar is drawn again for the same address
+    redraw({ q: "a" });
+
+    // THEN nobody closed it
+    expect(screen.getByRole("list", { name: "지역" })).toBeInTheDocument();
+    expect(button("지역")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test("with other conditions it is closed", () => {
+    // GIVEN the open list of areas
+    const redraw = openAreas({ q: "a" });
+
+    // WHEN the bar is drawn for another address
+    redraw({ q: "a", speed: "fast" });
+
+    // THEN the list does not cover the new stations
     expect(screen.queryByRole("list")).not.toBeInTheDocument();
     expect(button("지역")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("it does not open by itself when the first address comes back", () => {
+    // GIVEN a list that was closed by turning a filter on
+    const redraw = openAreas({ q: "a" });
+    redraw({ q: "a", speed: "fast" });
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+
+    // WHEN the filter is turned off again
+    redraw({ q: "a" });
+
+    // THEN the address it was opened at does not bring it back
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+    expect(button("지역")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("after the address changed one press opens it again", () => {
+    // GIVEN a list that was closed by another address
+    const redraw = openAreas({ q: "a" });
+    redraw({ q: "a", speed: "fast" });
+
+    // WHEN the area button is pressed once
+    fireEvent.click(button("지역"));
+
+    // THEN the list is there, with rows that keep the new conditions
+    expect(screen.getByRole("list", { name: "지역" })).toBeInTheDocument();
+    expect(button("지역")).toHaveAttribute("aria-expanded", "true");
+    expect(link(/서초구/)).toHaveAttribute("href", "/?q=a&sigungu_code=11650&speed=fast");
   });
 });
 
@@ -339,5 +412,31 @@ describe("addresses that hold several values", () => {
 
     // THEN only the area and the page are gone
     expect(link(/강남구/)).toHaveAttribute("href", "/?sigungu_code=11650&speed=fast");
+  });
+});
+
+describe("waiting for the next list", () => {
+  const TOGGLES = ["급속", "완속", "누구나 쓸 수 있는 곳만"];
+
+  test.each(TOGGLES)("%s says that the station list waits", (name) => {
+    // GIVEN a pressed filter whose list has not arrived
+    pendingLink.pending = true;
+
+    // WHEN the filter bar is drawn
+    renderBar({});
+
+    // THEN the mark is inside the link and does not change its name
+    const marks = link(name).querySelectorAll("[data-pending]");
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toHaveAttribute("data-pending", "list");
+  });
+
+  test("at rest no filter says so", () => {
+    // GIVEN filters nobody has pressed
+    // WHEN the filter bar is drawn
+    const container = renderBar({});
+
+    // THEN there is no mark
+    expect(container.querySelectorAll("[data-pending]")).toHaveLength(0);
   });
 });

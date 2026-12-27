@@ -1,8 +1,26 @@
 // @vitest-environment jsdom
 import { render, screen } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 
 import { Pager } from "@/components/find/Pager";
+
+const pendingLink = vi.hoisted(() => ({ pending: false }));
+
+vi.mock("next/link", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useLinkStatus: () => ({ pending: pendingLink.pending }),
+}));
+
+beforeEach(() => {
+  pendingLink.pending = false;
+});
+
+/** What the element says is waiting, one entry for each mark in it. */
+function pendingScopes(element: HTMLElement): (string | undefined)[] {
+  return Array.from(element.querySelectorAll<HTMLElement>("[data-pending]")).map(
+    (mark) => mark.dataset.pending,
+  );
+}
 
 /** The end of the list in this direction: words that cannot be pressed. */
 function expectNoWay(name: string): void {
@@ -70,4 +88,40 @@ test.each([
   expect(screen.getByText("1 / 1")).toBeInTheDocument();
   expectNoWay("이전");
   expectNoWay("다음");
+});
+
+test("a page link that waits says that the station list waits", () => {
+  // GIVEN a pressed page link whose list has not arrived
+  pendingLink.pending = true;
+
+  // WHEN a page in the middle is drawn
+  render(<Pager conditions={{ q: "a", page: "2" }} page={2} count={1062} pageSize={20} />);
+
+  // THEN both links can carry the mark
+  expect(pendingScopes(screen.getByRole("link", { name: "이전" }))).toEqual(["list"]);
+  expect(pendingScopes(screen.getByRole("link", { name: "다음" }))).toEqual(["list"]);
+});
+
+test.each([
+  ["first", 1, "이전", "다음"],
+  ["last", 54, "다음", "이전"],
+])("on the %s page the side without a link has no mark", (_case, page, noWay, way) => {
+  // GIVEN a page link that waits, on a page with one way to go
+  pendingLink.pending = true;
+
+  // WHEN the pager is drawn
+  render(<Pager conditions={{ q: "a" }} page={page} count={1062} pageSize={20} />);
+
+  // THEN only the link has the mark
+  expect(pendingScopes(screen.getByText(noWay))).toEqual([]);
+  expect(pendingScopes(screen.getByRole("link", { name: way }))).toEqual(["list"]);
+});
+
+test("at rest the pager has no mark", () => {
+  // GIVEN page links nobody has pressed
+  // WHEN the pager is drawn
+  render(<Pager conditions={{ q: "a", page: "2" }} page={2} count={1062} pageSize={20} />);
+
+  // THEN nothing waits
+  expect(pendingScopes(screen.getByRole("navigation"))).toEqual([]);
 });

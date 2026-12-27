@@ -20,6 +20,29 @@ function renderOpen(districts: readonly Option[]): HTMLElement {
   return screen.getByRole("list", { name: "지역" });
 }
 
+test("the button has a short name, and the rest describes it", () => {
+  // GIVEN a finder that was not pressed yet
+  // WHEN it is drawn
+  render(<DistrictFinder districts={[GANGNAM, SEOCHO]} />);
+
+  // THEN the hint is not a part of the name
+  expect(finderButton()).toHaveAccessibleName("동네로 찾기");
+  expect(finderButton()).toHaveAccessibleDescription("구를 고르면 그 동네의 충전소가 나와요");
+  expect(finderButton()).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("list")).not.toBeInTheDocument();
+});
+
+test("the list is in the part the button names, without a dark line at its top", () => {
+  // GIVEN a finder
+  // WHEN the list is opened
+  const list = renderOpen([GANGNAM, SEOCHO]);
+
+  // THEN the button leads to it, and the round box above has no line under it
+  const panel = document.getElementById(finderButton().getAttribute("aria-controls")!);
+  expect(panel).toContainElement(list);
+  expect(list).not.toHaveClass("border-strong");
+});
+
 test("pressing the button opens the list of areas", () => {
   // GIVEN a closed finder
   render(<DistrictFinder districts={[GANGNAM, SEOCHO]} />);
