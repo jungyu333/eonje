@@ -1,6 +1,6 @@
 /**
  * 충전기 구역의 줄 (web-design.md 7장 "충전기"): 종류와 출력마다 한 줄이다 ("완속 7kW 8대").
- * 충전기의 지금 상태는 보여 주지 않는다. 고장으로 보이는 것의 수만 센다 (`status.group`이 `abnormal`).
+ * 충전기의 지금 상태는 보여 주지 않는다. 고장의 수도 여기서 세지 않는다: API의 `abnormal_count`를 쓴다.
  */
 import type { components } from "@/api/schema";
 
@@ -10,8 +10,6 @@ export interface ChargerGroup {
   speed: "fast" | "slow" | null;
   outputKw: number | null;
   count: number;
-  /** 그 가운데 고장으로 보이는 것. */
-  abnormal: number;
 }
 
 const SPEED_ORDER = { fast: 0, slow: 1, unknown: 2 };
@@ -28,12 +26,8 @@ export function chargerGroups(chargers: readonly Charger[]): ChargerGroup[] {
       speed: charger.speed,
       outputKw: charger.output_kw,
       count: 0,
-      abnormal: 0,
     };
     group.count += 1;
-    if (charger.status?.group === "abnormal") {
-      group.abnormal += 1;
-    }
     groups.set(key, group);
   }
   return [...groups.values()].sort(

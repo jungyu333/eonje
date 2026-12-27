@@ -10,14 +10,9 @@ import {
 } from "@/station/chargers";
 
 type Charger = components["schemas"]["Charger"];
-type StatusGroup = components["schemas"]["StatusGroup"];
 
-/** One charger; `status` is the group of its last report, or null when there was none. */
-function charger(
-  speed: Charger["speed"],
-  output_kw: number | null,
-  status: StatusGroup | null = "available",
-): Charger {
+/** One charger, about which only what makes a group is known. */
+function charger(speed: Charger["speed"], output_kw: number | null): Charger {
   return {
     id: "ME00000101",
     connector: { code: "04", label: "DC콤보" },
@@ -25,10 +20,7 @@ function charger(
     speed,
     charging_method: null,
     floor: { type: null, number: null },
-    status:
-      status === null
-        ? null
-        : { code: "2", label: null, group: status, observed_at: "2026-12-28T12:00:00+09:00" },
+    status: null,
   };
 }
 
@@ -46,9 +38,9 @@ describe("chargerGroups", () => {
     // WHEN they are grouped
     // THEN each pair of speed and output has one group with its count
     expect(chargerGroups(chargers)).toStrictEqual([
-      { speed: "fast", outputKw: 50, count: 1, abnormal: 0 },
-      { speed: "slow", outputKw: 50, count: 1, abnormal: 0 },
-      { speed: "slow", outputKw: 7, count: 3, abnormal: 0 },
+      { speed: "fast", outputKw: 50, count: 1 },
+      { speed: "slow", outputKw: 50, count: 1 },
+      { speed: "slow", outputKw: 7, count: 3 },
     ]);
   });
 
@@ -81,26 +73,6 @@ describe("chargerGroups", () => {
     ]);
   });
 
-  test("only the chargers that seem broken count as abnormal", () => {
-    // GIVEN one charger of each status group, one without a status, and a broken one of another kind
-    const chargers = [
-      charger("slow", 7, "available"),
-      charger("slow", 7, "occupied"),
-      charger("slow", 7, "unknown"),
-      charger("slow", 7, null),
-      charger("slow", 7, "abnormal"),
-      charger("slow", 7, "abnormal"),
-      charger("fast", 50, "abnormal"),
-    ];
-
-    // WHEN they are grouped
-    // THEN a charger nobody has heard of is not called broken, and each group counts its own
-    expect(chargerGroups(chargers)).toStrictEqual([
-      { speed: "fast", outputKw: 50, count: 1, abnormal: 1 },
-      { speed: "slow", outputKw: 7, count: 6, abnormal: 2 },
-    ]);
-  });
-
   test("no chargers make no groups", () => {
     // GIVEN an empty list
     // WHEN it is grouped
@@ -110,7 +82,7 @@ describe("chargerGroups", () => {
 });
 
 describe("groupParts", () => {
-  test.each<[Pick<ChargerGroup, "speed" | "outputKw" | "count">, ReturnType<typeof groupParts>]>([
+  test.each<[ChargerGroup, ReturnType<typeof groupParts>]>([
     [
       { speed: "fast", outputKw: 50, count: 2 },
       { kind: "급속", output: "50kW", count: "2대" },
@@ -131,7 +103,7 @@ describe("groupParts", () => {
     // GIVEN a group of chargers
     // WHEN its line is taken apart
     // THEN what is not known is null, not an empty text
-    expect(groupParts({ ...group, abnormal: 0 })).toStrictEqual(parts);
+    expect(groupParts(group)).toStrictEqual(parts);
   });
 
   test.each([
@@ -145,14 +117,14 @@ describe("groupParts", () => {
     // GIVEN an output as the operator sent it
     // WHEN its line is taken apart
     // THEN it has one decimal at most, and none when that is zero
-    expect(groupParts({ speed: "slow", outputKw, count: 1, abnormal: 0 }).output).toBe(output);
+    expect(groupParts({ speed: "slow", outputKw, count: 1 }).output).toBe(output);
   });
 
   test("a group about which nothing is known still has its count", () => {
     // GIVEN a charger without a speed and an output
     // WHEN its line is taken apart
     // THEN it is a charger, once
-    expect(groupParts({ speed: null, outputKw: null, count: 1, abnormal: 0 })).toStrictEqual({
+    expect(groupParts({ speed: null, outputKw: null, count: 1 })).toStrictEqual({
       kind: "충전기",
       output: null,
       count: "1대",
