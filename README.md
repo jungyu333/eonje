@@ -232,7 +232,7 @@ make backend-down      # backend만 내릴 때
 
 ## 웹 돌려 보기
 
-`web/`은 화면이 들어 있는 Next 프로젝트다. 지금은 찾기 화면(`/`: 검색, 필터, 목록)과 `GET /healthz`가 있다
+`web/`은 화면이 들어 있는 Next 프로젝트다. 지금은 찾기 화면(`/`: 검색, 필터, 목록), 상세 화면(`/stations/{id}`: 결론, 히트맵, 충전기, 기본 정보), 내 충전소(`/my`: 최근 본 충전소)와 `GET /healthz`가 있다
 ([설계 §9](docs/design.md#9-서빙-초안)). Python 쪽과 따로 선 Node 프로젝트라 Node 26과 pnpm 12가 필요하다.
 
 ```bash
@@ -294,7 +294,7 @@ main에 머지되면 CI가 이미지를 GHCR에 푸시하고 eonje-a에 배포�
 매일 맞춘다. 수집한 상태는 10분마다 관측 테이블(`stg.obs_status`)로 적재하고, 이어서 관측을 직전 상태와 비교해
 상태 전이(`core.evt_transition`)를 만들고, 전이에서 충전기가 점유된 구간(`core.fact_session`)을 만든다.
 Iceberg 테이블은 매일 정리한다(`lake_maintenance_daily`). 서빙 쪽은 Django 프로젝트(`backend/`)와 마트 테이블,
-웹(`web/`)의 찾기 화면까지 있다 (운영에는 아직 띄우지 않았다). 마트 테이블은 운영 DB에도 만들어져 있다 (배포가 마이그레이션을 적용한다).
+웹(`web/`)의 찾기, 상세, 내 충전소 화면까지 있다 (운영에는 아직 띄우지 않았다). 마트 테이블은 운영 DB에도 만들어져 있다 (배포가 마이그레이션을 적용한다).
 충전소·충전기 정보의 복사와 점유 집계는 DAG(`ev_aggregate_daily`, KST 04:00)가 매일 돌린다 (2026.12.15에 켰다).
 조회 API는 충전소 목록(`GET /v1/stations`)과 상세(`GET /v1/stations/{stat_id}`), 목록을 거르는 선택지(`GET /v1/districts`, `GET /v1/facilities`)가 있고, 운영에서는 Tailscale 주소로만 연다.
 디자인 검토는 끝났다 ([화면 디자인](docs/web-design.md)). 화면 전에 API에 더할 것(속도별 패턴, 문장, 고장 표시)도 넣었다.

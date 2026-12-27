@@ -72,13 +72,17 @@ backend/      # Django + DRF. Owns the serving (mart) tables: models and migrati
               #   schema.yaml (the generated OpenAPI spec, committed so that an API change shows up as a diff),
               #   tests/ (pytest-django; conftest.py runs DB tests in a throwaway schema). No auth/admin apps yet.
 web/          # Next (TypeScript, App Router). Calls the API only; no business logic. Separate Node project (pnpm).
-              #   Runs as a container on node A behind the `web` compose profile; not in production yet. Screens: find (`/`).
-              #   src/app/ (layout, page: the find screen, my/, healthz/route.ts, not-found, error,
-              #   globals.css: the Tailwind theme), src/api/ (schema.d.ts: generated types, client.ts, envelope.ts:
+              #   Runs as a container on node A behind the `web` compose profile; not in production yet. Screens: find (`/`),
+              #   detail (`/stations/{id}`), my (`/my`).
+              #   src/app/ (layout, page: the find screen, stations/[id]/, my/, healthz/route.ts, not-found, error,
+              #   globals.css: the Tailwind theme, icon.svg, favicon.ico, apple-icon.png), src/api/ (schema.d.ts: generated types, client.ts, envelope.ts:
               #   unwrap, failure.ts: dataOrThrow), src/find/conditions.ts (URL query <-> conditions, no React),
+              #   src/station/ (what the detail screen shows, as plain functions: pattern, chargers, facts, levels),
+              #   src/recents/ (recently viewed stations in localStorage: list functions, store, hook),
               #   src/env.ts, src/styles/tokens.css (every colour, size and spacing value), src/theme/ (light and
               #   dark), src/components/ (shell/: header, header search, bottom tabs, menu; find/: search box,
-              #   filter bar, option list, pager, the two find views; station/: row, day strip; state/; ui/),
+              #   filter bar, option list, pager, the two find views; station/: row, day strip and the detail
+              #   screen's parts; my/: recent rows, theme switch; state/; ui/),
               #   src/fonts/ (SUIT),
               #   tests/ (Vitest; mirrors src/, imports through `@/`; setup.ts).
 dags/         # Thin Airflow DAGs (a plain folder, no __init__.py). DockerOperator running eonje.cli in a runtime image;
@@ -195,6 +199,9 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   Tailwind's (`p-1`..`p-7` = 4..48 px; `p-5` is 24 px). Never write a raw colour, a primitive (`cobalt-600`) or a
   pixel value in a component; add a token instead, in `tokens.css`, `globals.css`, `docs/web-design.md` and
   `docs/web-design/design-system.html` together. Parts (buttons, filters) come with the screen that uses them.
+  **Change the design system first, then the part**: when a UI part's look, size, place or wording changes,
+  edit `docs/web-design.md` and `docs/web-design/design-system.html` (and the token) before the component, and
+  record what it was before and why it changed. A component edited first leaves the two documents stale.
   `menuOf` in `components/shell/menu.ts` decides which menu an address belongs to; a new screen's address goes
   there. Before using a Next API, read its page under `web/node_modules/next/dist/docs/` (`error.tsx` gets
   `retry`, not `reset`). Never use Next's generated global types (`PageProps<"/">`, `LayoutProps`): they exist
@@ -214,7 +221,7 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   the backend's 5 s query limit, so its `500` arrives first. The parts added for it are client components only
   where they hold "which list is open" (`FilterBar`, `DistrictFinder`) or read the address (`HeaderSearch`: the
   header has no search box on `/`, where the screen has its own). A selected filter uses the inverse colours, not the main
-  colour; the search box shows focus as a thin border on the pill, the one exception to the 3px focus ring.
+  colour; the search box shows focus as a thin border on the pill, one of two exceptions to the 3px focus ring (the heatmap is the other).
   A sentence that contains the search word must not attach a particle that depends on the final consonant
   (`"강남"에 맞는 ...`, never `"강남"로 ...`). An option with `label: null` is not listed.
 - **No `loading.tsx` wraps a screen** (design.md section 9, "상세 화면"). A fallback that is sent first fixes the
@@ -226,6 +233,20 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   same wait after which the search button reads "찾는 중". Do not close or unmount a link on click: its pending
   state goes with it. `FilterBar` remembers the URL its list was opened at and treats another URL as closed;
   never remount it with a `key`, which drops keyboard focus from the filter just pressed.
+- **What only the browser knows is drawn after the server's HTML** (design.md section 9, "상세 화면으로 만든 것").
+  Recently viewed stations and the chosen theme live in `localStorage`; the server never sees them, so the
+  public screens are the same HTML for everyone. Read them with `useSyncExternalStore` and a server snapshot
+  of `null` ("not known yet") that draws nothing: an empty-state sentence must not flash for someone who has
+  records. Storage access is wrapped in `try`: a browser that blocks it behaves as if there were no records.
+  A visit is recorded only by `RecordVisit`, which the detail page renders on a `200`. Do not use
+  `usePathname` inside a `not-found.tsx`: the dev server refetched the page endlessly (22 requests in 3 s);
+  `ForgetStation` reads `location` once instead. On the detail screen the speed is in the URL (`?speed=`,
+  `replace scroll={false}`) and the picked heatmap cell is not (a history entry per cell would break back).
+  The route `id` arrives encoded: decode it before the API call. The heatmap is one focusable group whose
+  focus shows as a thicker outline on the picked cell, the second exception to the 3px focus ring. When a
+  press removes the pressed control ("기록 지우기", "지금으로 돌아가기"), move focus to what replaces it.
+  Corners are `rounded-pill` for things to press, none for information, and `rounded-box` only for a
+  pressable box too tall to be a pill.
 - **External I/O lives only in `client/` and `storage/`.** `transform/` is pure: no HTTP, no DB, no filesystem.
   SparkSession creation, s3a reads, and JDBC writes belong in `storage/`.
 - **API vocabulary (`statId`, `chgerId`, `stat`, ...) is translated once in `transform/`** (`observations.py` for status
