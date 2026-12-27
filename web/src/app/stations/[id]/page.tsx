@@ -1,3 +1,4 @@
+import { Navigation } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -6,19 +7,23 @@ import { cache } from "react";
 import { api } from "@/api/client";
 import { unwrap } from "@/api/envelope";
 import { dataOrThrow } from "@/api/failure";
+import { BackLink } from "@/components/station/BackLink";
 import { ChargerSection } from "@/components/station/ChargerSection";
 import { Conclusion } from "@/components/station/Conclusion";
 import { DaySentences } from "@/components/station/DaySentences";
 import { HeatLegend } from "@/components/station/HeatLegend";
 import { PatternExplorer } from "@/components/station/PatternExplorer";
 import { Section } from "@/components/station/Section";
+import { ShareButton } from "@/components/station/ShareButton";
 import { SpeedSwitch } from "@/components/station/SpeedSwitch";
 import { StationHead } from "@/components/station/StationHead";
 import { StationInfo } from "@/components/station/StationInfo";
-import { LINK } from "@/components/ui/button";
+import { LINK, PRIMARY_BUTTON_SMALL } from "@/components/ui/button";
+import { ICON_SMALL } from "@/components/ui/icon";
 import { PENDING_GROUP, PENDING_LIST, PENDING_SELF } from "@/components/ui/pending";
 import { PendingMark } from "@/components/ui/PendingMark";
 import { type SearchParams, findHref } from "@/find/conditions";
+import { directionsHref } from "@/station/links";
 import {
   conclusionFor,
   hasSpeedSwitch,
@@ -74,9 +79,28 @@ export default async function StationPage({ params, searchParams }: Props) {
   const view = patternOf(detail, readSpeed((await searchParams).speed, detail));
   const sentence = conclusionFor(view.conclusion, detail.now.dow);
   const stay = stayText(view.occupancy?.avg_session_seconds ?? null);
+  const directions = directionsHref(detail);
 
   return (
     <article className={PENDING_GROUP}>
+      <div className="flex items-center justify-between">
+        <BackLink />
+        {/* 하는 일은 오른쪽에 모은다. 맨 아래에 두면 충전기와 기본 정보를 다 지나야 나온다 */}
+        <div className="flex items-center gap-2">
+          {directions !== null && (
+            <a
+              href={directions}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={PRIMARY_BUTTON_SMALL}
+            >
+              <Navigation aria-hidden className={ICON_SMALL} />
+              길찾기
+            </a>
+          )}
+          <ShareButton title={detail.name ?? "충전소"} />
+        </div>
+      </div>
       <StationHead detail={detail} view={view} />
       {hasSpeedSwitch(detail) && (
         <div className="mt-4">

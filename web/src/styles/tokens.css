@@ -99,6 +99,8 @@
   --size-icon: 22px;
   /* 글 옆에 놓는 작은 아이콘 (기본 정보, 충전기의 줄, 경고) */
   --size-icon-sm: 16px;
+  /* 설명 상자의 폭 (히트맵의 ⓘ) */
+  --size-popover: 320px;
   --duration-fast: 120ms;
   --duration-normal: 200ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { PENDING_GROUP, PENDING_LIST } from "@/components/ui/pending";
@@ -15,7 +15,11 @@ import {
 } from "../../station/detail";
 
 const { notFound } = vi.hoisted(() => ({ notFound: vi.fn<() => never>() }));
-vi.mock("next/navigation", () => ({ notFound, usePathname: () => "/stations/ME000001" }));
+vi.mock("next/navigation", () => ({
+  notFound,
+  usePathname: () => "/stations/ME000001",
+  useRouter: () => ({ back: () => {} }),
+}));
 
 /** The name of the heatmap. The folded sentences below it are a group too, without a name. */
 const PICTURE = /^요일과 시간의 그림/;
@@ -176,6 +180,67 @@ describe("a station", () => {
 
     // THEN the screen does not break
     expect(screen.getByRole("heading", { level: 2, name: "충전기 5대" })).toBeInTheDocument();
+  });
+});
+
+describe("the top row", () => {
+  const PLACE = { lat: 37.5172, lng: 127.0413 };
+
+  /** What can be pressed before the name of the station, in order. */
+  function topRow(): (string | null)[] {
+    const title = screen.getByRole("heading", { level: 1 });
+    return Array.from(document.querySelectorAll("a, button"))
+      .filter(
+        (element) => element.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
+      )
+      .map((element) => element.getAttribute("aria-label") ?? element.textContent);
+  }
+
+  test.each<[string, Partial<Detail>]>([
+    ["a station", {}],
+    ["a dead station", { out_of_service: true }],
+  ])(
+    "%s with a place has the way back, the directions and the share button",
+    async (_case, fields) => {
+      // GIVEN a station whose place is known
+      serveStation({ ...PLACE, ...fields });
+
+      // WHEN the page is opened
+      render(await stationPage());
+
+      // THEN they come before its name
+      expect(topRow()).toEqual(["뒤로", "길찾기", "공유"]);
+    },
+  );
+
+  test("the directions open the map in a tab of its own", async () => {
+    // GIVEN a station whose place is known
+    serveStation(PLACE);
+
+    // WHEN the page is opened
+    render(await stationPage());
+
+    // THEN the map gets the place and no hold on this page
+    const link = screen.getByRole("link", { name: "길찾기" });
+    expect(link.getAttribute("href")).toMatch(
+      /^https:\/\/map\.kakao\.com\/link\/to\/.+,37\.5172,127\.0413$/,
+    );
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link.getAttribute("rel")!.split(" ")).toContain("noopener");
+  });
+
+  test.each<[string, Partial<Detail>]>([
+    ["no place", {}],
+    ["half a place", { lat: 37.5172, lng: null }],
+  ])("a station with %s has no directions, and can still be shared", async (_case, fields) => {
+    // GIVEN a station that cannot be put on a map
+    serveStation(fields);
+
+    // WHEN the page is opened
+    render(await stationPage());
+
+    // THEN nobody is sent to a wrong place
+    expect(topRow()).toEqual(["뒤로", "공유"]);
   });
 });
 
@@ -346,6 +411,23 @@ describe("the pattern section", () => {
     expect(within(section).getByText("보통 5대 중 2대가 비어 있어요")).toBeInTheDocument();
     expect(within(section).getByText("자료 부족")).toBeInTheDocument();
     expect(within(section).getByText("11월 30일 ~ 12월 27일")).toBeInTheDocument();
+  });
+
+  test("the source of the data is told once the info button is pressed", async () => {
+    // GIVEN a station with a pattern
+    const source = "자료: 한국환경공단 전기자동차 충전소 정보";
+    serveStation();
+    render(await stationPage());
+    expect(screen.queryByText(source)).not.toBeInTheDocument();
+
+    // WHEN the button in the legend is pressed
+    fireEvent.click(screen.getByRole("button", { name: "이 그림에 대해" }));
+
+    // THEN it is there, with the weeks of the aggregate
+    expect(screen.getByText(source)).toBeInTheDocument();
+    expect(screen.getByRole("note")).toHaveTextContent(
+      `지난 ${occupancyWith(3600).period.weeks}주 동안`,
+    );
   });
 
   test("the stay is a sentence with a full stop", async () => {

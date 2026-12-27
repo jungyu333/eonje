@@ -78,6 +78,7 @@
   --spacing-touch: var(--size-touch);
   --spacing-icon: var(--size-icon);
   --spacing-icon-sm: var(--size-icon-sm);
+  --spacing-popover: var(--size-popover);
   --spacing-header: var(--size-header);
   --spacing-logo: var(--size-logo);
   --spacing-tabbar: var(--size-tabbar);
