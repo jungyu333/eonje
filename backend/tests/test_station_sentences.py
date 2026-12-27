@@ -324,7 +324,8 @@ QUIET_11_TO_21 = _high_at(_hours(21, 14))
 # Every value below 0.3
 ALL_FREE = [0.1] * 24
 
-# Flat (0.1 apart) at a mean of 0.45, the middle band of an all-day sentence
+# Flat (0.1 apart) at a mean of 0.35 and of 0.45, the two middle bands of an all-day sentence
+RATHER_FREE = [0.3] * 12 + [0.4] * 12
 HALF_USED = [0.4] * 12 + [0.5] * 12
 
 
@@ -386,7 +387,7 @@ def test_one_hour_spike_is_dropped_and_the_day_is_flat() -> None:
     sentence = day_sentence(profile)
 
     # THEN it is all day, said by the mean (23 * 0.3 + 0.9) / 24 = 0.325
-    assert sentence == _all_day("절반쯤 사용 중이에요")
+    assert sentence == _all_day("여유 있는 편이에요")
 
 
 # --- conclusion sentence: flat day ---
@@ -394,8 +395,13 @@ def test_one_hour_spike_is_dropped_and_the_day_is_flat() -> None:
 
 @pytest.mark.parametrize(
     ("low", "high", "word"),
-    [(0.2, 0.32, "여유 있어요"), (0.4, 0.5, "절반쯤 사용 중이에요"), (0.55, 0.68, "붐벼요")],
-    ids=["mean-0.26", "mean-0.45", "mean-0.615"],
+    [
+        (0.2, 0.32, "여유 있어요"),
+        (0.3, 0.4, "여유 있는 편이에요"),
+        (0.4, 0.5, "절반쯤 사용 중이에요"),
+        (0.55, 0.68, "붐벼요"),
+    ],
+    ids=["mean-0.26", "mean-0.35", "mean-0.45", "mean-0.615"],
 )
 def test_spread_below_15_points_is_all_day_with_the_word_of_the_mean(
     low: float, high: float, word: str
@@ -406,20 +412,24 @@ def test_spread_below_15_points_is_all_day_with_the_word_of_the_mean(
     # WHEN its sentence is made
     sentence = day_sentence(profile)
 
-    # THEN it is all day, the word chosen by the mean (below 0.3, below 0.6, from 0.6)
+    # THEN it is all day, the word chosen by the mean (below 0.3, below 0.375, below 0.6, from 0.6)
     assert sentence == _all_day(word)
 
 
 @pytest.mark.parametrize(
     ("low", "high", "word"),
-    [(0.25, 0.35, "절반쯤 사용 중이에요"), (0.55, 0.65, "붐벼요")],
-    ids=["mean-0.3", "mean-0.6"],
+    [
+        (0.25, 0.35, "여유 있는 편이에요"),
+        (0.315, 0.435, "절반쯤 사용 중이에요"),
+        (0.55, 0.65, "붐벼요"),
+    ],
+    ids=["mean-0.3", "mean-0.375", "mean-0.6"],
 )
 def test_all_day_mean_exactly_on_a_bound_takes_the_word_above_it(
     low: float, high: float, word: str
 ) -> None:
-    # GIVEN hours alternating between two values 0.1 apart, averaging exactly 0.3 or 0.6 (added up
-    # in floating point the mean can fall just below the bound)
+    # GIVEN hours alternating between two close values, averaging exactly 0.3, 0.375 or 0.6
+    # (added up in floating point the mean can fall just below the bound)
     profile = [low if hour % 2 == 0 else high for hour in range(24)]
 
     # WHEN its sentence is made
@@ -431,13 +441,18 @@ def test_all_day_mean_exactly_on_a_bound_takes_the_word_above_it(
 
 @pytest.mark.parametrize(
     ("low", "high", "word"),
-    [(0.2499, 0.3499, "여유 있어요"), (0.5499, 0.6499, "절반쯤 사용 중이에요")],
-    ids=["mean-0.2999", "mean-0.5999"],
+    [
+        (0.2499, 0.3499, "여유 있어요"),
+        (0.3249, 0.4249, "여유 있는 편이에요"),
+        (0.5499, 0.6499, "절반쯤 사용 중이에요"),
+    ],
+    ids=["mean-0.2999", "mean-0.3749", "mean-0.5999"],
 )
 def test_all_day_mean_just_below_a_bound_takes_the_word_below_it(
     low: float, high: float, word: str
 ) -> None:
-    # GIVEN hours alternating between two values 0.1 apart, averaging 0.2999 or 0.5999
+    # GIVEN hours alternating between two values 0.1 apart, averaging 0.2999, 0.3749
+    # or 0.5999
     profile = [low if hour % 2 == 0 else high for hour in range(24)]
 
     # WHEN its sentence is made
@@ -848,9 +863,16 @@ def test_weekday_sentence_says_often_used_after_its_lead_word() -> None:
     )
 
 
-def test_all_day_weekday_sentence_in_the_middle_band_carries_its_lead_word() -> None:
-    # GIVEN weekdays flat at a mean of 0.45 and weekends quiet from 11h to 21h
-    profiles = Profiles(weekday=HALF_USED, weekend=QUIET_11_TO_21, week=HALF_USED)
+@pytest.mark.parametrize(
+    ("profile", "word"),
+    [(RATHER_FREE, "여유 있는 편이에요"), (HALF_USED, "절반쯤 사용 중이에요")],
+    ids=["mean-0.35", "mean-0.45"],
+)
+def test_all_day_weekday_sentence_in_a_middle_band_carries_its_lead_word(
+    profile: Profile, word: str
+) -> None:
+    # GIVEN weekdays flat at a mean of 0.35 or 0.45 and weekends quiet from 11h to 21h
+    profiles = Profiles(weekday=profile, weekend=QUIET_11_TO_21, week=profile)
 
     # WHEN the conclusion is made
     result = conclusion(profiles, out_of_service=False)
@@ -858,13 +880,20 @@ def test_all_day_weekday_sentence_in_the_middle_band_carries_its_lead_word() -> 
     # THEN the weekday sentence starts with "평일은" and has nothing to underline
     assert result.all is None
     assert result.weekday == Sentence(
-        kind=Kind.ALL_DAY, text="평일은 하루 종일 절반쯤 사용 중이에요", highlight=None
+        kind=Kind.ALL_DAY, text=f"평일은 하루 종일 {word}", highlight=None
     )
 
 
-def test_all_day_weekend_sentence_in_the_middle_band_carries_its_lead_word() -> None:
-    # GIVEN weekdays busy from 22h to 8h and weekends flat at a mean of 0.45
-    profiles = Profiles(weekday=BUSY_22_TO_8, weekend=HALF_USED, week=BUSY_22_TO_8)
+@pytest.mark.parametrize(
+    ("profile", "word"),
+    [(RATHER_FREE, "여유 있는 편이에요"), (HALF_USED, "절반쯤 사용 중이에요")],
+    ids=["mean-0.35", "mean-0.45"],
+)
+def test_all_day_weekend_sentence_in_a_middle_band_carries_its_lead_word(
+    profile: Profile, word: str
+) -> None:
+    # GIVEN weekdays busy from 22h to 8h and weekends flat at a mean of 0.35 or 0.45
+    profiles = Profiles(weekday=BUSY_22_TO_8, weekend=profile, week=BUSY_22_TO_8)
 
     # WHEN the conclusion is made
     result = conclusion(profiles, out_of_service=False)
@@ -872,7 +901,7 @@ def test_all_day_weekend_sentence_in_the_middle_band_carries_its_lead_word() -> 
     # THEN the weekend sentence starts with "주말은" and has nothing to underline
     assert result.all is None
     assert result.weekend == Sentence(
-        kind=Kind.ALL_DAY, text="주말은 하루 종일 절반쯤 사용 중이에요", highlight=None
+        kind=Kind.ALL_DAY, text=f"주말은 하루 종일 {word}", highlight=None
     )
 
 

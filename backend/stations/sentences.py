@@ -91,6 +91,9 @@ _TRIMMED_HOURS = 2
 # 말의 경계. 단계의 30%, 60%와 같다 (occupancy.LEVEL_BOUNDS)
 _FREE_BELOW = 0.3
 _FULL_FROM = 0.6
+# "하루 종일" 문장에서 "절반쯤"이 시작하는 값. 한 대뿐인 곳의 "절반쯤 비어 있어요"가
+# 시작하는 값과 같다 (_SINGLE_CHARGER)
+_HALF_FROM = 0.375
 # 높은 값과 낮은 값의 차가 이보다 작으면 하루가 고르다
 _FLAT_BELOW = 0.15
 # 붐비는 때는 낮은 값에서 차의 이만큼 위 이상, 한가한 때는 이만큼 위 이하다
@@ -194,8 +197,8 @@ def _shape(profile: Profile) -> _Shape:
         return _Shape(Kind.NO_DATA)
     low = known[_TRIMMED_HOURS]
     high = known[-_TRIMMED_HOURS - 1]
-    # 하루의 평균. 점유율과 같은 자리로 맞춘다: 30%와 60%의 경계가 소수 계산의 오차로
-    # 흔들리지 않는다
+    # 하루의 평균. 점유율과 같은 자리로 맞춘다: 30%, 37.5%, 60%의 경계가 소수 계산의
+    # 오차로 흔들리지 않는다
     mean = round(sum(known) / len(known), 4)
     if high < _FREE_BELOW:
         return _Shape(Kind.MOSTLY_FREE)
@@ -292,9 +295,12 @@ def _all_day_word(rate: float) -> str:
     """하루 종일 뒤에 오는 말.
 
     가운데는 범례의 "보통이에요"가 아니다: 문장에서는 무엇이 보통인지 읽히지 않았다.
+    30%대를 "절반쯤"이라고 하면 바로 아래의 "10대 중 7대가 비어 있어요"와 어긋나서 따로 말한다.
     """
     if rate < _FREE_BELOW:
         return "여유 있어요"
+    if rate < _HALF_FROM:
+        return "여유 있는 편이에요"
     if rate < _FULL_FROM:
         return "절반쯤 사용 중이에요"
     return "붐벼요"
