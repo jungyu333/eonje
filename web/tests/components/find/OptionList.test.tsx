@@ -118,6 +118,21 @@ test.each([
   ]);
 });
 
+test.each([
+  ["by default", {}, true],
+  ["with topLine", { topLine: true }, true],
+  ["with topLine={false}", { topLine: false }, false],
+])("%s the dark line at the top is there or not", (_case, props, line) => {
+  // GIVEN a list under a filter bar, or under a box of its own
+  // WHEN the list is drawn
+  render(<OptionList label="지역" options={[GANGNAM]} selected={[]} hrefOf={hrefOf} {...props} />);
+
+  // THEN the line does not cut the list from the box
+  const classes = Array.from(screen.getByRole("list").classList);
+  expect(classes.includes("border-strong")).toBe(line);
+  expect(classes.includes("border-t")).toBe(line);
+});
+
 test("every row can be dimmed by its own mark", () => {
   // GIVEN two options, one of them chosen
   // WHEN the list is drawn

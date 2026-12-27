@@ -17,6 +17,7 @@ export function OptionList({
   selected,
   hrefOf,
   replace = true,
+  topLine = true,
 }: {
   /** 목록의 이름. 읽어 주는 프로그램이 읽는다. */
   label: string;
@@ -30,10 +31,15 @@ export function OptionList({
    * 첫 화면의 "동네로 찾기"는 쌓는다: 뒤로 가면 첫 화면이다.
    */
   replace?: boolean;
+  /** 맨 위의 짙은 선. 필터 줄 아래에서는 긋고, 둥근 상자 아래(동네로 찾기)에서는 긋지 않는다. */
+  topLine?: boolean;
 }) {
   const named = options.filter((option) => option.label !== null);
   return (
-    <ul aria-label={label} className="grid grid-cols-2 border-t border-strong md:grid-cols-3">
+    <ul
+      aria-label={label}
+      className={`grid grid-cols-2 md:grid-cols-3 ${topLine ? "border-t border-strong" : ""}`}
+    >
       {named.map((option) => {
         const on = selected.includes(option.code);
         return (

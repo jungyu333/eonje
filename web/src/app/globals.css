@@ -90,6 +90,7 @@
 
   /* 모양과 움직임 */
   --radius-pill: var(--radius-pill);
+  --radius-box: var(--radius-box);
   --transition-duration-fast: var(--duration-fast);
   --transition-duration-normal: var(--duration-normal);
   --ease-out: var(--ease-out);
