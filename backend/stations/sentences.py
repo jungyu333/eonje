@@ -282,22 +282,30 @@ def _sentence(shape: _Shape, who: str | None) -> Sentence:
     elif shape.kind is Kind.MOSTLY_FULL:
         text = "거의 늘 차 있어요"
     elif shape.kind is Kind.ALL_DAY:
-        text = f"하루 종일 {_level_word(shape.mean)}"
+        text = f"하루 종일 {_all_day_word(shape.mean)}"
     else:
         text = NO_DATA_TEXT
     return Sentence(kind=shape.kind, text=f"{lead}{text}", highlight=None)
 
 
-def _level_word(rate: float) -> str:
+def _all_day_word(rate: float) -> str:
+    """하루 종일 뒤에 오는 말.
+
+    가운데는 범례의 "보통이에요"가 아니다: 문장에서는 무엇이 보통인지 읽히지 않았다.
+    """
     if rate < _FREE_BELOW:
         return "여유 있어요"
     if rate < _FULL_FROM:
-        return "보통이에요"
+        return "절반쯤 사용 중이에요"
     return "붐벼요"
 
 
 def _hour_name(hour: int) -> str:
-    """시각을 가리키는 말: "자정", "아침 8시", "낮 12시", "밤 10시". 24 이상은 다음 날로 돈다."""
+    """시각을 가리키는 말: "자정", "아침 8시", "낮 12시", "밤 10시". 24 이상은 다음 날로 돈다.
+
+    0~23시의 규칙은 웹에도 있다 (`web/src/station/pattern.ts`의 `hourName`, 히트맵에서 고른
+    칸의 이름). 둘을 묶는 테스트가 없으므로 바꾸면 두 곳을 함께 고친다.
+    """
     hour %= _HOURS_IN_DAY
     if hour == 0:
         return "자정"
