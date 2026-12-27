@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { PENDING_GROUP, PENDING_LIST } from "@/components/ui/pending";
 import type { SearchParams } from "@/find/conditions";
+import { RECENTS_STORAGE_KEY } from "@/recents/store";
 
 import {
   BOTH_SPEEDS,
@@ -83,6 +84,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  window.localStorage.clear();
 });
 
 describe("the call", () => {
@@ -479,6 +481,41 @@ describe("the way on", () => {
 
     // THEN it does not lead to a list of everything
     expect(screen.queryByRole("link", { name: /이 동네/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("the recent stations", () => {
+  /** What the browser holds, or null when nothing was written. */
+  function stored(): unknown {
+    return JSON.parse(window.localStorage.getItem(RECENTS_STORAGE_KEY) ?? "null");
+  }
+
+  test.each<[string, Partial<Detail>]>([
+    ["a station", {}],
+    ["a dead station", { out_of_service: true }],
+  ])("%s that was opened is recorded", async (_case, fields) => {
+    // GIVEN a station the API knows
+    serveStation({ id: "HM000223", name: "강남구청", address: "학동로 426", ...fields });
+
+    // WHEN the page is opened
+    render(await stationPage({}, "HM000223"));
+
+    // THEN it can be found again
+    expect(stored()).toEqual([{ id: "HM000223", name: "강남구청", address: "학동로 426" }]);
+  });
+
+  test.each<[string, () => void]>([
+    ["a missing station", () => serveFailure(404, "station_not_found")],
+    ["a failing backend", () => serveFailure(500, "server_error")],
+  ])("%s is not recorded", async (_case, prepare) => {
+    // GIVEN an answer without a station
+    prepare();
+
+    // WHEN the page is opened
+    await expect(stationPage()).rejects.toThrow();
+
+    // THEN nothing is written
+    expect(stored()).toBeNull();
   });
 });
 

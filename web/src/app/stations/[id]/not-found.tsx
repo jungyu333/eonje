@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { ForgetStation } from "@/components/station/ForgetStation";
 import { StateMessage } from "@/components/state/StateMessage";
 import { PRIMARY_BUTTON } from "@/components/ui/button";
 
@@ -9,13 +10,16 @@ import { PRIMARY_BUTTON } from "@/components/ui/button";
  */
 export default function StationNotFound() {
   return (
-    <StateMessage
-      title="이 충전소를 찾을 수 없어요"
-      description="없어졌거나 주소가 바뀌었을 수 있어요."
-    >
-      <Link href="/" className={PRIMARY_BUTTON}>
-        충전소 찾기
-      </Link>
-    </StateMessage>
+    <>
+      <ForgetStation />
+      <StateMessage
+        title="이 충전소를 찾을 수 없어요"
+        description="없어졌거나 주소가 바뀌었을 수 있어요."
+      >
+        <Link href="/" className={PRIMARY_BUTTON}>
+          충전소 찾기
+        </Link>
+      </StateMessage>
+    </>
   );
 }

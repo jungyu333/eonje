@@ -12,6 +12,7 @@ import { ChargerSection } from "@/components/station/ChargerSection";
 import { Conclusion } from "@/components/station/Conclusion";
 import { DaySentences } from "@/components/station/DaySentences";
 import { HeatLegend } from "@/components/station/HeatLegend";
+import { RecordVisit } from "@/components/station/RecordVisit";
 import { PatternExplorer } from "@/components/station/PatternExplorer";
 import { Section } from "@/components/station/Section";
 import { ShareButton } from "@/components/station/ShareButton";
@@ -83,6 +84,7 @@ export default async function StationPage({ params, searchParams }: Props) {
 
   return (
     <article className={PENDING_GROUP}>
+      <RecordVisit id={detail.id} name={detail.name} address={detail.address} />
       <div className="flex items-center justify-between">
         <BackLink />
         {/* 하는 일은 오른쪽에 모은다. 맨 아래에 두면 충전기와 기본 정보를 다 지나야 나온다 */}
