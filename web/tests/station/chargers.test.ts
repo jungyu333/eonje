@@ -5,7 +5,7 @@ import {
   type ChargerGroup,
   chargerGroups,
   countLabel,
-  groupLabel,
+  groupParts,
   outputLabel,
 } from "@/station/chargers";
 
@@ -109,20 +109,54 @@ describe("chargerGroups", () => {
   });
 });
 
-describe("groupLabel", () => {
-  test.each<[Pick<ChargerGroup, "speed" | "outputKw" | "count">, string]>([
-    [{ speed: "slow", outputKw: 7, count: 8 }, "완속 7kW 8대"],
-    [{ speed: "fast", outputKw: 100, count: 2 }, "급속 100kW 2대"],
-    [{ speed: null, outputKw: 7, count: 2 }, "충전기 7kW 2대"],
-    [{ speed: "fast", outputKw: null, count: 2 }, "급속 2대"],
-    [{ speed: null, outputKw: null, count: 1 }, "충전기 1대"],
-    [{ speed: "slow", outputKw: 3.5, count: 1 }, "완속 3.5kW 1대"],
-    [{ speed: "slow", outputKw: 7.04, count: 1 }, "완속 7kW 1대"],
-  ])("%o reads as %s", (group, label) => {
-    // GIVEN a group, whatever is known about it
-    // WHEN its line is made
-    // THEN what is not known is left out without a gap, and the output has one decimal at most
-    expect(groupLabel({ ...group, abnormal: 0 })).toBe(label);
+describe("groupParts", () => {
+  test.each<[Pick<ChargerGroup, "speed" | "outputKw" | "count">, ReturnType<typeof groupParts>]>([
+    [
+      { speed: "fast", outputKw: 50, count: 2 },
+      { kind: "급속", output: "50kW", count: "2대" },
+    ],
+    [
+      { speed: "slow", outputKw: 7, count: 37 },
+      { kind: "완속", output: "7kW", count: "37대" },
+    ],
+    [
+      { speed: null, outputKw: 7, count: 1 },
+      { kind: "충전기", output: "7kW", count: "1대" },
+    ],
+    [
+      { speed: "fast", outputKw: null, count: 2 },
+      { kind: "급속", output: null, count: "2대" },
+    ],
+  ])("%o", (group, parts) => {
+    // GIVEN a group of chargers
+    // WHEN its line is taken apart
+    // THEN what is not known is null, not an empty text
+    expect(groupParts({ ...group, abnormal: 0 })).toStrictEqual(parts);
+  });
+
+  test.each([
+    [7, "7kW"],
+    [3.5, "3.5kW"],
+    [7.7, "7.7kW"],
+    [7.04, "7kW"],
+    [7.06, "7.1kW"],
+    [99.96, "100kW"],
+  ])("an output of %d is written as %s", (outputKw, output) => {
+    // GIVEN an output as the operator sent it
+    // WHEN its line is taken apart
+    // THEN it has one decimal at most, and none when that is zero
+    expect(groupParts({ speed: "slow", outputKw, count: 1, abnormal: 0 }).output).toBe(output);
+  });
+
+  test("a group about which nothing is known still has its count", () => {
+    // GIVEN a charger without a speed and an output
+    // WHEN its line is taken apart
+    // THEN it is a charger, once
+    expect(groupParts({ speed: null, outputKw: null, count: 1, abnormal: 0 })).toStrictEqual({
+      kind: "충전기",
+      output: null,
+      count: "1대",
+    });
   });
 });
 

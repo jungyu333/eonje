@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 
 import { ChargerSection } from "@/components/station/ChargerSection";
@@ -24,6 +24,15 @@ function renderSection(fields: Partial<Detail> = {}): HTMLElement {
   ).container;
 }
 
+/** The parts of each line, in the order they are read. */
+function lines(): (string | null)[][] {
+  return screen.getAllByRole("listitem").map((item) =>
+    Array.from(item.querySelectorAll("b, span"))
+      .filter((part) => part.childElementCount === 0)
+      .map((part) => part.textContent),
+  );
+}
+
 test("the heading has the number of chargers and each kind has one line", () => {
   // GIVEN 39 chargers of two kinds
   // WHEN the section is drawn
@@ -31,9 +40,38 @@ test("the heading has the number of chargers and each kind has one line", () => 
 
   // THEN they are counted, not listed one by one
   expect(screen.getByRole("heading", { level: 2, name: "충전기 39대" })).toBeInTheDocument();
-  expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-    "급속 50kW 2대",
-    "완속 7kW 37대",
+  expect(lines()).toEqual([
+    ["급속", "50kW", "2대"],
+    ["완속", "7kW", "37대"],
+  ]);
+});
+
+test("the kind is what stands out in a line", () => {
+  // GIVEN 39 chargers of two kinds
+  // WHEN the section is drawn
+  renderSection();
+
+  // THEN only the kind is bold, and no rule is drawn between the lines
+  const items = screen.getAllByRole("listitem");
+  expect(items.map((item) => item.querySelector("b")?.textContent)).toEqual(["급속", "완속"]);
+  for (const item of items) {
+    expect(within(item).getByText(/대$/)).not.toHaveClass("font-bold");
+    expect(Array.from(item.classList).filter((name) => name.startsWith("border"))).toEqual([]);
+  }
+});
+
+test("an unknown output is left out, and an unknown speed is a charger", () => {
+  // GIVEN a fast charger without an output and one about which nothing is known
+  // WHEN the section is drawn
+  renderSection({
+    charger_count: { total: 2, fast: 1, slow: 0 },
+    chargers: [charger("01", "fast", null), charger("02", null, null)],
+  });
+
+  // THEN no line has an empty part
+  expect(lines()).toEqual([
+    ["급속", "1대"],
+    ["충전기", "1대"],
   ]);
 });
 

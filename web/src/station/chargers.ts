@@ -43,12 +43,17 @@ export function chargerGroups(chargers: readonly Charger[]): ChargerGroup[] {
   );
 }
 
-/** "완속 7kW 8대". 종류를 모르면 "충전기 7kW 2대", 출력을 모르면 "급속 2대"다. */
-export function groupLabel(group: ChargerGroup): string {
-  const kind = group.speed === "fast" ? "급속" : group.speed === "slow" ? "완속" : "충전기";
-  return [kind, group.outputKw === null ? "" : `${kw(group.outputKw)}kW`, `${group.count}대`]
-    .filter(Boolean)
-    .join(" ");
+/** 충전기의 줄에 적는 조각: 종류("급속", "완속", 모르면 "충전기"), 출력("7kW", 모르면 `null`), 대수("8대"). */
+export function groupParts(group: ChargerGroup): {
+  kind: string;
+  output: string | null;
+  count: string;
+} {
+  return {
+    kind: group.speed === "fast" ? "급속" : group.speed === "slow" ? "완속" : "충전기",
+    output: group.outputKw === null ? null : `${kw(group.outputKw)}kW`,
+    count: `${group.count}대`,
+  };
 }
 
 /** 머리의 출력: "7kW", "50~200kW". 둘 다 모르면 `null`이다. */
