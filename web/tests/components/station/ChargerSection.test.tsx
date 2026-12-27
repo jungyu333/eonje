@@ -37,6 +37,17 @@ test("the heading has the number of chargers and each kind has one line", () => 
   ]);
 });
 
+test("the icons of the lines are not read aloud", () => {
+  // GIVEN two kinds of chargers, some of them broken
+  // WHEN the section is drawn
+  const container = renderSection({ abnormal_count: 2 });
+
+  // THEN each of the three lines has one, next to words that say the same
+  const icons = Array.from(container.querySelectorAll("svg"));
+  expect(icons).toHaveLength(3);
+  expect(icons.every((icon) => icon.getAttribute("aria-hidden") === "true")).toBe(true);
+});
+
 test("without a broken charger nothing is said about faults", () => {
   // GIVEN chargers that all work
   // WHEN the section is drawn

@@ -80,9 +80,11 @@ test.each([
 ])("a restriction that says %j is in a box with a bold title", (detail, title, whole) => {
   // GIVEN a station not everyone may use
   // WHEN the head is drawn
-  renderHead({ restricted: true, restriction_detail: detail });
+  const container = renderHead({ restricted: true, restriction_detail: detail });
 
-  // THEN the title is bold and the text of the operator follows it
+  // THEN the title is bold, the text of the operator follows it, and the lock is only to be seen
+  expect(container.querySelectorAll("svg")).toHaveLength(1);
+  expect(container.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
   const bold = screen.getByText(title);
   expect(bold).toHaveClass("font-bold");
   expect(bold.parentElement!.textContent!.trim()).toBe(whole);
@@ -94,6 +96,7 @@ test.each([false, null])("a station whose restricted is %s has no box", (restric
   const container = renderHead({ restricted, restriction_detail: "거주자외 출입제한" });
 
   // THEN nobody is sent away
+  expect(container.querySelector("svg")).toBeNull();
   expect(container).not.toHaveTextContent("거주자");
   expect(container).not.toHaveTextContent("이용 제한");
 });

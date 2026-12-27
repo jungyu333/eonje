@@ -34,6 +34,12 @@ function button(): HTMLElement {
   return screen.getByRole("button");
 }
 
+function icon(): Element {
+  const found = button().querySelector("svg");
+  if (found === null) throw new Error("the button has no icon");
+  return found;
+}
+
 function wait(ms: number): void {
   act(() => {
     vi.advanceTimersByTime(ms);
@@ -46,42 +52,47 @@ describe("at rest", () => {
     // WHEN the button is drawn
     drawButton();
 
-    // THEN it can be pressed
+    // THEN it can be pressed, and is an icon with a name: the main color is left to another button
     expect(button()).toHaveAttribute("type", "submit");
-    expect(button()).toHaveTextContent(/^찾기$/);
+    expect(button()).toHaveAccessibleName("찾기");
+    expect(button()).toHaveTextContent(/^$/);
+    expect(icon()).toHaveAttribute("aria-hidden", "true");
+    expect(icon()).not.toHaveClass("opacity-pending");
+    expect(button()).not.toHaveClass("bg-action");
     expect(button()).not.toHaveAttribute("aria-disabled");
     expect(button()).not.toHaveAttribute("data-pending");
   });
 
   test.each([
-    ["compact", true, "min-h-6", "min-h-touch"],
-    ["not compact", false, "min-h-touch", "min-h-6"],
-  ])("a button that is %s has the height %s", (_case, compact, height, other) => {
+    ["compact", true, "size-6", "size-touch"],
+    ["not compact", false, "size-touch", "size-6"],
+  ])("a button that is %s has the size of its place", (_case, compact, size, other) => {
     // GIVEN the place the button is for
     // WHEN it is drawn
     render(<SubmitButton compact={compact} />);
 
-    // THEN it has the height of that place only
-    expect(button()).toHaveClass(height);
+    // THEN it has that size only
+    expect(button()).toHaveClass(size);
     expect(button()).not.toHaveClass(other);
   });
 });
 
 describe("while the form waits", () => {
-  test("the list is told at once, and the word stays", () => {
+  test("the list is told at once, and the name stays", () => {
     // GIVEN a button at rest
     const setPending = drawButton();
 
     // WHEN the form is sent
     setPending(true);
 
-    // THEN the attributes do not wait for the timer, the word does
+    // THEN the attributes do not wait for the timer, the name and the icon do
     expect(button()).toHaveAttribute("data-pending", "list");
     expect(button()).toHaveAttribute("aria-disabled", "true");
-    expect(button()).toHaveTextContent(/^찾기$/);
+    expect(button()).toHaveAccessibleName("찾기");
+    expect(icon()).not.toHaveClass("opacity-pending");
   });
 
-  test("the word changes after 300 ms and not before", () => {
+  test("the name changes and the icon is dimmed after 300 ms and not before", () => {
     // GIVEN a form that was just sent
     const setPending = drawButton();
     setPending(true);
@@ -90,16 +101,18 @@ describe("while the form waits", () => {
     wait(299);
 
     // THEN nothing has changed yet
-    expect(button()).toHaveTextContent(/^찾기$/);
+    expect(button()).toHaveAccessibleName("찾기");
+    expect(icon()).not.toHaveClass("opacity-pending");
 
     // WHEN it passes
     wait(1);
 
-    // THEN the button says that it is searching
-    expect(button()).toHaveTextContent(/^찾는 중$/);
+    // THEN the button says that it is searching, to the ear and to the eye
+    expect(button()).toHaveAccessibleName("찾는 중");
+    expect(icon()).toHaveClass("opacity-pending");
   });
 
-  test("an answer within 300 ms never changes the word", () => {
+  test("an answer within 300 ms never changes the name", () => {
     // GIVEN a form that was just sent
     const setPending = drawButton();
     setPending(true);
@@ -107,11 +120,12 @@ describe("while the form waits", () => {
 
     // WHEN the answer comes, and the time goes on
     setPending(false);
-    expect(button()).toHaveTextContent(/^찾기$/);
+    expect(button()).toHaveAccessibleName("찾기");
     wait(1000);
 
     // THEN the timer of that search did not fire later
-    expect(button()).toHaveTextContent(/^찾기$/);
+    expect(button()).toHaveAccessibleName("찾기");
+    expect(icon()).not.toHaveClass("opacity-pending");
   });
 
   test("the end of a long wait puts everything back", () => {
@@ -119,13 +133,14 @@ describe("while the form waits", () => {
     const setPending = drawButton();
     setPending(true);
     wait(300);
-    expect(button()).toHaveTextContent(/^찾는 중$/);
+    expect(button()).toHaveAccessibleName("찾는 중");
 
     // WHEN the answer comes
     setPending(false);
 
     // THEN the button is as it was at first
-    expect(button()).toHaveTextContent(/^찾기$/);
+    expect(button()).toHaveAccessibleName("찾기");
+    expect(icon()).not.toHaveClass("opacity-pending");
     expect(button()).not.toHaveAttribute("aria-disabled");
     expect(button()).not.toHaveAttribute("data-pending");
   });
@@ -142,13 +157,13 @@ describe("while the form waits", () => {
 
     // WHEN the next one has waited a little less than the limit
     setPending(true);
-    expect(button()).toHaveTextContent(/^찾기$/);
+    expect(button()).toHaveAccessibleName("찾기");
     wait(299);
 
     // THEN the time of the first one is not counted
-    expect(button()).toHaveTextContent(/^찾기$/);
+    expect(button()).toHaveAccessibleName("찾기");
     wait(1);
-    expect(button()).toHaveTextContent(/^찾는 중$/);
+    expect(button()).toHaveAccessibleName("찾는 중");
   });
 });
 

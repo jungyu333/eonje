@@ -158,7 +158,7 @@ describe("infoRows", () => {
       ["주소", "서울 강남구 학동로 426 지하 2층"],
       ["위치", "B2 기둥 12번"],
       ["이용시간", "주중 08:00~19:00, 주말 09:00~18:00"],
-      ["주차", "무료"],
+      ["주차", "주차 무료"],
       ["시설", "공공시설"],
       ["운영", "환경부 1661-9408"],
     ]);
@@ -177,7 +177,7 @@ describe("infoRows", () => {
       { operator: { id: null, name: null, phone: "1661-9408" } },
       ["운영", "1661-9408"],
     ],
-    ["paid parking", { free_parking: false }, ["주차", "유료"]],
+    ["paid parking", { free_parking: false }, ["주차", "주차 유료"]],
   ])("%s is the only row, without a gap", (_case, fields, row) => {
     // GIVEN a station about which only that is known
     // WHEN the rows are made

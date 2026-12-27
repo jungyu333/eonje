@@ -57,7 +57,8 @@ export function infoRows(detail: Detail): [string, string][] {
     ["주소", address],
     ["위치", detail.location?.trim() ?? ""],
     ["이용시간", detail.opening_hours?.trim() ?? ""],
-    ["주차", detail.free_parking === null ? "" : detail.free_parking ? "무료" : "유료"],
+    // 이름이 화면에 보이지 않으므로(아이콘이 대신한다) 값만으로 읽혀야 한다: "무료"가 아니라 "주차 무료"
+    ["주차", detail.free_parking === null ? "" : detail.free_parking ? "주차 무료" : "주차 유료"],
     ["시설", detail.facility.label?.trim() ?? ""],
     ["운영", operator],
   ];

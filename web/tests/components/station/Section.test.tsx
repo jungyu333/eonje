@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 
 import { Section } from "@/components/station/Section";
 
-test("a section with a title has it as a second-level heading above its content", () => {
+test("the title of a section is a heading that is heard and not seen", () => {
   // GIVEN a title and something to show
   // WHEN the section is drawn
   render(
@@ -13,8 +13,9 @@ test("a section with a title has it as a second-level heading above its content"
     </Section>,
   );
 
-  // THEN the heading comes first
+  // THEN a screen reader can jump to it, and it does not compete with the conclusion
   const heading = screen.getByRole("heading", { level: 2, name: "기본 정보" });
+  expect(heading).toHaveClass("sr-only");
   expect(heading.nextElementSibling).toBe(screen.getByText("내용"));
 });
 

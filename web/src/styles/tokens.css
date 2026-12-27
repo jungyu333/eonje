@@ -97,6 +97,8 @@
   --focus-ring-offset: 2px;
   --size-touch: 44px;
   --size-icon: 22px;
+  /* 글 옆에 놓는 작은 아이콘 (기본 정보, 충전기의 줄, 경고) */
+  --size-icon-sm: 16px;
   --duration-fast: 120ms;
   --duration-normal: 200ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);

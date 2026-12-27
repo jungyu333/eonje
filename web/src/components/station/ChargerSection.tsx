@@ -1,4 +1,7 @@
+import { TriangleAlert, Zap } from "lucide-react";
+
 import type { components } from "@/api/schema";
+import { ICON_SLOT, ICON_SMALL } from "@/components/ui/icon";
 import { chargerGroups, groupLabel } from "@/station/chargers";
 
 import { Section } from "./Section";
@@ -19,16 +22,27 @@ export function ChargerSection({ detail }: { detail: Detail }) {
     <Section title={`충전기 ${total}대`}>
       <ul>
         {chargerGroups(detail.chargers).map((group) => (
-          <li key={`${group.speed}-${group.outputKw}`} className="border-b py-3 last:border-b-0">
-            {groupLabel(group)}
+          <li
+            key={`${group.speed}-${group.outputKw}`}
+            className="flex items-start gap-3 border-b py-3 last:border-b-0"
+          >
+            <span className={`${ICON_SLOT} text-tertiary`}>
+              <Zap aria-hidden className={ICON_SMALL} />
+            </span>
+            <span>{groupLabel(group)}</span>
           </li>
         ))}
       </ul>
       {detail.abnormal_count > 0 && (
-        <p className="mt-3 bg-danger px-4 py-3 font-bold">
-          {detail.abnormal_count >= total
-            ? "모두 고장이에요"
-            : `${detail.abnormal_count}대는 고장이에요`}
+        <p className="mt-3 flex items-start gap-3 bg-danger px-4 py-3 font-bold">
+          <span className={ICON_SLOT}>
+            <TriangleAlert aria-hidden className={ICON_SMALL} />
+          </span>
+          <span>
+            {detail.abnormal_count >= total
+              ? "모두 고장이에요"
+              : `${detail.abnormal_count}대는 고장이에요`}
+          </span>
         </p>
       )}
     </Section>
