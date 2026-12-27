@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { PendingMark } from "@/components/ui/PendingMark";
+import { SEGMENT, SEGMENT_ITEM } from "@/components/ui/segment";
 import { type Speed, SPEED_NAME, SPEEDS, stationHref } from "@/station/pattern";
 
 /**
@@ -12,7 +13,7 @@ import { type Speed, SPEED_NAME, SPEEDS, stationHref } from "@/station/pattern";
  */
 export function SpeedSwitch({ id, speed }: { id: string; speed: Speed }) {
   return (
-    <nav aria-label="충전기 종류" className="inline-flex rounded-pill border border-strong p-1">
+    <nav aria-label="충전기 종류" className={SEGMENT}>
       {SPEEDS.map((option) => (
         <Link
           key={option}
@@ -20,7 +21,7 @@ export function SpeedSwitch({ id, speed }: { id: string; speed: Speed }) {
           replace
           scroll={false}
           aria-current={option === speed ? "true" : undefined}
-          className="inline-flex min-h-touch items-center rounded-pill px-4 text-caption font-bold transition-colors duration-fast ease-out hover:bg-subtle aria-[current=true]:bg-inverse aria-[current=true]:text-inverse"
+          className={SEGMENT_ITEM}
         >
           {SPEED_NAME[option]}
           <PendingMark scope="list" />
