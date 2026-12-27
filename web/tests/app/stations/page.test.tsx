@@ -25,6 +25,9 @@ vi.mock("next/navigation", () => ({
 /** The name of the heatmap. The folded sentences below it are a group too, without a name. */
 const PICTURE = /^요일과 시간의 그림/;
 
+/** The line the license of the data asks for. */
+const SOURCE = "자료: 한국환경공단 전기자동차 충전소 정보";
+
 /** The addresses the page asked the backend for. */
 let called: URL[];
 
@@ -415,21 +418,21 @@ describe("the pattern section", () => {
     expect(within(section).getByText("11월 30일 ~ 12월 27일")).toBeInTheDocument();
   });
 
-  test("the source of the data is told once the info button is pressed", async () => {
-    // GIVEN a station with a pattern
-    const source = "자료: 한국환경공단 전기자동차 충전소 정보";
+  test("the info button tells about the picture, and the source once more", async () => {
+    // GIVEN a station with a pattern, whose page ends with the source
     serveStation();
     render(await stationPage());
-    expect(screen.queryByText(source)).not.toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    expect(screen.getAllByText(SOURCE)).toHaveLength(1);
 
     // WHEN the button in the legend is pressed
     fireEvent.click(screen.getByRole("button", { name: "이 그림에 대해" }));
 
-    // THEN it is there, with the weeks of the aggregate
-    expect(screen.getByText(source)).toBeInTheDocument();
-    expect(screen.getByRole("note")).toHaveTextContent(
-      `지난 ${occupancyWith(3600).period.weeks}주 동안`,
-    );
+    // THEN the note has both, with the weeks of the aggregate
+    const note = screen.getByRole("note");
+    expect(within(note).getByText(SOURCE)).toBeInTheDocument();
+    expect(note).toHaveTextContent(`지난 ${occupancyWith(3600).period.weeks}주 동안`);
+    expect(screen.getAllByText(SOURCE)).toHaveLength(2);
   });
 
   test("the stay is a sentence with a full stop", async () => {
@@ -481,6 +484,50 @@ describe("the way on", () => {
 
     // THEN it does not lead to a list of everything
     expect(screen.queryByRole("link", { name: /이 동네/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("the source of the data", () => {
+  test.each<[string, Partial<Detail>, boolean]>([
+    ["a station with a pattern", {}, true],
+    ["a station without an aggregate", { occupancy: null, days: null }, false],
+    ["a dead station", { out_of_service: true }, false],
+  ])("%s has it once", async (_case, fields, picture) => {
+    // GIVEN a station, with a picture and its info button or without
+    serveStation(fields);
+
+    // WHEN the page is opened
+    render(await stationPage());
+
+    // THEN the line does not depend on the picture
+    expect(screen.queryAllByRole("button", { name: "이 그림에 대해" })).toHaveLength(
+      picture ? 1 : 0,
+    );
+    expect(screen.getAllByText(SOURCE)).toHaveLength(1);
+  });
+
+  test.each<[string, string | null]>([
+    ["with the link to its area", "11680"],
+    ["without that link", null],
+  ])("%s it is the last thing on the page", async (_case, sigungu_code) => {
+    // GIVEN a station with basic info
+    serveStation({ address: "학동로 426", opening_hours: "24시간", sigungu_code });
+
+    // WHEN the page is opened
+    render(await stationPage());
+
+    // THEN it follows everything else
+    const line = screen.getByText(SOURCE);
+    const before = [
+      screen.getByRole("heading", { level: 2, name: "기본 정보" }),
+      screen.getByText("24시간"),
+      ...screen.queryAllByRole("link", { name: "이 동네의 다른 충전소" }),
+    ];
+    expect(before).toHaveLength(sigungu_code === null ? 2 : 3);
+    for (const element of before) {
+      expect(element.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(screen.getByRole("article").lastElementChild).toBe(line);
   });
 });
 

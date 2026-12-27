@@ -33,6 +33,7 @@ import {
   readSpeed,
   stayText,
 } from "@/station/pattern";
+import { SOURCE_TEXT } from "@/station/source";
 
 // Next가 만들어 주는 `PageProps`를 쓰지 않는다 (CLAUDE.md): 빌드 전의 타입 검사에는 없다
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<SearchParams> };
@@ -138,6 +139,8 @@ export default async function StationPage({ params, searchParams }: Props) {
           </Link>
         </Section>
       )}
+      {/* 히트맵이 없는 충전소에서도 보인다: ⓘ 안의 출처는 히트맵과 함께만 나온다 */}
+      <p className="mt-6 text-micro text-tertiary">{SOURCE_TEXT}</p>
     </article>
   );
 }

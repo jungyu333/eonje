@@ -18,6 +18,8 @@ test("the screen of a missing station says so and leads to the find screen", () 
   // THEN it speaks of a station, not of a screen, and has a way out
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("이 충전소를 찾을 수 없어요");
   expect(screen.getByRole("link", { name: "충전소 찾기" })).toHaveAttribute("href", "/");
+  // No data is shown here, so no source either
+  expect(screen.queryByText(/^자료:/)).not.toBeInTheDocument();
 });
 
 test("a missing station is taken out of the recent ones", () => {

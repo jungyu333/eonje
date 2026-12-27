@@ -3,6 +3,8 @@
 import { Info } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { SOURCE_TEXT } from "@/station/source";
+
 /**
  * 히트맵의 ⓘ와 설명 상자 (web-design.md 4장 "막힌 곳과 나가는 길"). 누르면 이 그림이 무엇인지와
  * 자료의 출처가 열린다 (NFR-30). 바깥을 누르거나 Esc를 누르면 닫히고, Esc로 닫으면 초점이 단추로 돌아온다.
@@ -59,9 +61,7 @@ export function ChartInfo({ weeks }: { weeks: number }) {
           className="absolute top-full right-0 z-popover mt-2 block w-popover max-w-[calc(100vw-var(--space-6))] border border-strong bg-base px-4 py-3 text-caption text-primary"
         >
           지난 {weeks}주 동안 이 충전소가 요일과 시간마다 얼마나 붐볐는지 보여 드려요.
-          <span className="mt-1 block text-tertiary">
-            자료: 한국환경공단 전기자동차 충전소 정보
-          </span>
+          <span className="mt-1 block text-tertiary">{SOURCE_TEXT}</span>
         </span>
       )}
     </span>
