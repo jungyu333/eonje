@@ -28,6 +28,17 @@ export const TEXT_BUTTON =
   "inline-flex min-h-touch cursor-pointer items-center gap-1 text-caption font-bold text-secondary transition-colors duration-fast ease-out hover:text-primary";
 
 /**
+ * 막힌 화면의 나가는 길 (web-design.md 7장 "막힌 화면"). 알약이 아니라 글자다: 링크의 색이고 밑줄이
+ * 없으며 올려 두면 밑줄이 생긴다. 누르는 자리는 44px이다. <button>과 링크가 함께 쓴다.
+ */
+export const BLOCKED_ACTION =
+  "inline-flex min-h-touch cursor-pointer items-center gap-1 px-2 text-caption font-bold text-main underline-offset-4 hover:underline";
+
+/** 그 둘째 길: 흐린 색이다 (오류의 "충전소 찾기"). 다시 불러도 안 될 때 나갈 곳이다. */
+export const BLOCKED_ACTION_QUIET =
+  "inline-flex min-h-touch cursor-pointer items-center gap-1 px-2 text-caption font-bold text-secondary transition-colors duration-fast ease-out hover:text-primary";
+
+/**
  * 알약: 필터 (web-design.md 7장 "필터"). 고른 것은 뒤집힌 바탕(밝은 화면에서 먹색)이다.
  * 메인 색을 쓰지 않는다: 필터는 여럿을 고르는데 으뜸 단추와 띠의 색까지 같으면 화면이 온통 파랗다.
  * 고른 것은 `aria-current`(링크)나 `aria-expanded`가 아니라 `data-on`으로 표시한다: 링크와 단추가 함께 쓴다.

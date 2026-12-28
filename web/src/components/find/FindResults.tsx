@@ -59,7 +59,6 @@ function Body({ conditions, list }: { conditions: Conditions; list: StationList 
     return (
       <div className="mt-6">
         <StateMessage
-          as="h2"
           title={
             conditions.q === undefined
               ? "조건에 맞는 충전소가 없어요"
@@ -81,7 +80,6 @@ function Body({ conditions, list }: { conditions: Conditions; list: StationList 
     return (
       <div className="mt-6">
         <StateMessage
-          as="h2"
           title="마지막 페이지를 지났어요"
           description={`찾은 충전소는 ${count}곳이에요.`}
         >

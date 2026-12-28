@@ -13,11 +13,14 @@ afterEach(() => {
 test("the screen of a missing station says so and leads to the find screen", () => {
   // GIVEN an ID the API does not know
   // WHEN its screen is drawn
-  render(<StationNotFound />);
+  const { container } = render(<StationNotFound />);
 
-  // THEN it speaks of a station, not of a screen, and has a way out
+  // THEN it speaks of a station, not of a screen, and the find screen is the only way out
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("이 충전소를 찾을 수 없어요");
-  expect(screen.getByRole("link", { name: "충전소 찾기" })).toHaveAttribute("href", "/");
+  expect(screen.getByText("없어졌거나 주소가 바뀌었을 수 있어요.")).toBeInTheDocument();
+  const link = screen.getByRole("link", { name: "충전소 찾기" });
+  expect(link).toHaveAttribute("href", "/");
+  expect(Array.from(container.querySelectorAll("a, button"))).toEqual([link]);
   // No data is shown here, so no source either
   expect(screen.queryByText(/^자료:/)).not.toBeInTheDocument();
 });

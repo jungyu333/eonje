@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 
 import { StateMessage } from "@/components/state/StateMessage";
 
-test("a state message draws its title as the main heading, its description and its children", () => {
+test("a state message draws its title, its description and its children", () => {
   // GIVEN a title, a description and a way out
   // WHEN the message is drawn
   render(
@@ -14,23 +14,24 @@ test("a state message draws its title as the main heading, its description and i
   );
 
   // THEN each one is on the screen in its own role
-  expect(screen.getByRole("heading", { level: 1, name: "Nothing here" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Nothing here" })).toBeInTheDocument();
   expect(screen.getByText("The address may have changed.")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Go somewhere" })).toHaveAttribute("href", "/somewhere");
 });
 
-test("a state message inside a screen draws its title as a second-level heading", () => {
+test("the title of a state message leaves the main heading to the screen it is in", () => {
   // GIVEN a screen that has a main heading of its own
-  // WHEN the message is drawn as h2
+  // WHEN the message is drawn in it
   render(
-    <StateMessage as="h2" title="Nothing here" description="The address may have changed.">
-      <a href="/somewhere">Go somewhere</a>
-    </StateMessage>,
+    <>
+      <h1>The screen</h1>
+      <StateMessage title="Nothing here" description="The address may have changed.">
+        <a href="/somewhere">Go somewhere</a>
+      </StateMessage>
+    </>,
   );
 
-  // THEN only the level of the title changes
-  expect(screen.getByRole("heading", { level: 2, name: "Nothing here" })).toBeInTheDocument();
-  expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
-  expect(screen.getByText("The address may have changed.")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Go somewhere" })).toHaveAttribute("href", "/somewhere");
+  // THEN the title is one level below it, and there is still a single main heading
+  expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/^Nothing here$/);
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^The screen$/);
 });

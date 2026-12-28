@@ -1,9 +1,12 @@
 "use client";
 
+import { CloudOff, RotateCw } from "lucide-react";
+import Link from "next/link";
 import { useEffect } from "react";
 
-import { StateMessage } from "@/components/state/StateMessage";
-import { PRIMARY_BUTTON } from "@/components/ui/button";
+import { BlockedScreen } from "@/components/state/BlockedScreen";
+import { BLOCKED_ACTION, BLOCKED_ACTION_QUIET } from "@/components/ui/button";
+import { ICON_SMALL } from "@/components/ui/icon";
 
 /**
  * 화면을 그리다 던져진 오류를 받는다 (서버가 답하지 못했다, 연결이 끊겼다).
@@ -17,11 +20,20 @@ export default function ErrorScreen({ error, retry }: { error: unknown; retry: (
   }, [error]);
 
   return (
-    <StateMessage title="불러오지 못했어요" description="잠시 뒤에 다시 해 보세요.">
+    <BlockedScreen
+      icon={CloudOff}
+      title="불러오지 못했어요"
+      description="잠시 뒤에 다시 해 보세요."
+    >
       {/* 이 화면의 내용을 서버에서 다시 받아 그린다 */}
-      <button type="button" onClick={() => retry()} className={PRIMARY_BUTTON}>
+      <button type="button" onClick={() => retry()} className={BLOCKED_ACTION}>
+        <RotateCw aria-hidden className={ICON_SMALL} />
         다시 불러오기
       </button>
-    </StateMessage>
+      {/* 다시 불러도 안 될 때 나갈 곳 */}
+      <Link href="/" className={BLOCKED_ACTION_QUIET}>
+        충전소 찾기
+      </Link>
+    </BlockedScreen>
   );
 }
