@@ -405,7 +405,7 @@ function row(r,tag){const v=r.today[NOW.hour];
 const rows=[...D.rows.slice(0,3),...D.three.rows.slice(0,2)];
 const list=`<div class="search"><input placeholder="예) 강남구청 또는 테헤란로 152" aria-label="충전소 이름이나 주소"><button class="btn primary" aria-label="찾기"><svg width="16" height="16" style="width:var(--size-icon);height:var(--size-icon);flex:none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></svg></button></div>
 <div class="pills"><button class="pill" aria-pressed="true">강남구 ✕</button><button class="pill">급속</button><button class="pill">완속</button><button class="pill">누구나 쓸 수 있는 곳만</button></div>
-<p class="sub">강남구 1,062곳. 띠는 오늘 하루예요.</p>${rows.map((r,i)=>row(r,i===1?"거주자 전용":"")).join("")}`;
+<p class="sub">강남구 1,062곳. 띠는 오늘 하루예요.</p>${rows.map((r,i)=>row(r,i===1?"이용 제한":"")).join("")}`;
 document.getElementById("listpc").innerHTML=list;
 document.getElementById("listph").innerHTML=list+`<div class="tabs"><div class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>찾기</div><div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8L3.5 9.7l5.9-.9z"/></svg>내 충전소</div></div>`;
 </script></body></html>
