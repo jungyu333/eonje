@@ -1498,7 +1498,7 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
   "facility": {"code": "H0", "label": "공동주택", "detail_code": "H003"},
   "operator": {"id": "ME", "name": "…", "phone": "…"},
   "opening_hours": "24시간 이용가능", "free_parking": true,
-  "restricted": false, "restriction_detail": null, "note": null,
+  "restricted": false, "restriction": null, "restriction_detail": null, "note": null,
   "charger_count": {"total": 6, "fast": 2, "slow": 4},
   "output_kw": {"min": 7, "max": 100},
   "chargers": [
@@ -1532,6 +1532,7 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 | `use_time` | `opening_hours` | 받은 글 그대로 |
 | `parking_free` | `free_parking` | `Y`/`N` → `true`/`false` |
 | `limit_yn`, `limit_detail` | `restricted`, `restriction_detail` | `Y`/`N` → `true`/`false` |
+| `limit_yn`, `limit_detail` | `restriction` | 제한된 곳(`restricted`가 `true`)이면 `{kind, text}`, 아니면 `null`. 운영기관의 글을 여섯 묶음으로 가른 우리 문장이다 (2026.12.28, `stations/restrictions.py`, web-design.md 7장 "이용 제한의 문장"). 화면은 이것을 쓰고 `restriction_detail`은 쓰지 않는다 |
 | `charger.charger_id` | `chargers[].id` | 충전소 안에서만 고유하다 |
 | `chger_type` | `connector.code`, `connector.label` | `label`은 아직 `null` (아래 "코드의 뜻") |
 | `output_kw`, `speed` | 그대로 | |
