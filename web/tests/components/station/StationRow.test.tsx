@@ -176,22 +176,131 @@ describe("chargers and address", () => {
 });
 
 describe("restriction", () => {
-  test("a restricted station is marked", () => {
-    // GIVEN a station not everyone may use
+  // The name of the station, and the two parts it is drawn in: the last letter goes with the lock
+  const NAMES = [
+    ["강남구청 주차장", "강남구청 주차", "장"],
+    [null, "이름 없는 충전", "소"],
+    ["가", "", "가"],
+    // The last letter is two code units: half of it would be drawn as a broken letter
+    ["주차장🔌", "주차장", "🔌"],
+    // Letters of several code points: a lightning bolt with the invisible mark that colours it, a
+    // syllable stored as its consonants and vowel, and three people joined into one family
+    ["충전\u26A1\uFE0F", "충전", "\u26A1\uFE0F"],
+    ["주차장".normalize("NFD"), "주차".normalize("NFD"), "장".normalize("NFD")],
+    [
+      "쉼터\u{1F468}\u200D\u{1F469}\u200D\u{1F467}",
+      "쉼터",
+      "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}",
+    ],
+  ] as const;
+
+  test.each(NAMES)(
+    "a restricted station named %s has a lock that stays with its last letter",
+    (name, before, last) => {
+      // GIVEN a station not everyone may use
+      // WHEN its row is drawn
+      render(<StationRow station={stationWith({ name, restricted: true })} nowHour={14} />);
+
+      // THEN the lock ends the name, in one piece with the last letter that no line break can split
+      const lock = screen.getByRole("img", { name: "이용 제한" });
+      const piece = lock.parentElement!;
+      expect(piece).toHaveClass("whitespace-nowrap");
+      expect(piece.lastChild).toBe(lock);
+      expect(piece.textContent).toBe(`${last}\u00A0`);
+      const paragraph = lock.closest("p")!;
+      expect(paragraph.lastChild).toBe(piece);
+      expect(
+        Array.from(paragraph.childNodes)
+          .slice(0, -1)
+          .map((part) => part.textContent)
+          .join(""),
+      ).toBe(before);
+    },
+  );
+
+  test.each(NAMES)(
+    "the name %s of a restricted station still reads whole",
+    (name, before, last) => {
+      // GIVEN a restricted station, whose name is drawn in two parts
+      const station = stationWith({ name, restricted: true });
+
+      // WHEN its row is drawn
+      render(<StationRow station={station} nowHour={14} />);
+
+      // THEN no letter is lost or doubled, and one space keeps the name and the lock apart
+      const paragraph = screen.getByRole("img", { name: "이용 제한" }).closest("p")!;
+      expect(paragraph.textContent).toBe(`${before}${last}\u00A0`);
+    },
+  );
+
+  test("the lock tells what it means when the pointer rests on it", () => {
+    // GIVEN a restricted station
     // WHEN its row is drawn
     render(<StationRow station={stationWith({ restricted: true })} nowHour={14} />);
 
-    // THEN the mark is shown
-    expect(screen.getByText("이용 제한")).toBeInTheDocument();
+    // THEN the hover text is the same as the label
+    expect(screen.getByRole("img", { name: "이용 제한" })).toHaveAttribute("title", "이용 제한");
   });
+
+  test("the restriction is a drawing and not words on the screen", () => {
+    // GIVEN a restricted station
+    // WHEN its row is drawn
+    const { container } = render(
+      <StationRow station={stationWith({ restricted: true })} nowHour={14} />,
+    );
+
+    // THEN no text says it, and the drawing itself is not read next to its label
+    expect(container).not.toHaveTextContent("이용 제한");
+    const drawings = screen.getByRole("img", { name: "이용 제한" }).querySelectorAll("svg");
+    expect(drawings).toHaveLength(1);
+    expect(drawings[0]).toHaveAttribute("aria-hidden", "true");
+  });
+
+  test("the row of a restricted station is still one link, read with its name and restriction", () => {
+    // GIVEN a restricted station
+    // WHEN its row is drawn
+    render(<StationRow station={stationWith({ restricted: true })} nowHour={14} />);
+
+    // THEN the only link goes to the detail page and its name holds both
+    const link = screen.getByRole("link");
+    expect(link).toHaveAttribute("href", "/stations/ME000001");
+    expect(link).toHaveAccessibleName(expect.stringContaining("강남구청 주차장"));
+    expect(link).toHaveAccessibleName(expect.stringContaining("이용 제한"));
+  });
+
+  test("the restriction is read as a word of its own after the name", () => {
+    // GIVEN a restricted station
+    // WHEN its row is drawn
+    render(<StationRow station={stationWith({ restricted: true })} nowHour={14} />);
+
+    // THEN something separates the two in the name of the link
+    expect(screen.getByRole("link")).toHaveAccessibleName(
+      expect.stringMatching(/강남구청 주차장\s+이용 제한/),
+    );
+  });
+
+  test.each([false, null])(
+    "the name of a station whose restricted is %s is one text with nothing after it",
+    (restricted) => {
+      // GIVEN a station without a lock
+      // WHEN its row is drawn
+      render(<StationRow station={stationWith({ restricted })} nowHour={14} />);
+
+      // THEN it is not split, and the space of the lock is not left behind
+      const paragraph = screen.getByText("강남구청 주차장");
+      expect(paragraph.textContent).toBe("강남구청 주차장");
+      expect(paragraph.childElementCount).toBe(0);
+    },
+  );
 
   test.each([false, null])("a station whose restricted is %s is not marked", (restricted) => {
     // GIVEN a station open to everyone, or one we know nothing about
     // WHEN its row is drawn
     const { container } = render(<StationRow station={stationWith({ restricted })} nowHour={14} />);
 
-    // THEN no restriction is claimed
-    expect(container).not.toHaveTextContent("이용 제한");
+    // THEN no restriction is claimed: no lock, and the words are in no text, label or title
+    expect(screen.queryByRole("img", { name: "이용 제한" })).not.toBeInTheDocument();
+    expect(container.innerHTML).not.toContain("이용 제한");
   });
 });
 

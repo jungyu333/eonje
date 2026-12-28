@@ -92,6 +92,9 @@ nav.toc{display:flex;gap:var(--space-4);flex-wrap:wrap;font-size:var(--text-capt
 /* 목록의 줄 */
 .row{padding:var(--space-4) 0;border-bottom:var(--border-width) solid var(--color-border)}
 .row .word{font-size:var(--text-caption);color:var(--color-text-secondary);margin:0} .row .addr{font-size:var(--text-caption);color:var(--color-text-tertiary);margin:0 0 var(--space-2)}
+/* 이용 제한: 이름 뒤의 흐린 자물쇠. 처음에는 .tag였다 (상자가 이름 옆에서 처져 보였다) */
+.lock{display:inline-flex;height:1lh;align-items:center;vertical-align:top;margin-left:var(--space-1);color:var(--color-text-tertiary)}
+.lock svg{width:var(--size-icon-sm);height:var(--size-icon-sm)}
 .tag{font-size:var(--text-micro);font-weight:var(--font-weight-bold);border:var(--border-width) solid var(--color-border-strong);padding:1px 6px;margin-left:6px;vertical-align:2px}
 
 /* 누르는 것 */
@@ -215,6 +218,10 @@ dl.info{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:var(--sp
   <p class="name" style="margin-top:24px">동네로 찾기</p>
   <div style="max-width:420px;display:flex;align-items:center;gap:var(--space-3);padding:var(--space-3) var(--space-4);background:var(--color-bg-subtle);border-radius:var(--radius-box)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;color:var(--color-text-secondary)"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"></path><circle cx="12" cy="10" r="3"></circle></svg><span><b style="font-weight:var(--font-weight-bold)">동네로 찾기</b><br><span class="sub">구를 고르면 그 동네의 충전소가 나와요</span></span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;margin-left:auto;color:var(--color-text-tertiary)"><path d="m6 9 6 6 6-6"></path></svg></div>
   <p class="sub" style="margin-top:8px">첫 화면의 검색창 아래. 누르면 지역의 목록이 아래에 펼쳐진다.</p>
+  <p class="name" style="margin-top:24px">상세의 이름</p>
+  <p style="font-size:var(--text-title);font-weight:var(--font-weight-bold);line-height:var(--leading-tight);margin:0">강남 타이거318 스케일타워</p>
+  <p class="sub" style="margin:4px 0 0">서울특별시 강남구 강남대로 350</p>
+  <p class="sub" style="margin-top:8px">넓은 화면 21px, 좁은 화면 17px의 굵은 글자. 맨 윗줄(뒤로, 길찾기, 공유)과 12px 떨어진다. 처음에는 어디서나 17px이었다.</p>
   <p class="name" style="margin-top:24px">상세의 출처</p>
   <p style="font-size:var(--text-micro);color:var(--color-text-tertiary)">자료: 한국환경공단 전기자동차 충전소 정보</p>
   <p class="sub" style="margin-top:8px">상세의 맨 아래에 늘 한 줄. 히트맵 옆 ⓘ 안에도 있다.</p>
@@ -235,8 +242,11 @@ dl.info{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:var(--sp
 
 <h3>충전기, 고장, 상태</h3>
 <div class="cols"><div>
-  <div style="max-width:420px"><div class="cline"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z"></path></svg><b>급속</b><span>50kW</span><span class="n">1대</span></div><div class="cline"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M12 22v-5"></path><path d="M9 8V2"></path><path d="M15 8V2"></path><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"></path></svg><b>완속</b><span>7kW</span><span class="n">8대</span></div><div class="fault">1대는 고장이에요</div></div>
+  <div style="max-width:420px"><div class="cline"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z"></path></svg><b>급속</b><span>50kW</span><span class="n">1대</span></div><div class="cline"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M12 22v-5"></path><path d="M9 8V2"></path><path d="M15 8V2"></path><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"></path></svg><b>완속</b><span>7kW</span><span class="n">8대</span></div><div class="fault" style="display:flex;gap:var(--space-3);align-items:flex-start"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;height:1lh"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>1대는 고장이에요</span></div></div>
   <p class="sub" style="margin-top:12px">살구(<code>danger-bg</code>)는 고장에만 쓴다.</p>
+  <p class="name" style="margin-top:24px">죽은 충전소의 결론</p>
+  <div style="max-width:420px"><p class="fault" style="display:flex;gap:var(--space-3);align-items:flex-start;margin:0"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;height:1lh"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>지금은 충전기가 모두 고장 상태예요</span></p></div>
+  <p class="sub" style="margin-top:8px">결론 자리에 한 번만 말한다. 충전기 구역에는 고장의 줄이 없다.</p>
   <p class="name" style="margin-top:24px">불러오는 중</p>
   <div style="max-width:420px"><div class="skel" style="width:60%;height:28px"></div><div class="skel" style="width:85%"></div><div class="skel" style="height:120px"></div></div>
   <p class="name" style="margin-top:24px">기록이 없는 충전소</p>
@@ -379,9 +389,11 @@ const cell=(v,mk,now)=>`<i class="${v==null?"thin":"l"+level(v)}${now?" now":""}
 function heat(d){const m=marks(d);let h='<div class="hm"><span></span>'+Array.from({length:24},(_,i)=>`<span class="hh">${i%6===0?i+"시":""}</span>`).join("");
   for(let w=0;w<7;w++){h+=`<span class="${w===today?"today":""}">${DOW[w]}</span>`;for(let k=0;k<24;k++)h+=cell(d.cells[w*24+k],inSpan(m[w],k),w===today&&k===NOW.hour)}
   return h+`</div><div class="legend"><span>한가함</span>${[0,1,2,3,4].map(i=>`<i class="l${i}"></i>`).join("")}<span>붐빔</span><i class="thin" style="margin-left:8px"></i><span>자료 부족</span><span style="margin-left:auto">11월 22일 ~ 12월 19일</span></div>`}
+// 죽은 충전소의 결론은 살구 바탕의 경고 줄이다 (2026.12.28)
+const WARN='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;height:1lh"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>';
 function head(d){const c=conclusion(d);const bad=c[0][0].indexOf("고장")>=0;
   const kinds=[d.count.fast?`급속 ${d.count.fast}대`:"",d.count.slow?`완속 ${d.count.slow}대`:""].filter(Boolean).join(", ");
-  return `<p class="name">${d.name}</p><p class="facts">${kinds}${d.hours?", "+d.hours:""}${d.free_parking?", 주차 무료":""}</p>`+[c.length===2&&today>=5?c[1]:c[0]].map(x=>`<p class="concl" style="margin-bottom:var(--space-4)"><span>${x[0]}</span></p>`).join("")+(d.cells&&!bad?`<p class="name" style="margin:16px 0 8px;font-size:var(--text-heading);font-weight:var(--font-weight-heavy)">요일과 시간</p>${heat(d)}`:"")}
+  return `<p class="name">${d.name}</p><p class="facts">${kinds}${d.hours?", "+d.hours:""}${d.free_parking?", 주차 무료":""}</p>`+[c.length===2&&today>=5?c[1]:c[0]].map(x=>bad?`<p class="fault" style="display:flex;gap:var(--space-3);align-items:flex-start;margin:0 0 var(--space-4)">${WARN}<span>${x[0]}</span></p>`:`<p class="concl" style="margin-bottom:var(--space-4)"><span>${x[0]}</span></p>`).join("")+(d.cells&&!bad?`<p class="name" style="margin:16px 0 8px;font-size:var(--text-heading);font-weight:var(--font-weight-heavy)">요일과 시간</p>${heat(d)}`:"")}
 const PICK={typical_p90:"밤에 붐비는 오피스텔",most_chargers:"100대 아파트",typical_p50:"공영주차장",mixed:"업무 건물",busiest:"버스 차고지",typical_p10:"늘 비어 있는 곳",single_charger:"한 대뿐",thin_cells:"자료가 모자란 칸",emptiest:"모두 고장"};
 let cur=location.hash==="#quiet"?"most_chargers":"typical_p90";
 function draw(){const d=D.details[cur];document.getElementById("pc").innerHTML=head(d);document.getElementById("ph").innerHTML=head(d);
@@ -389,7 +401,7 @@ function draw(){const d=D.details[cur];document.getElementById("pc").innerHTML=h
 document.getElementById("pick").addEventListener("click",e=>{const b=e.target.closest("button");if(b){cur=b.dataset.k;draw()}});
 draw();
 function row(r,tag){const v=r.today[NOW.hour];
-  return `<div class="row"><p class="name">${r.name}${tag?`<span class="tag">${tag}</span>`:""}</p><p class="word">${freeText(v,r.count.total).replace("보통 ","지금 시간에는 보통 ")}</p><p class="addr">${r.count.fast?"급속 "+r.count.fast+"대 ":""}${r.count.slow?"완속 "+r.count.slow+"대":""}, ${r.address}</p><div class="strip">${r.today.map((x,h)=>cell(x,false,h===NOW.hour)).join("")}</div><div class="ticks">${Array.from({length:24},(_,h)=>`<span>${h%6===0?h+"시":""}</span>`).join("")}</div></div>`}
+  return `<div class="row"><p class="name">${r.name}${tag?`<span class="lock" role="img" aria-label="${tag}" title="${tag}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>`:""}</p><p class="word">${freeText(v,r.count.total).replace("보통 ","지금 시간에는 보통 ")}</p><p class="addr">${r.count.fast?"급속 "+r.count.fast+"대 ":""}${r.count.slow?"완속 "+r.count.slow+"대":""}, ${r.address}</p><div class="strip">${r.today.map((x,h)=>cell(x,false,h===NOW.hour)).join("")}</div><div class="ticks">${Array.from({length:24},(_,h)=>`<span>${h%6===0?h+"시":""}</span>`).join("")}</div></div>`}
 const rows=[...D.rows.slice(0,3),...D.three.rows.slice(0,2)];
 const list=`<div class="search"><input placeholder="예) 강남구청 또는 테헤란로 152" aria-label="충전소 이름이나 주소"><button class="btn primary" aria-label="찾기"><svg width="16" height="16" style="width:var(--size-icon);height:var(--size-icon);flex:none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></svg></button></div>
 <div class="pills"><button class="pill" aria-pressed="true">강남구 ✕</button><button class="pill">급속</button><button class="pill">완속</button><button class="pill">누구나 쓸 수 있는 곳만</button></div>
