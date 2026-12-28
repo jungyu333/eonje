@@ -176,22 +176,94 @@ describe("chargers and address", () => {
 });
 
 describe("restriction", () => {
-  test("a restricted station is marked", () => {
+  test.each([
+    ["강남구청 주차장", "강남구청 주차장"],
+    [null, "이름 없는 충전소"],
+  ])("a restricted station named %s has a lock after its name", (name, shown) => {
     // GIVEN a station not everyone may use
+    // WHEN its row is drawn
+    render(<StationRow station={stationWith({ name, restricted: true })} nowHour={14} />);
+
+    // THEN the lock is the last thing in the paragraph of the name, and is read as the restriction
+    const lock = screen.getByRole("img", { name: "이용 제한" });
+    expect(screen.getByText(shown).lastChild).toBe(lock);
+  });
+
+  test("the lock tells what it means when the pointer rests on it", () => {
+    // GIVEN a restricted station
     // WHEN its row is drawn
     render(<StationRow station={stationWith({ restricted: true })} nowHour={14} />);
 
-    // THEN the mark is shown
-    expect(screen.getByText("이용 제한")).toBeInTheDocument();
+    // THEN the hover text is the same as the label
+    expect(screen.getByRole("img", { name: "이용 제한" })).toHaveAttribute("title", "이용 제한");
   });
+
+  test("the restriction is a drawing and not words on the screen", () => {
+    // GIVEN a restricted station
+    // WHEN its row is drawn
+    const { container } = render(
+      <StationRow station={stationWith({ restricted: true })} nowHour={14} />,
+    );
+
+    // THEN no text says it, and the drawing itself is not read next to its label
+    expect(container).not.toHaveTextContent("이용 제한");
+    const drawings = screen.getByRole("img", { name: "이용 제한" }).querySelectorAll("svg");
+    expect(drawings).toHaveLength(1);
+    expect(drawings[0]).toHaveAttribute("aria-hidden", "true");
+  });
+
+  test("the row of a restricted station is still one link, read with its name and restriction", () => {
+    // GIVEN a restricted station
+    // WHEN its row is drawn
+    render(<StationRow station={stationWith({ restricted: true })} nowHour={14} />);
+
+    // THEN the only link goes to the detail page and its name holds both
+    const link = screen.getByRole("link");
+    expect(link).toHaveAttribute("href", "/stations/ME000001");
+    expect(link).toHaveAccessibleName(expect.stringContaining("강남구청 주차장"));
+    expect(link).toHaveAccessibleName(expect.stringContaining("이용 제한"));
+  });
+
+  test("the restriction is read as a word of its own after the name", () => {
+    // GIVEN a restricted station
+    // WHEN its row is drawn
+    render(<StationRow station={stationWith({ restricted: true })} nowHour={14} />);
+
+    // THEN something separates the two in the name of the link
+    expect(screen.getByRole("link")).toHaveAccessibleName(
+      expect.stringMatching(/강남구청 주차장\s+이용 제한/),
+    );
+  });
+
+  test("one space that does not break ties the lock to the end of the name", () => {
+    // GIVEN a restricted station
+    // WHEN its row is drawn
+    render(<StationRow station={stationWith({ restricted: true })} nowHour={14} />);
+
+    // THEN the name and U+00A0 come before the lock, so that it cannot go to the next line alone
+    expect(screen.getByText("강남구청 주차장").textContent).toBe("강남구청 주차장\u00A0");
+  });
+
+  test.each([false, null])(
+    "the name of a station whose restricted is %s has nothing after it",
+    (restricted) => {
+      // GIVEN a station without a lock
+      // WHEN its row is drawn
+      render(<StationRow station={stationWith({ restricted })} nowHour={14} />);
+
+      // THEN the space of the lock is not left behind
+      expect(screen.getByText("강남구청 주차장").textContent).toBe("강남구청 주차장");
+    },
+  );
 
   test.each([false, null])("a station whose restricted is %s is not marked", (restricted) => {
     // GIVEN a station open to everyone, or one we know nothing about
     // WHEN its row is drawn
     const { container } = render(<StationRow station={stationWith({ restricted })} nowHour={14} />);
 
-    // THEN no restriction is claimed
-    expect(container).not.toHaveTextContent("이용 제한");
+    // THEN no restriction is claimed: no lock, and the words are in no text, label or title
+    expect(screen.queryByRole("img", { name: "이용 제한" })).not.toBeInTheDocument();
+    expect(container.innerHTML).not.toContain("이용 제한");
   });
 });
 
