@@ -341,6 +341,25 @@ describe("the switch of the speeds", () => {
 });
 
 describe("a dead station", () => {
+  test("the screen says once that every charger is broken", async () => {
+    // GIVEN a dead station, every charger of which is counted as broken
+    serveStation({
+      out_of_service: true,
+      abnormal_count: 5,
+      conclusion: conclusionWith({
+        all: sentence("지금은 충전기가 모두 고장 상태예요", { kind: "out_of_service" }),
+      }),
+    });
+
+    // WHEN it is opened
+    const { container } = render(await stationPage());
+
+    // THEN the conclusion says it, and the chargers below do not say it again
+    expect(screen.getAllByText("지금은 충전기가 모두 고장 상태예요")).toHaveLength(1);
+    expect(container).not.toHaveTextContent("고장이에요");
+    expect(screen.getByRole("heading", { level: 2, name: "충전기 5대" })).toBeInTheDocument();
+  });
+
   test("an address for one speed shows the whole of it", async () => {
     // GIVEN a dead station with a pattern for each speed
     serveStation({

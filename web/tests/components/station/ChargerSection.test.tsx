@@ -101,13 +101,30 @@ test.each([
   ["all", 39, "모두 고장이에요"],
   ["more than there are", 40, "모두 고장이에요"],
 ])("with %s of them broken the line says so", (_case, abnormal_count, line) => {
-  // GIVEN broken chargers
+  // GIVEN broken chargers at a station that was used within the period: its conclusion tells the
+  // pattern and says nothing about faults
   // WHEN the section is drawn
-  const container = renderSection({ abnormal_count });
+  const container = renderSection({ abnormal_count, out_of_service: false });
 
   // THEN one line tells how many
   expect(screen.getByText(line)).toBeInTheDocument();
   expect(container.textContent!.match(/고장/g)).toHaveLength(1);
+});
+
+test("a dead station has its chargers and no line about faults", () => {
+  // GIVEN a station whose conclusion already says that every charger is broken
+  // WHEN the section is drawn
+  const container = renderSection({ abnormal_count: 39, out_of_service: true });
+
+  // THEN it is not said again, and the chargers are still counted by kind
+  expect(container).not.toHaveTextContent("고장");
+  expect(screen.getByRole("heading", { level: 2, name: "충전기 39대" })).toBeInTheDocument();
+  expect(lines()).toEqual([
+    ["급속", "50kW", "2대"],
+    ["완속", "7kW", "37대"],
+  ]);
+  // Nothing of the line is left behind either: the warning's icon would be a third one
+  expect(container.querySelectorAll("svg")).toHaveLength(2);
 });
 
 test("a station without chargers has no section", () => {
