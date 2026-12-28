@@ -219,6 +219,13 @@ export interface components {
             /** Format: date-time */
             computed_at: string;
         };
+        /** @description 이용 제한의 문장 (restrictions.Restriction). kind로 갈라 쓰고 text를 그대로 보여 준다. */
+        Restriction: {
+            kind: components["schemas"]["RestrictionKind"];
+            text: string;
+        };
+        /** @enum {string} */
+        RestrictionKind: "vehicles" | "residents" | "staff" | "outsiders" | "facility" | "other";
         /**
          * @description 문장 하나 (sentences.Sentence). kind로 갈라 쓰고 text를 그대로 보여 준다.
          *
@@ -261,6 +268,7 @@ export interface components {
             opening_hours: string | null;
             free_parking: boolean | null;
             restricted: boolean | null;
+            restriction: components["schemas"]["Restriction"] | null;
             restriction_detail: string | null;
             note: string | null;
             charger_count: components["schemas"]["ChargerCount"];

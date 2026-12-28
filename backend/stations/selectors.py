@@ -19,7 +19,7 @@ from django.db.models.functions import Collate
 
 from mart.models import AggPeriod, AggStationHourly, AggStationSpeedHourly, Charger, Station
 from pipeline.models import ChargerState
-from stations import codes, occupancy, sentences
+from stations import codes, occupancy, restrictions, sentences
 
 # 이름을 비교하는 정렬 규칙. DB의 기본 규칙(en_US.utf8)은 한글을 가나다순으로 놓지 않고
 # 1만 3천 행의 정렬에 1.7초가 걸린다. 순서는 기호, 숫자, 한글, 영문이다
@@ -108,12 +108,14 @@ class StationDetail:
     abnormal_count는 마지막 상태가 비정상인 충전기의 수이고, out_of_service는 죽은 충전소라는
     뜻이다 (occupancy.is_out_of_service). conclusion은 언제나 있고 (죽은 충전소와 집계가 없는
     충전소도 그 문장이 있다), days는 요일마다의 문장 일곱이며 집계가 없으면 None이다.
+    restriction은 이용 제한의 문장이고 restricted가 True일 때만 있다.
     """
 
     station: Station
     facility_label: str | None
     free_parking: bool | None
     restricted: bool | None
+    restriction: restrictions.Restriction | None
     chargers: list[ChargerDetail]
     charger_count: ChargerCount
     output_kw: OutputRange
@@ -229,11 +231,16 @@ def _assemble(
         # 집계 기간이 없으면 rows가 비어 있다: 찬 시간은 0이다
         occupied_seconds=sum(row.occupied_seconds for row in rows),
     )
+    restricted = codes.yes_no(station.limit_yn)
     return StationDetail(
         station=station,
         facility_label=codes.facility_label(station.kind),
         free_parking=codes.yes_no(station.parking_free),
-        restricted=codes.yes_no(station.limit_yn),
+        restricted=restricted,
+        # 제한이 아닌 곳에도 글이 있다 (운영에서 1,825곳). 그 글로는 문장을 만들지 않는다
+        restriction=(
+            restrictions.restriction(station.limit_detail) if restricted is True else None
+        ),
         chargers=[
             _charger_detail(charger, state_by_charger.get(charger.charger_id))
             for charger in chargers

@@ -287,6 +287,20 @@ def test_sentence_kind_lists_every_kind(spec: dict[str, Any]) -> None:
     assert _enum(spec, "SentenceKind") == sorted(kind.value for kind in Kind)
 
 
+def test_restriction_kind_lists_the_six_kinds(spec: dict[str, Any]) -> None:
+    # GIVEN the generated document
+    # WHEN the RestrictionKind schema is read
+    # THEN it lists the six kinds the web app branches on, and no null: that is on the field
+    assert _enum(spec, "RestrictionKind") == [
+        "facility",
+        "other",
+        "outsiders",
+        "residents",
+        "staff",
+        "vehicles",
+    ]
+
+
 def test_status_group_lists_every_group(spec: dict[str, Any]) -> None:
     # GIVEN the groups a status code can belong to
     # WHEN the StatusGroup schema is read
@@ -299,6 +313,34 @@ def test_charger_speed_is_fast_or_slow(spec: dict[str, Any]) -> None:
     # WHEN the ChargerSpeed schema is read
     # THEN it lists fast and slow, and no null: an unknown speed is declared on the field
     assert _enum(spec, "ChargerSpeed") == ["fast", "slow"]
+
+
+# --- The restriction of the station detail ---
+
+
+def test_restriction_of_the_detail_is_always_there_and_can_be_null(spec: dict[str, Any]) -> None:
+    # GIVEN the generated document
+    # WHEN the restriction field of the station detail is read
+    detail = spec["components"]["schemas"]["StationDetail"]
+
+    # THEN the key is required, and its value is a Restriction or null
+    assert "restriction" in detail["required"]
+    assert detail["properties"]["restriction"] == {
+        "oneOf": [{"$ref": "#/components/schemas/Restriction"}, {"type": "null"}]
+    }
+
+
+def test_restriction_requires_its_kind_and_text(spec: dict[str, Any]) -> None:
+    # GIVEN the generated document
+    # WHEN the Restriction schema is read
+    restriction = spec["components"]["schemas"]["Restriction"]
+
+    # THEN it has the two fields, both required and neither of them null
+    assert restriction["properties"] == {
+        "kind": {"$ref": "#/components/schemas/RestrictionKind"},
+        "text": {"type": "string"},
+    }
+    assert sorted(restriction["required"]) == ["kind", "text"]
 
 
 # --- Query parameters of the station list ---

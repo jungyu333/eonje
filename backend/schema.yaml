@@ -605,6 +605,27 @@ components:
       - min_observable_weeks
       - start
       - weeks
+    Restriction:
+      type: object
+      description: 이용 제한의 문장 (restrictions.Restriction). kind로 갈라 쓰고 text를 그대로 보여
+        준다.
+      properties:
+        kind:
+          $ref: '#/components/schemas/RestrictionKind'
+        text:
+          type: string
+      required:
+      - kind
+      - text
+    RestrictionKind:
+      enum:
+      - vehicles
+      - residents
+      - staff
+      - outsiders
+      - facility
+      - other
+      type: string
     Sentence:
       type: object
       description: |-
@@ -721,6 +742,10 @@ components:
           type:
           - boolean
           - 'null'
+        restriction:
+          oneOf:
+          - $ref: '#/components/schemas/Restriction'
+          - type: 'null'
         restriction_detail:
           type:
           - string
@@ -781,6 +806,7 @@ components:
       - out_of_service
       - output_kw
       - restricted
+      - restriction
       - restriction_detail
       - sido_code
       - sigungu_code

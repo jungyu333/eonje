@@ -410,6 +410,18 @@ def test_row_restricted_is_the_same_value_as_in_the_detail(
     assert detail["restricted"] is expected
 
 
+def test_row_of_a_restricted_station_has_no_restriction_sentence(client: Client) -> None:
+    # GIVEN a restricted station whose operator says why
+    _save_full_station("ME000001", limit_yn="Y", limit_detail="거주자외 출입제한")
+
+    # WHEN the list is requested
+    row = _get(client)["results"][0]
+
+    # THEN the row only says that it is restricted: the sentence is in the detail
+    assert row["restricted"] is True
+    assert set(row) == ROW_KEYS
+
+
 def test_today_has_24_values_rounded_to_four_digits(client: Client) -> None:
     # GIVEN a period and a row today at 5h with 1500 s occupied of 3600 s observable
     _save_full_station()

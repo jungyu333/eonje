@@ -19,7 +19,7 @@ from typing import Any
 from rest_framework import serializers
 
 from mart.models import Charger
-from stations import codes, sentences
+from stations import codes, restrictions, sentences
 
 # 한 파라미터에 쉼표로 줄 수 있는 값의 수. 넘으면 400이다
 MAX_VALUES = 50
@@ -32,6 +32,7 @@ MAX_QUERY_LENGTH = 50
 # 받게 된다: 스펙의 diff에 보인다
 SENTENCE_KINDS = [kind.value for kind in sentences.Kind]
 STATUS_GROUPS = [group.value for group in codes.StatusGroup]
+RESTRICTION_KINDS = [kind.value for kind in restrictions.RestrictionKind]
 
 
 class _ReadOnlySerializer(serializers.Serializer[Any]):
@@ -166,6 +167,13 @@ class SentenceSerializer(_ReadOnlySerializer):
     highlight = serializers.CharField(allow_null=True)
 
 
+class RestrictionSerializer(_ReadOnlySerializer):
+    """이용 제한의 문장 (restrictions.Restriction). kind로 갈라 쓰고 text를 그대로 보여 준다."""
+
+    kind = serializers.ChoiceField(choices=RESTRICTION_KINDS)
+    text = serializers.CharField()
+
+
 class ConclusionSerializer(_ReadOnlySerializer):
     """결론 문장의 세 자리. all이 있으면 나머지 둘이 null이고, 없으면 둘이 있다."""
 
@@ -216,6 +224,7 @@ class StationDetailSerializer(_ReadOnlySerializer):
     opening_hours = serializers.CharField(source="station.use_time", allow_null=True)
     free_parking = serializers.BooleanField(allow_null=True)
     restricted = serializers.BooleanField(allow_null=True)
+    restriction = RestrictionSerializer(allow_null=True)
     restriction_detail = serializers.CharField(source="station.limit_detail", allow_null=True)
     note = serializers.CharField(source="station.note", allow_null=True)
     charger_count = ChargerCountSerializer()

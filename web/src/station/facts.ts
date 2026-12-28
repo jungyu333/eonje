@@ -1,6 +1,6 @@
 /**
  * 상세의 머리에 적는 것: 갈 수 있는 곳인가 (web-design.md 4장 "와이어프레임").
- * 종류와 대수, 출력, 이용시간, 주차료, 이용 제한은 언제 갈지보다 먼저 걸러지는 조건이다.
+ * 종류와 대수, 출력, 이용시간, 주차료는 언제 갈지보다 먼저 걸러지는 조건이다.
  */
 import type { components } from "@/api/schema";
 
@@ -29,18 +29,6 @@ export function facts(detail: Detail, view: PatternView): string[] {
     hours.length > 0 && hours.length < SHORT_HOURS ? hours : "",
     detail.free_parking === null ? "" : detail.free_parking ? "주차 무료" : "주차 유료",
   ].filter(Boolean);
-}
-
-/**
- * 이용 제한 경고의 굵은 한마디. 제한의 내용이 거주자를 말하면 "거주자 전용"이고 그 밖은 "이용 제한"이다.
- * "입주"만으로는 보지 않는다: "입주사 전용"은 회사 건물이다.
- * 제한이 없거나 모르면 `null`이다.
- */
-export function restrictionTitle(detail: Detail): string | null {
-  if (detail.restricted !== true) {
-    return null;
-  }
-  return /거주자|입주민|입주자/.test(detail.restriction_detail ?? "") ? "거주자 전용" : "이용 제한";
 }
 
 /** 기본 정보의 줄: 이름과 값. 값이 없는 줄은 없다. */

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { facts, infoRows, restrictionTitle } from "@/station/facts";
+import { facts, infoRows } from "@/station/facts";
 import { patternOf, type Speed } from "@/station/pattern";
 
 import { BOTH_SPEEDS, type Detail, detailWith } from "./detail";
@@ -87,33 +87,6 @@ describe("facts", () => {
     // WHEN the facts are listed
     // THEN not known is not the same as paid
     expect(factsOf({ free_parking }).slice(2)).toStrictEqual(expected);
-  });
-});
-
-describe("restrictionTitle", () => {
-  test.each([false, null])("a station whose restricted is %s has none", (restricted) => {
-    // GIVEN a station that is open, or about which it is not known, with a leftover text
-    // WHEN the title is asked for
-    // THEN the text alone does not make a restriction
-    expect(
-      restrictionTitle(detailWith({ restricted, restriction_detail: "거주자외 출입제한" })),
-    ).toBeNull();
-  });
-
-  test.each([
-    ["거주자외 출입제한", "거주자 전용"],
-    ["아파트 입주민만 이용", "거주자 전용"],
-    ["입주자 전용", "거주자 전용"],
-    ["입주사 전용", "이용 제한"],
-    ["입주기업만 이용", "이용 제한"],
-    ["버스 전용", "이용 제한"],
-    ["", "이용 제한"],
-    [null, "이용 제한"],
-  ])("a restriction that says %j is called %s", (restriction_detail, title) => {
-    // GIVEN a restricted station
-    // WHEN the title is asked for
-    // THEN residents are named only when the text speaks of them, not of the companies in a building
-    expect(restrictionTitle(detailWith({ restricted: true, restriction_detail }))).toBe(title);
   });
 });
 

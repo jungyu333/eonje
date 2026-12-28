@@ -11,6 +11,7 @@ from mart.models import AggPeriod, AggStationHourly, AggStationSpeedHourly, Char
 from pipeline.models import ChargerState
 from stations.codes import StatusGroup, district_label, facility_label
 from stations.occupancy import SessionSummary, Slot
+from stations.restrictions import Restriction, RestrictionKind
 from stations.selectors import (
     BySpeed,
     ChargerCount,
@@ -284,6 +285,31 @@ def test_parking_free_and_limit_yn_are_read_as_yes_no(
     # THEN both are translated: Y true, N false, anything else unknown
     assert detail.free_parking is expected
     assert detail.restricted is expected
+
+
+def test_restricted_station_has_the_restriction_of_its_text() -> None:
+    # GIVEN a station with limit_yn Y and a text about outsiders
+    station = _station(limit_yn="Y", limit_detail="외부인 사용불가")
+
+    # WHEN the detail is assembled
+    detail = _assemble(station, [], [], None, [], [], now=NOW)
+
+    # THEN its restriction is of the kind of that text, with the sentence of the kind
+    assert detail.restriction == Restriction(
+        kind=RestrictionKind.OUTSIDERS, text="외부인은 이용할 수 없어요"
+    )
+
+
+@pytest.mark.parametrize("limit_yn", ["N", "y", None], ids=["N", "lower-y", "none"])
+def test_station_not_known_to_be_restricted_has_no_restriction(limit_yn: str | None) -> None:
+    # GIVEN a station with the same text, but not with limit_yn Y
+    station = _station(limit_yn=limit_yn, limit_detail="외부인 사용불가")
+
+    # WHEN the detail is assembled
+    detail = _assemble(station, [], [], None, [], [], now=NOW)
+
+    # THEN there is none
+    assert detail.restriction is None
 
 
 def test_now_is_the_kst_slot_of_the_given_time() -> None:

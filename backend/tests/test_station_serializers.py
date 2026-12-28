@@ -95,6 +95,7 @@ def test_station_with_every_nullable_column_empty_gives_null_for_each_field() ->
         "opening_hours",
         "free_parking",
         "restricted",
+        "restriction",
         "restriction_detail",
         "note",
     )

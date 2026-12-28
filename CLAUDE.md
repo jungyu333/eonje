@@ -68,7 +68,8 @@ backend/      # Django + DRF. Owns the serving (mart) tables: models and migrati
               #   stations/ (GET /v1/stations, /v1/stations/{stat_id}, /v1/districts, /v1/facilities: urls.py, views.py, selectors.py,
               #   serializers.py (responses, and the query serializer that maps parameter names to model
               #   names), schema.py (how the hand-made query fields appear in the OpenAPI spec), and the rule modules
-              #   occupancy.py, codes.py and sentences.py (the Korean sentences the screens show as they are); no models),
+              #   occupancy.py, codes.py, sentences.py (the Korean sentences the screens show as they are) and
+              #   restrictions.py (operator restriction text -> one of six kinds with a fixed sentence); no models),
               #   schema.yaml (the generated OpenAPI spec, committed so that an API change shows up as a diff),
               #   tests/ (pytest-django; conftest.py runs DB tests in a throwaway schema). No auth/admin apps yet.
 web/          # Next (TypeScript, App Router). Calls the API only; no business logic. Separate Node project (pnpm).
@@ -144,9 +145,12 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
 - **Backend layers go one way: view -> selector -> rules; view -> serializer.** `views.py` does HTTP only (read
   the URL values, call a selector, answer through a serializer, raise a DRF exception). `selectors.py` holds every
   ORM query of the app and returns plain result objects. Rule modules (`stations/occupancy.py`, `stations/codes.py`,
-  `stations/sentences.py`) never touch the database or import Django models: they take a `Protocol` or plain
-  numbers. `sentences.py` and `occupancy.py` never import each other: the selector takes
-  numbers from one and passes them to the other. A sentence's `kind` once served is never renamed (the web
+  `stations/sentences.py`, `stations/restrictions.py`) never touch the database or import Django models: they take a `Protocol` or plain
+  values. `sentences.py` and `occupancy.py` never import each other: the selector takes
+  numbers from one and passes them to the other. Operator free text about a restriction (`limit_detail`) is never
+  shown as written: `restrictions.py` sorts it into a kind by words, first match wins, and a text it is not sure
+  of becomes `other` (a vaguer sentence is better than a wrong one); its word lists change together with
+  `docs/web-design.md` section 7 ("이용 제한의 문장"). A sentence's `kind` once served is never renamed (the web
   app branches on it, like an error `reason`); its thresholds are constants in the rule modules, not settings, and
   change together with `docs/web-design.md` section 7. `serializers.py` is the only place
   where a column name meets a response name; a serializer never queries and never computes. The only thing it

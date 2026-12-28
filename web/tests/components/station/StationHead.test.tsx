@@ -74,29 +74,87 @@ test("the facts are those of the chosen speed", () => {
 });
 
 test.each([
-  ["거주자외 출입제한", "거주자 전용.", "거주자 전용. 거주자외 출입제한"],
-  ["버스 전용", "이용 제한.", "이용 제한. 버스 전용"],
-  [null, "이용 제한.", "이용 제한."],
-])("a restriction that says %j is in a box with a bold title", (detail, title, whole) => {
-  // GIVEN a station not everyone may use
+  ["vehicles", "버스나 택시 같은 지정 차량만 이용할 수 있어요"],
+  ["residents", "거주자만 이용할 수 있어요"],
+  ["staff", "직원과 관계자만 이용할 수 있어요"],
+  ["outsiders", "외부인은 이용할 수 없어요"],
+  ["facility", "시설 사정에 따라 이용이 제한될 수 있어요"],
+  ["other", "이용이 제한된 곳이에요"],
+  // Not what the API says today: the words are the API's to change, whatever the kind
+  ["residents", "여기 사는 분만 쓸 수 있어요"],
+] as const)("a restriction of the kind %s is a box that says only: %s", (kind, text) => {
+  // GIVEN a station with a restriction, and what its operator wrote about it
   // WHEN the head is drawn
-  const container = renderHead({ restricted: true, restriction_detail: detail });
+  const container = renderHead({
+    restricted: true,
+    restriction: { kind, text },
+    restriction_detail: "거주자외 출입제한",
+  });
 
-  // THEN the title is bold, the text of the operator follows it, and the lock is only to be seen
-  expect(container.querySelectorAll("svg")).toHaveLength(1);
-  expect(container.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
-  const bold = screen.getByText(title);
-  expect(bold).toHaveClass("font-bold");
-  expect(bold.parentElement!.textContent!.trim()).toBe(whole);
+  // THEN the box has the sentence as it was received, without a title or a period of our own
+  const locks = container.querySelectorAll("svg");
+  expect(locks).toHaveLength(1);
+  expect(locks[0]).toHaveAttribute("aria-hidden", "true");
+  const box = locks[0]!.closest("p")!;
+  expect(box.textContent).toBe(text);
+  expect(box.querySelector("b, strong, .font-bold")).toBeNull();
 });
 
-test.each([false, null])("a station whose restricted is %s has no box", (restricted) => {
-  // GIVEN a station that is open, or about which it is not known
+test.each([
+  ["with a restriction", { kind: "residents", text: "거주자만 이용할 수 있어요" } as const],
+  ["without a restriction", null],
+])("what the operator wrote is not shown %s", (_case, restriction) => {
+  // GIVEN a station whose operator wrote about a restriction
   // WHEN the head is drawn
-  const container = renderHead({ restricted, restriction_detail: "거주자외 출입제한" });
+  const container = renderHead({ restriction, restriction_detail: "거주자외 출입제한" });
 
-  // THEN nobody is sent away
+  // THEN those words are nowhere, not even in a label or a title
+  expect(container.innerHTML).not.toContain("출입제한");
+});
+
+test.each([true, false, null])(
+  "without a restriction there is no box when restricted is %s",
+  (restricted) => {
+    // GIVEN a station the API has no sentence for
+    // WHEN the head is drawn
+    const container = renderHead({
+      restricted,
+      restriction: null,
+      restriction_detail: "거주자외 출입제한",
+    });
+
+    // THEN only the facts are below the name: the web makes no sentence of its own
+    expect(container.querySelector("svg")).toBeNull();
+    expect(Array.from(container.querySelectorAll("p")).map((line) => line.textContent)).toEqual([
+      "급속 2대, 완속 3대, 7~100kW",
+    ]);
+  },
+);
+
+test("an answer that does not know the restriction yet has no box", () => {
+  // GIVEN the answer of a backend from before the field, for a restricted station
+  // WHEN the head is drawn
+  const container = renderHead({ restricted: true, restriction: undefined });
+
+  // THEN the head is there without a box
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("강남구청 주차장");
   expect(container.querySelector("svg")).toBeNull();
-  expect(container).not.toHaveTextContent("거주자");
-  expect(container).not.toHaveTextContent("이용 제한");
+});
+
+test("the name, the address and the facts stay as they are above a restriction", () => {
+  // GIVEN a station with a restriction
+  // WHEN the head is drawn
+  const container = renderHead({
+    address: "서울 강남구 1",
+    restricted: true,
+    restriction: { kind: "residents", text: "거주자만 이용할 수 있어요" },
+  });
+
+  // THEN the box comes after them
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("강남구청 주차장");
+  expect(Array.from(container.querySelectorAll("p")).map((line) => line.textContent)).toEqual([
+    "서울 강남구 1",
+    "급속 2대, 완속 3대, 7~100kW",
+    "거주자만 이용할 수 있어요",
+  ]);
 });
