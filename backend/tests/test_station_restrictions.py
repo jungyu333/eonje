@@ -119,21 +119,31 @@ NAMES_VISITORS = [
     ("직원 및 방문객 사용가능", OTHER),
     ("방문자외 출입제한", OTHER),
     ("방문객 외 출입제한", OTHER),
+    ("매장/시설 이용고객만 사용가능", OTHER),
 ]
 
 # Made up: what the rules say about words that no production text tells apart
 MADE_UP = [
     ("평일에는 버스전용", OTHER),
-    # Visitors stop before every kind that says "only"
+    ("심야 거주자 외 이용불가", OTHER),
+    ("주중 외부인 사용불가", OTHER),
+    ("근무시간 외 직원 전용", OTHER),
+    # Visitors and customers stop before every kind that says "only"
     ("버스 및 방문객 이용가능", OTHER),
     ("입주민 및 방문객 사용가능", OTHER),
     ("아파트 방문객 이용가능", OTHER),
     ("직원 및 방문자 사용가능", OTHER),
+    ("고객 및 직원 사용가능", OTHER),
+    # The staff are whom to ask, not who may use it
+    ("직원에게 문의 후 이용가능", OTHER),
     # Says less than it could: with residents first, the texts above would turn visitors away
     ("거주자 전용, 방문객 이용불가", OTHER),
     # A number before "시설" is not an hour, with or without a space between them
     ("제1시설 거주자외 출입제한", RESIDENTS),
     ("주차장2 시설 상황에 따라 제한", FACILITY),
+    # What depends on the facility is not closed to everyone but the staff, nor to every outsider
+    ("관공서 사정에 따라 이용 제한", FACILITY),
+    ("시설 상황에 따라 외부인 이용불가", FACILITY),
     ("비공개", OUTSIDERS),
 ]
 
@@ -171,7 +181,6 @@ NO_KNOWN_WORD = [
     # Those who use the facility, which is not up to the facility
     ("금융기관 시설 이용자로 제한", OTHER),
     ("시설 사용자 외 이용이 제한될 수 있음", OTHER),
-    ("매장/시설 이용고객만 사용가능", OTHER),
     ("출구1층", OTHER),
     ("누구나 사용가능", OTHER),
     ("02-901-5100에 출입 요청 후 사용가능", OTHER),
@@ -225,7 +234,7 @@ def test_text_with_words_of_two_kinds_is_of_the_kind_that_is_tried_first(
     # WHEN it is sorted
     result = restriction_kind(detail)
 
-    # THEN the first of vehicles, residents, staff, outsiders and facility wins
+    # THEN the first of vehicles, residents, facility, staff and outsiders wins
     assert result is kind
 
 
@@ -247,11 +256,16 @@ def test_text_that_states_a_time_is_other_whoever_it_names(
         "9시 이후",
         "18:00 이후",
         "평일",
+        "주중",
         "주말",
+        "휴일",
         "공휴일",
+        "야간",
+        "심야",
         "영업시간 외",
         "운영시간 외",
         "업무시간 외",
+        "근무시간 외",
     ],
 )
 def test_each_word_of_time_comes_before_residents(when: str) -> None:
@@ -264,10 +278,10 @@ def test_each_word_of_time_comes_before_residents(when: str) -> None:
 
 
 @pytest.mark.parametrize(("detail", "kind"), NAMES_VISITORS)
-def test_text_that_names_visitors_is_other_even_with_staff(
+def test_text_that_names_visitors_or_customers_is_other_even_with_staff(
     detail: str, kind: RestrictionKind
 ) -> None:
-    # GIVEN a text about people who come to visit
+    # GIVEN a text about people who come to visit or to buy
     # WHEN it is sorted
     result = restriction_kind(detail)
 
@@ -283,7 +297,7 @@ def test_rules_hold_for_words_no_production_text_tells_apart(
     # WHEN it is sorted
     result = restriction_kind(detail)
 
-    # THEN it follows the order: time, visitors, vehicles, residents, staff, outsiders, facility
+    # THEN it follows the order: time, visitors, vehicles, residents, facility, staff, outsiders
     assert result is kind
 
 
