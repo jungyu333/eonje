@@ -15,8 +15,10 @@ export function StationHead({ detail, view }: { detail: Detail; view: PatternVie
   const restriction = restrictionTitle(detail);
   const line = facts(detail, view).join(", ");
   return (
-    <header>
-      <h1 className="text-heading leading-tight font-bold break-keep">
+    // 맨 윗줄(뒤로, 길찾기, 공유)과 붙지 않게 띄운다
+    <header className="mt-3">
+      {/* 넓은 화면에서만 키운다: 17px일 때는 38px의 결론에 묻혔다. 좁은 화면은 결론이 22px이라 겹친다 */}
+      <h1 className="text-heading leading-tight font-bold break-keep md:text-title">
         {detail.name ?? "이름 없는 충전소"}
       </h1>
       {detail.address !== null && (
