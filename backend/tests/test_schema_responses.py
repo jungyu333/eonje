@@ -111,7 +111,7 @@ WEEKDAY_HIGH_HOURS = [22, 23, 0, 1, 2, 3, 4, 5, 6, 7]
 WEEKEND_HIGH_HOURS = [21, 22, 23, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
 
-def _save_full_station() -> None:
+def _save_full_station(limit_yn: str = "Y") -> None:
     Station(
         stat_id=STAT_ID,
         stat_nm="name-v",
@@ -129,8 +129,8 @@ def _save_full_station() -> None:
         busi_call="1661-9408",
         use_time="24시간 이용가능",
         parking_free="Y",
-        limit_yn="N",
-        limit_detail="limit-detail-v",
+        limit_yn=limit_yn,
+        limit_detail="거주자외 출입제한",
         note="note-v",
     ).save()
 
@@ -233,6 +233,23 @@ def test_station_detail_with_every_value_fits_the_schema(
         "by_speed.slow.conclusion.all",
         "chargers.connector.label",
     }
+    _assert_fits(spec, STATION, response)
+
+
+def test_station_detail_of_an_unrestricted_station_fits_the_schema(
+    client: Client, spec: dict[str, Any]
+) -> None:
+    # GIVEN a station without a restriction that has a text about one
+    _save_full_station(limit_yn="N")
+
+    # WHEN it is requested
+    response = client.get(STATION_URL)
+
+    # THEN the answer fits the schema with a null restriction next to the text
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["restriction"] is None
+    assert data["restriction_detail"] == "거주자외 출입제한"
     _assert_fits(spec, STATION, response)
 
 

@@ -177,6 +177,7 @@ SPECTACULAR_SETTINGS = {
     "ENUM_GENERATE_CHOICE_DESCRIPTION": False,
     "ENUM_NAME_OVERRIDES": {
         "SentenceKind": "stations.serializers.SENTENCE_KINDS",
+        "RestrictionKind": "stations.serializers.RESTRICTION_KINDS",
         "StatusGroup": "stations.serializers.STATUS_GROUPS",
         "ChargerSpeed": "mart.models.Charger.Speed",
     },

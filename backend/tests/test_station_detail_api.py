@@ -34,6 +34,7 @@ DATA_KEYS = {
     "opening_hours",
     "free_parking",
     "restricted",
+    "restriction",
     "restriction_detail",
     "note",
     "charger_count",
@@ -268,7 +269,7 @@ def test_answer_is_in_the_envelope_with_code_200_and_message_ok(client: Client) 
     assert body["data"]["id"] == STAT_ID
 
 
-def test_data_keys_are_exactly_the_26_response_fields(client: Client) -> None:
+def test_data_keys_are_exactly_the_27_response_fields(client: Client) -> None:
     # GIVEN a station with everything
     _save_everything()
 
@@ -423,6 +424,7 @@ def test_empty_columns_are_null_and_keep_their_keys(client: Client) -> None:
         "opening_hours",
         "free_parking",
         "restricted",
+        "restriction",
         "restriction_detail",
         "note",
         "occupancy",
@@ -489,6 +491,71 @@ def test_unknown_status_code_is_kept_with_a_null_label_in_the_unknown_group(
     assert status["code"] == "7"
     assert status["label"] is None
     assert status["group"] == "unknown"
+
+
+# --- restriction ---
+
+# Which text is of which kind is covered by test_station_restrictions.py. These tests look at when
+# the detail has a sentence.
+
+
+def test_restricted_station_has_the_kind_and_the_sentence_of_its_text(client: Client) -> None:
+    # GIVEN a restricted station whose operator says why
+    _save_station(limit_yn="Y", limit_detail="거주자외 출입제한")
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN restriction holds the kind and our sentence for it, and nothing else
+    assert body["restricted"] is True
+    assert body["restriction"] == {"kind": "residents", "text": "거주자만 이용할 수 있어요"}
+
+
+@pytest.mark.parametrize("limit_detail", [None, ""], ids=["null", "empty"])
+def test_restricted_station_without_a_text_still_has_a_sentence(
+    client: Client, limit_detail: str | None
+) -> None:
+    # GIVEN a restricted station whose operator wrote nothing
+    _save_station(limit_yn="Y", limit_detail=limit_detail)
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN the sentence only says that it is restricted
+    assert body["restriction"] == {"kind": "other", "text": "이용이 제한된 곳이에요"}
+
+
+@pytest.mark.parametrize(
+    ("limit_yn", "restricted"),
+    [("N", False), (None, None), ("", None), ("y", None), ("1", None)],
+    ids=["N", "null", "empty", "lower-y", "one"],
+)
+def test_station_not_known_to_be_restricted_has_no_restriction_even_with_a_text(
+    client: Client, limit_yn: str | None, restricted: bool | None
+) -> None:
+    # GIVEN a station with a text about a restriction that limit_yn does not say it has
+    _save_station(limit_yn=limit_yn, limit_detail="거주자외 출입제한")
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN no sentence is made of the text
+    assert body["restricted"] is restricted
+    assert body["restriction"] is None
+
+
+@pytest.mark.parametrize("limit_yn", ["Y", "N", None], ids=["Y", "N", "null"])
+def test_restriction_detail_is_the_stored_text_whatever_limit_yn_is(
+    client: Client, limit_yn: str | None
+) -> None:
+    # GIVEN a station with a text of the operator, whose spaces the kinds do not look at
+    _save_station(limit_yn=limit_yn, limit_detail="외부인  사용 불가 (긴급상황 이용가능)")
+
+    # WHEN it is requested
+    body = _get(client)
+
+    # THEN the text is given as it is stored
+    assert body["restriction_detail"] == "외부인  사용 불가 (긴급상황 이용가능)"
 
 
 # --- time ---
