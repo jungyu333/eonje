@@ -92,6 +92,9 @@ nav.toc{display:flex;gap:var(--space-4);flex-wrap:wrap;font-size:var(--text-capt
 /* 목록의 줄 */
 .row{padding:var(--space-4) 0;border-bottom:var(--border-width) solid var(--color-border)}
 .row .word{font-size:var(--text-caption);color:var(--color-text-secondary);margin:0} .row .addr{font-size:var(--text-caption);color:var(--color-text-tertiary);margin:0 0 var(--space-2)}
+/* 이용 제한: 이름 뒤의 흐린 자물쇠. 처음에는 .tag였다 (상자가 이름 옆에서 처져 보였다) */
+.lock{display:inline-flex;height:1lh;align-items:center;vertical-align:top;margin-left:var(--space-1);color:var(--color-text-tertiary)}
+.lock svg{width:var(--size-icon-sm);height:var(--size-icon-sm)}
 .tag{font-size:var(--text-micro);font-weight:var(--font-weight-bold);border:var(--border-width) solid var(--color-border-strong);padding:1px 6px;margin-left:6px;vertical-align:2px}
 
 /* 누르는 것 */
@@ -389,7 +392,7 @@ function draw(){const d=D.details[cur];document.getElementById("pc").innerHTML=h
 document.getElementById("pick").addEventListener("click",e=>{const b=e.target.closest("button");if(b){cur=b.dataset.k;draw()}});
 draw();
 function row(r,tag){const v=r.today[NOW.hour];
-  return `<div class="row"><p class="name">${r.name}${tag?`<span class="tag">${tag}</span>`:""}</p><p class="word">${freeText(v,r.count.total).replace("보통 ","지금 시간에는 보통 ")}</p><p class="addr">${r.count.fast?"급속 "+r.count.fast+"대 ":""}${r.count.slow?"완속 "+r.count.slow+"대":""}, ${r.address}</p><div class="strip">${r.today.map((x,h)=>cell(x,false,h===NOW.hour)).join("")}</div><div class="ticks">${Array.from({length:24},(_,h)=>`<span>${h%6===0?h+"시":""}</span>`).join("")}</div></div>`}
+  return `<div class="row"><p class="name">${r.name}${tag?`<span class="lock" role="img" aria-label="${tag}" title="${tag}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>`:""}</p><p class="word">${freeText(v,r.count.total).replace("보통 ","지금 시간에는 보통 ")}</p><p class="addr">${r.count.fast?"급속 "+r.count.fast+"대 ":""}${r.count.slow?"완속 "+r.count.slow+"대":""}, ${r.address}</p><div class="strip">${r.today.map((x,h)=>cell(x,false,h===NOW.hour)).join("")}</div><div class="ticks">${Array.from({length:24},(_,h)=>`<span>${h%6===0?h+"시":""}</span>`).join("")}</div></div>`}
 const rows=[...D.rows.slice(0,3),...D.three.rows.slice(0,2)];
 const list=`<div class="search"><input placeholder="예) 강남구청 또는 테헤란로 152" aria-label="충전소 이름이나 주소"><button class="btn primary" aria-label="찾기"><svg width="16" height="16" style="width:var(--size-icon);height:var(--size-icon);flex:none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></svg></button></div>
 <div class="pills"><button class="pill" aria-pressed="true">강남구 ✕</button><button class="pill">급속</button><button class="pill">완속</button><button class="pill">누구나 쓸 수 있는 곳만</button></div>
