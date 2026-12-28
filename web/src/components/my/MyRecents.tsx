@@ -30,7 +30,6 @@ export function MyRecents() {
   if (recents.length === 0) {
     return (
       <StateMessage
-        as="h2"
         title="최근 본 충전소가 여기에 모여요"
         description="충전소를 열어 보면 다음에 바로 다시 열 수 있어요."
       >

@@ -209,7 +209,8 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   record what it was before and why it changed. A component edited first leaves the two documents stale.
   `menuOf` in `components/shell/menu.ts` decides which menu an address belongs to; a new screen's address goes
   there. Before using a Next API, read its page under `web/node_modules/next/dist/docs/` (`error.tsx` gets
-  `retry`, not `reset`). Never use Next's generated global types (`PageProps<"/">`, `LayoutProps`): they exist
+  `retry` to fetch again; `reset` only clears the error and is used when the query changes, because Next clears
+  an error only when the pathname changes and the find screen's state is its query). Never use Next's generated global types (`PageProps<"/">`, `LayoutProps`): they exist
   only after `next dev` or `next build` has run, CI type-checks before it builds, and a dev PC that already has
   `.next/` passes. Write the props type out. A test that renders starts with `// @vitest-environment jsdom`; give the Test session
   the whole behaviour list, it cannot see this conversation.
