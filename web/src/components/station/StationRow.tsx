@@ -9,6 +9,12 @@ import { countLabel } from "@/station/chargers";
 
 import { DayStrip } from "./DayStrip";
 
+/**
+ * 글을 보이는 글자로 나눈다. 이 줄은 서버에서만 그린다 (찾기의 결과). 클라이언트 컴포넌트에서 쓰게
+ * 되면 `Intl.Segmenter`가 없는 오래된 브라우저에서 이 모듈을 읽다가 멈춘다: 그때는 여기서 만들지 않는다.
+ */
+const LETTERS = new Intl.Segmenter("ko", { granularity: "grapheme" });
+
 type Row = components["schemas"]["StationRow"];
 
 /**
@@ -35,6 +41,12 @@ export function StationRow({
   const quiet = station.summary.kind !== "free";
   // 죽은 충전소는 집계가 있어도 띠를 그리지 않는다: 찬 적이 없어 모두 "여유"로 칠해진다 (web-design.md 7장)
   const levels = station.out_of_service ? null : (station.occupancy?.today_levels ?? null);
+  const name = station.name ?? "이름 없는 충전소";
+  // 이름의 마지막 글자 (자물쇠와 묶는다). 보이는 글자 단위로 자른다: 코드 단위로 자르면 이모지의
+  // 뒤쪽이나 풀어 쓴 한글의 받침만 떨어진다
+  const letters = Array.from(LETTERS.segment(name), (part) => part.segment);
+  const last = letters.pop() ?? "";
+  const head = letters.join("");
   const where = [countLabel(station.charger_count), station.address].filter(Boolean).join(", ");
 
   return (
@@ -46,22 +58,29 @@ export function StationRow({
       <div className="md:flex md:items-baseline md:justify-between md:gap-3">
         {/* 이름은 자르지 않고 줄을 바꾼다. 같은 이름이 이어지므로 아래의 주소가 꼭 있다 */}
         <p className="text-heading leading-tight font-bold break-keep group-hover:underline">
-          {station.name ?? "이름 없는 충전소"}
-          {station.restricted === true && (
+          {station.restricted === true ? (
             <>
-              {/* 줄이 바뀌지 않는 빈칸: 읽어 주는 이름에서 이름과 붙지 않고, 자물쇠만 다음 줄로 떨어지지 않는다 */}
-              {"\u00A0"}
-              {/* 자리의 높이가 글 한 줄이라 아이콘이 그 줄의 가운데에 온다. 내용은 목록의 답에 없다:
-                  상세의 경고가 같은 자물쇠와 함께 말한다 */}
-              <span
-                role="img"
-                aria-label="이용 제한"
-                title="이용 제한"
-                className="inline-flex h-[1lh] items-center align-top text-tertiary"
-              >
-                <Lock aria-hidden className={ICON_SMALL} />
+              {head}
+              {/* 마지막 글자와 자물쇠를 한 덩어리로 묶는다. 줄이 바뀌지 않는 빈칸만으로는 아이콘 앞에서
+                  줄이 바뀐다 (폭 280~292px에서 자물쇠만 다음 줄로 갔다). 빈칸은 읽어 주는 이름에서
+                  이름과 "이용 제한"을 띄운다 */}
+              <span className="whitespace-nowrap">
+                {last}
+                {"\u00A0"}
+                {/* 자리의 높이가 글 한 줄이라 아이콘이 그 줄의 가운데에 온다. 내용은 목록의 답에 없다:
+                    상세의 경고가 같은 자물쇠와 함께 말한다 */}
+                <span
+                  role="img"
+                  aria-label="이용 제한"
+                  title="이용 제한"
+                  className="inline-flex h-[1lh] items-center align-top text-tertiary"
+                >
+                  <Lock aria-hidden className={ICON_SMALL} />
+                </span>
               </span>
             </>
+          ) : (
+            name
           )}
         </p>
         <p

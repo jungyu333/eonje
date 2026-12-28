@@ -176,18 +176,62 @@ describe("chargers and address", () => {
 });
 
 describe("restriction", () => {
-  test.each([
-    ["강남구청 주차장", "강남구청 주차장"],
-    [null, "이름 없는 충전소"],
-  ])("a restricted station named %s has a lock after its name", (name, shown) => {
-    // GIVEN a station not everyone may use
-    // WHEN its row is drawn
-    render(<StationRow station={stationWith({ name, restricted: true })} nowHour={14} />);
+  // The name of the station, and the two parts it is drawn in: the last letter goes with the lock
+  const NAMES = [
+    ["강남구청 주차장", "강남구청 주차", "장"],
+    [null, "이름 없는 충전", "소"],
+    ["가", "", "가"],
+    // The last letter is two code units: half of it would be drawn as a broken letter
+    ["주차장🔌", "주차장", "🔌"],
+    // Letters of several code points: a lightning bolt with the invisible mark that colours it, a
+    // syllable stored as its consonants and vowel, and three people joined into one family
+    ["충전\u26A1\uFE0F", "충전", "\u26A1\uFE0F"],
+    ["주차장".normalize("NFD"), "주차".normalize("NFD"), "장".normalize("NFD")],
+    [
+      "쉼터\u{1F468}\u200D\u{1F469}\u200D\u{1F467}",
+      "쉼터",
+      "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}",
+    ],
+  ] as const;
 
-    // THEN the lock is the last thing in the paragraph of the name, and is read as the restriction
-    const lock = screen.getByRole("img", { name: "이용 제한" });
-    expect(screen.getByText(shown).lastChild).toBe(lock);
-  });
+  test.each(NAMES)(
+    "a restricted station named %s has a lock that stays with its last letter",
+    (name, before, last) => {
+      // GIVEN a station not everyone may use
+      // WHEN its row is drawn
+      render(<StationRow station={stationWith({ name, restricted: true })} nowHour={14} />);
+
+      // THEN the lock ends the name, in one piece with the last letter that no line break can split
+      const lock = screen.getByRole("img", { name: "이용 제한" });
+      const piece = lock.parentElement!;
+      expect(piece).toHaveClass("whitespace-nowrap");
+      expect(piece.lastChild).toBe(lock);
+      expect(piece.textContent).toBe(`${last}\u00A0`);
+      const paragraph = lock.closest("p")!;
+      expect(paragraph.lastChild).toBe(piece);
+      expect(
+        Array.from(paragraph.childNodes)
+          .slice(0, -1)
+          .map((part) => part.textContent)
+          .join(""),
+      ).toBe(before);
+    },
+  );
+
+  test.each(NAMES)(
+    "the name %s of a restricted station still reads whole",
+    (name, before, last) => {
+      // GIVEN a restricted station, whose name is drawn in two parts
+      const station = stationWith({ name, restricted: true });
+
+      // WHEN its row is drawn
+      render(<StationRow station={station} nowHour={14} />);
+
+      // THEN no letter is lost or doubled, and one space keeps the name and the lock apart
+      const paragraph = screen.getByRole("img", { name: "이용 제한" }).closest("p")!;
+      expect(paragraph.textContent).toBe(`${before}${last}\u00A0`);
+    },
+  );
 
   test("the lock tells what it means when the pointer rests on it", () => {
     // GIVEN a restricted station
@@ -235,24 +279,17 @@ describe("restriction", () => {
     );
   });
 
-  test("one space that does not break ties the lock to the end of the name", () => {
-    // GIVEN a restricted station
-    // WHEN its row is drawn
-    render(<StationRow station={stationWith({ restricted: true })} nowHour={14} />);
-
-    // THEN the name and U+00A0 come before the lock, so that it cannot go to the next line alone
-    expect(screen.getByText("강남구청 주차장").textContent).toBe("강남구청 주차장\u00A0");
-  });
-
   test.each([false, null])(
-    "the name of a station whose restricted is %s has nothing after it",
+    "the name of a station whose restricted is %s is one text with nothing after it",
     (restricted) => {
       // GIVEN a station without a lock
       // WHEN its row is drawn
       render(<StationRow station={stationWith({ restricted })} nowHour={14} />);
 
-      // THEN the space of the lock is not left behind
-      expect(screen.getByText("강남구청 주차장").textContent).toBe("강남구청 주차장");
+      // THEN it is not split, and the space of the lock is not left behind
+      const paragraph = screen.getByText("강남구청 주차장");
+      expect(paragraph.textContent).toBe("강남구청 주차장");
+      expect(paragraph.childElementCount).toBe(0);
     },
   );
 
