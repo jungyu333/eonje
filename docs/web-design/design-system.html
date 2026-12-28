@@ -31,7 +31,7 @@
   --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:24px; --space-6:32px; --space-7:48px;
   --radius-none:0; --radius-pill:999px; --radius-box:16px;
   --border-width:1px; --focus-ring-width:3px; --focus-ring-offset:2px;
-  --size-touch:44px; --size-icon:22px; --size-icon-sm:16px; --size-popover:320px;
+  --size-touch:44px; --size-icon:22px; --size-icon-lg:40px;--size-icon-sm:16px; --size-popover:320px;
   --duration-fast:120ms; --duration-normal:200ms; --ease-out:cubic-bezier(.2,0,0,1); --delay-pending:300ms; --opacity-pending:.5;
   --breakpoint-md:768px; --width-content:720px;
   --z-header:10; --z-popover:20; --z-toast:30;
@@ -124,6 +124,11 @@ nav.toc{display:flex;gap:var(--space-4);flex-wrap:wrap;font-size:var(--text-capt
 .toast{display:inline-block;background:var(--color-bg-inverse);color:var(--color-text-inverse);padding:var(--space-3) var(--space-5);border-radius:var(--radius-pill);font-size:var(--text-caption);font-weight:var(--font-weight-bold)}
 .skel{background:var(--color-bg-subtle);height:16px;margin:8px 0}
 /* 상세와 찾기의 부품 */
+.blocked{display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:var(--space-7)}
+.blocked>svg{width:var(--size-icon-lg);height:var(--size-icon-lg);color:var(--color-text-tertiary);margin-bottom:var(--space-4)}
+.blocked .t{font-size:var(--text-heading);font-weight:var(--font-weight-bold);margin:0} .blocked .d{font-size:var(--text-caption);color:var(--color-text-secondary);margin:var(--space-1) 0 var(--space-3)}
+.blocked .go{background:none;border:0;padding:0 var(--space-2);min-height:var(--size-touch);font:inherit;font-size:var(--text-caption);font-weight:var(--font-weight-bold);color:var(--color-main);cursor:pointer;display:inline-flex;align-items:center;gap:var(--space-1)}
+.blocked .go svg{width:var(--size-icon-sm);height:var(--size-icon-sm)} .blocked .go.quiet{color:var(--color-text-secondary)}
 .textbtn{background:none;border:0;padding:0 4px;min-height:var(--size-touch);font:inherit;font-weight:var(--font-weight-bold);color:var(--color-text-primary);cursor:pointer;display:inline-flex;align-items:center}
 .seg{display:inline-flex;border:var(--border-width) solid var(--color-border-strong);border-radius:var(--radius-pill);padding:3px}
 .seg button{border:0;background:none;border-radius:var(--radius-pill);min-height:var(--size-touch);padding:0 16px;font:inherit;font-size:var(--text-caption);font-weight:var(--font-weight-bold);color:var(--color-text-primary);cursor:pointer}
@@ -252,7 +257,8 @@ dl.info{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:var(--sp
   <p class="name" style="margin-top:24px">기록이 없는 충전소</p>
   <p class="concl sm"><span>아직 기록이 충분하지 않아요</span></p>
   <p class="name" style="margin-top:24px">오류</p>
-  <p class="concl sm">불러오지 못했어요</p><p class="concl-sub">잠시 뒤에 다시 해 보세요.</p><button class="btn primary">다시 불러오기</button>
+  <div class="blocked"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"/><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/></svg><p class="t">불러오지 못했어요</p><p class="d">잠시 뒤에 다시 해 보세요.</p><button class="go"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>다시 불러오기</button><button class="go quiet">충전소 찾기</button></div>
+  <p class="sub" style="margin-top:8px">막힌 화면 (오류, 없는 주소, 없는 충전소). 내용 자리의 가운데에 놓고, 나가는 길은 알약이 아니라 글자다 (2026.12.28. 처음에는 가장 큰 글자의 제목과 메인 색 알약이었다).</p>
 </div><div class="phone">
   <p class="name" style="font-size:var(--text-title);font-weight:var(--font-weight-heavy)">내 충전소</p>
   <p class="sub" style="margin:8px 0 16px">최근 본 충전소가 여기에 모여요.</p>
