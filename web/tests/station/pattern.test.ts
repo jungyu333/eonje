@@ -100,6 +100,7 @@ function detailWith(fields: Partial<Detail> = {}): Detail {
     opening_hours: null,
     free_parking: null,
     restricted: null,
+    restriction: null,
     restriction_detail: null,
     note: null,
     charger_count: { total: 12, fast: 3, slow: 8 },

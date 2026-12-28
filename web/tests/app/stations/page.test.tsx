@@ -188,6 +188,24 @@ describe("a station", () => {
   });
 });
 
+describe("a restricted station", () => {
+  test("the screen says once who may use it, and not in the words of the operator", async () => {
+    // GIVEN a station with a restriction
+    serveStation({
+      restricted: true,
+      restriction: { kind: "residents", text: "거주자만 이용할 수 있어요" },
+      restriction_detail: "거주자외 출입제한",
+    });
+
+    // WHEN it is opened
+    const { container } = render(await stationPage());
+
+    // THEN the sentence of the API is there, and the text it was made of is not
+    expect(screen.getAllByText("거주자만 이용할 수 있어요")).toHaveLength(1);
+    expect(container.innerHTML).not.toContain("출입제한");
+  });
+});
+
 describe("the top row", () => {
   const PLACE = { lat: 37.5172, lng: 127.0413 };
 
