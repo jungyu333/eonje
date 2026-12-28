@@ -146,7 +146,7 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   the URL values, call a selector, answer through a serializer, raise a DRF exception). `selectors.py` holds every
   ORM query of the app and returns plain result objects. Rule modules (`stations/occupancy.py`, `stations/codes.py`,
   `stations/sentences.py`, `stations/restrictions.py`) never touch the database or import Django models: they take a `Protocol` or plain
-  numbers. `sentences.py` and `occupancy.py` never import each other: the selector takes
+  values. `sentences.py` and `occupancy.py` never import each other: the selector takes
   numbers from one and passes them to the other. Operator free text about a restriction (`limit_detail`) is never
   shown as written: `restrictions.py` sorts it into a kind by words, first match wins, and a text it is not sure
   of becomes `other` (a vaguer sentence is better than a wrong one); its word lists change together with
