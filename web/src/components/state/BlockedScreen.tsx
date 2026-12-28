@@ -25,7 +25,8 @@ export function BlockedScreen({
       <Icon aria-hidden className="mb-4 size-icon-lg text-tertiary" />
       <h1 className="text-heading leading-tight font-bold break-keep md:text-title">{title}</h1>
       <p className="mt-1 mb-3 text-caption text-secondary">{description}</p>
-      <div className="flex flex-col items-center">{children}</div>
+      {/* 누르는 것끼리는 8px 이상 떨어진다 (web-design.md 6장 `size-touch`) */}
+      <div className="flex flex-col items-center gap-2">{children}</div>
     </div>
   );
 }
