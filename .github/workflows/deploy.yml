@@ -44,13 +44,24 @@ jobs:
           ref: ${{ inputs.sha }}
 
       # 이 워크플로 파일은 롤백 때도 main의 것이 돈다. 그래서 필요한 이미지는 그 sha의 compose 파일로 정한다:
-      # backend 이미지를 올리기 전의 sha에는 backend-migrate 서비스도 eonje-backend 이미지도 없다
+      # backend 이미지를 올리기 전의 sha에는 backend-migrate 서비스도 eonje-backend 이미지도 없다.
+      # web은 서비스가 프로필 아래에 있던 sha에는 이미지가 없다: profiles가 없을 때만 요구한다
       - name: check images
         run: |
           images="eonje-collector eonje-airflow eonje-spark"
           if grep -q '^  backend-migrate:' infra/compose.node-a.yaml; then
             images="$images eonje-backend"
           fi
+          # web 서비스 블록(다음 서비스나 최상위 키 전까지) 안에 profiles 줄이 있는지 본다
+          if awk '
+              /^  web:/ { inside = 1; found = 1; next }
+              inside && /^(  )?[^ #]/ { inside = 0 }
+              inside && /^ +profiles:/ { profiled = 1 }
+              END { exit !(found && !profiled) }
+            ' infra/compose.node-a.yaml; then
+            images="$images eonje-web"
+          fi
+          echo "required images: $images"
           for image in $images; do
             docker manifest inspect "$REGISTRY/$image:$SHA" > /dev/null \
               || { echo "missing $REGISTRY/$image:$SHA"; exit 1; }
