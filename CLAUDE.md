@@ -73,8 +73,9 @@ backend/      # Django + DRF. Owns the serving (mart) tables: models and migrati
               #   schema.yaml (the generated OpenAPI spec, committed so that an API change shows up as a diff),
               #   tests/ (pytest-django; conftest.py runs DB tests in a throwaway schema). No auth/admin apps yet.
 web/          # Next (TypeScript, App Router). Calls the API only; no business logic. Separate Node project (pnpm).
-              #   Runs as a container on node A behind the `web` compose profile; not in production yet. Screens: find (`/`),
-              #   detail (`/stations/{id}`), my (`/my`).
+              #   Runs as a container on node A, deployed with the rest of the stack. Not public yet: its host port opens on
+              #   `WEB_BIND` only (the Tailscale address in production). Screens: find (`/`), detail (`/stations/{id}`),
+              #   my (`/my`).
               #   src/app/ (layout, page: the find screen, stations/[id]/, my/, healthz/route.ts, not-found, error,
               #   globals.css: the Tailwind theme, icon.svg, favicon.ico, apple-icon.png), src/api/ (schema.d.ts: generated types, client.ts, envelope.ts:
               #   unwrap, failure.ts: dataOrThrow), src/find/conditions.ts (URL query <-> conditions, no React),
