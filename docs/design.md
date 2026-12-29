@@ -167,7 +167,7 @@ eonje/
   web/                    # Next (TypeScript). API만 호출하고 로직은 없다. 따로 선 Node 프로젝트 (pnpm). 지금은 골격만 있다 (9장)
   docs/                   # 이 문서들
   infra/
-    compose.node-a.yaml   # 상시 노드: airflow, postgres, seaweedfs, spark master·worker, eonje-backend, eonje-web(프로필 `web`, 9장), cloudflared. 개발 PC도 이것을 사용
+    compose.node-a.yaml   # 상시 노드: airflow, postgres, seaweedfs, spark master·worker, eonje-backend, eonje-web, cloudflared. 개발 PC도 이것을 사용
     compose.node-b.yaml   # 보조 노드: spark worker, 모니터링, 로컬 백업 (B 추가 시)
     postgres/init.sh      # 첫 기동 시 airflow·eonje DB와 역할 생성. 비밀번호는 .env (compose configs로 주입)
     migrations/           # Alembic — models.py에서 autogenerate, 검토 후 커밋
@@ -1158,10 +1158,10 @@ Iceberg는 커밋마다 스냅샷을 하나 만들고, 스냅샷은 그때의 �
 - **CI** (PR): ruff, mypy, pytest, collector 이미지 스모크(`--help`, `alembic heads`), Spark 이미지 스모크(`--help`에 잡 목록, `spark-class` Master 실행)와 그 이미지 안에서 Spark 테스트(`make test-spark`), Airflow 이미지 빌드 + DAG 무결성 검사(`docker/airflow/check_dags.py`: DB 없이 모든 DAG를 import하고 규칙·`DockerOperator._private_environment` 확인), DB 테스트(compose의 Postgres), backend 검사(`make backend-check`)와 backend 이미지 스모크(컨테이너를 띄워 `/healthz` 요청, 키 없이는 `--check-config`가 실패하는지, 배포가 쓰는 `manage.py ensure_schema`·`migrate` 명령이 이미지 안에서 불리는지. 마지막 것은 DB 없이 `help`로 본다: 명령이 이미지에서 빠졌거나 `manage.py`가 돌지 않으면 실패한다. 2026.12.14). PR에서만 새 push가 진행 중인 실행을 취소한다 (main 실행은 배포 도중 끊기지 않게)
 - **바뀐 파일에 따라 job을 고른다** (`changes` job, `dorny/paths-filter`): Python 검사는 `.py`·의존성이 바뀔 때, collector 이미지는 `eonje/`·마이그레이션·Dockerfile, Airflow 이미지는 `dags/`·`docker/airflow/`, DB 테스트는 `eonje/`·`tests/`·`infra/`가 바뀔 때만, backend 검사와 이미지는 `backend/`·`docker/backend/`·`Makefile`, 그리고 backend 검사가 띄우는 Postgres의 정의(`infra/compose.node-a.yaml`·`infra/postgres/`)가 바뀔 때만. backend 이미지 잡은 다른 이미지 잡처럼 배포가 있는 main 실행에서도 돈다 (2026.12.14): `publish`가 이 이미지를 올리는데, PR에서 만든 빌드 캐시는 main에서 읽히지 않는다 (GitHub 캐시의 범위 규칙으로 알고 있다. 측정하지 않았다). #44의 main 실행에서 49초였다 (스모크 포함, 잡의 시작·종료 시각에서 계산). backend 검사(테스트)는 PR에서만 돈다. backend 검사는 `db` 잡처럼 compose의 Postgres를 띄우고 `make backend-migrate`를 돌린 뒤 `make backend-check`를 돈다: `init.sh`가 방금 만든 DB에서 스키마 만들기와 마이그레이션이 처음부터 되는지를 여기서 본다 (2026.12.09). 건너뛴 job은 통과로 친다. `ci.yml`이 바뀌면 전부 돈다
 - **테스트는 PR에서만 돈다** (2026.12.07). main에 올라갈 때는 Python 검사·DB 테스트·Spark 테스트를 건너뛰고 이미지 빌드, 스모크 테스트, DAG 무결성 검사만 한 뒤 푸시·배포한다. 같은 테스트가 PR과 main에서 두 번 돌던 것을 줄였다. 전제는 main에 PR(squash merge)로만 들어간다는 것이다. main에 직접 push하면 검사 없이 배포되므로 하지 않는다. PR 브랜치가 최신 main을 따라가지 않은 채 머지되면 합쳐진 결과는 테스트된 적이 없는 코드가 된다. 혼자 PR을 하나씩 올리는 동안은 감수한다
-- **배포할 것이 없으면 배포하지 않는다**: main push가 `eonje/`·`dags/`·`docker/tasks/`·`docker/airflow/`·backend 이미지에 들어가는 파일·`docker/backend/`·`infra/`·의존성·`deploy.yml`을 건드릴 때만 이미지를 전부 빌드해 푸시하고 배포한다. backend 쪽은 배포가 마트 마이그레이션을 적용하게 되면서 넣었다 (2026.12.14. 그전에는 backend 이미지를 PR에서만 빌드했다). `backend/` 전체가 아니라 Dockerfile이 복사하는 것만 나열한다 (`manage.py`, `config/`, `mart/`, `pyproject.toml`, `uv.lock`): 처음에는 폴더 전체를 넣어 `backend/tests/`만 고친 머지도 배포를 일으켰고, 리뷰에서 발견했다. 새 Django 앱을 넣으면 Dockerfile의 `COPY`와 함께 이 필터에도 더한다. 빠뜨려도 그 마이그레이션은 다음 배포에서 적용된다. `web/`은 아직 넣지 않는다: 웹 이미지는 화면 PR에서 올린다 (9장). 문서·테스트만 바뀐 머지는 검사만 돌고 끝난다 (배포마다 Airflow 컨테이너가 새 sha로 다시 만들어지므로 불필요한 재시작을 줄인다). 배포 job은 `publish` 성공만 본다. 조건이 없으면 기본 `success()`가 skipped된 조상 job(예: `.py` 변경이 없어 건너뛴 `check`) 때문에 배포를 건너뛴다 (2026.11.05 #18에서 발견, 그 배포는 수동 실행)
-- **이미지 푸시** (main, CI 전부 통과 후): `ghcr.io/jungyu333/eonje-collector`·`eonje-airflow`·`eonje-spark`·`eonje-backend`를 `<sha>`와 `main` 태그로 (`eonje-backend`는 2026.12.14부터. 운영에서는 아직 마이그레이션에만 쓴다, 9장). 배포는 항상 sha로 고른다. 워크플로 기본 권한은 `contents: read`, 푸시 잡만 `packages: write`. 패키지는 서버가 인증 없이 pull하도록 public이어야 한다. 공개 레포에서 워크플로가 처음 푸시한 패키지는 레포를 따라 public으로 생성된다(`eonje-spark`에서 확인, 2026.11.05). private으로 생기면 Package settings에서 public으로 바꾼다
+- **배포할 것이 없으면 배포하지 않는다**: main push가 `eonje/`·`dags/`·`docker/tasks/`·`docker/airflow/`·backend 이미지에 들어가는 파일·`docker/backend/`·`infra/`·의존성·`deploy.yml`을 건드릴 때만 이미지를 전부 빌드해 푸시하고 배포한다. backend 쪽은 배포가 마트 마이그레이션을 적용하게 되면서 넣었다 (2026.12.14. 그전에는 backend 이미지를 PR에서만 빌드했다). `backend/` 전체가 아니라 Dockerfile이 복사하는 것만 나열한다 (`manage.py`, `config/`, `mart/`, `pyproject.toml`, `uv.lock`): 처음에는 폴더 전체를 넣어 `backend/tests/`만 고친 머지도 배포를 일으켰고, 리뷰에서 발견했다. 새 Django 앱을 넣으면 Dockerfile의 `COPY`와 함께 이 필터에도 더한다. 빠뜨려도 그 마이그레이션은 다음 배포에서 적용된다. 웹도 같다 (2026.12.29, 9장 "웹을 운영에 띄우기"): 웹 이미지에 들어가는 파일과 `docker/web/`이 바뀌면 배포한다. `web/tests/`만 고친 머지는 배포하지 않는다 (`web/.dockerignore`가 이미지에서 빼는 것이다). 그전에는 `web/`을 넣지 않았다: 웹 이미지를 PR에서만 빌드했다. 문서·테스트만 바뀐 머지는 검사만 돌고 끝난다 (배포마다 Airflow 컨테이너가 새 sha로 다시 만들어지므로 불필요한 재시작을 줄인다). 배포 job은 `publish` 성공만 본다. 조건이 없으면 기본 `success()`가 skipped된 조상 job(예: `.py` 변경이 없어 건너뛴 `check`) 때문에 배포를 건너뛴다 (2026.11.05 #18에서 발견, 그 배포는 수동 실행)
+- **이미지 푸시** (main, CI 전부 통과 후): `ghcr.io/jungyu333/eonje-collector`·`eonje-airflow`·`eonje-spark`·`eonje-backend`·`eonje-web`을 `<sha>`와 `main` 태그로 (`eonje-backend`는 2026.12.14부터, `eonje-web`은 2026.12.29부터). 배포는 항상 sha로 고른다. 워크플로 기본 권한은 `contents: read`, 푸시 잡만 `packages: write`. 패키지는 서버가 인증 없이 pull하도록 public이어야 한다. 공개 레포에서 워크플로가 처음 푸시한 패키지는 레포를 따라 public으로 생성된다(`eonje-spark`에서 확인, 2026.11.05). private으로 생기면 Package settings에서 public으로 바꾼다
 - **CD** (`.github/workflows/deploy.yml`, CI가 이미지 푸시 뒤 호출. 수동 실행도 가능):
-  1. sha 형식을 확인하고, 그 sha를 체크아웃한 뒤 이미지가 GHCR에 있는지 확인. **필요한 이미지는 그 sha의 compose 파일로 정한다**: `backend-migrate` 서비스가 있을 때만 `eonje-backend`를 요구한다 (2026.12.14. 이유는 아래 롤백)
+  1. sha 형식을 확인하고, 그 sha를 체크아웃한 뒤 이미지가 GHCR에 있는지 확인. **필요한 이미지는 그 sha의 compose 파일로 정한다**: `backend-migrate` 서비스가 있을 때만 `eonje-backend`를 요구하고 (2026.12.14. 이유는 아래 롤백), `web` 서비스에 `profiles`가 없을 때만 `eonje-web`을 요구한다 (2026.12.29. 프로필 아래에 있던 sha에는 그 이미지가 없다)
   2. 러너가 Tailscale 임시 노드(`tag:ci`, OAuth 클라이언트)로 tailnet에 접속. ACL은 `tag:ci → eonje-a:22`만 허용하고, 저장할 때마다 정책 테스트로 확인한다
   3. `deploy` 계정으로 compose 파일 두 개, `init.sh`, 배포 스크립트를 `scp`
   4. 서버에 복사한 `infra/deploy/node-a.sh <sha>`를 ssh로 실행(표준입력으로 흘려 넣지 않음: `docker compose run`이 남은 스크립트를 먹는다): **`.env`에 `DJANGO_SECRET_KEY`가 있는지 확인**(아래) → 모든 이미지 pull(collector 포함, `--profile tools`) → **backend 설정 확인**(`manage.py check`. 2026.12.16, 9장 "운영에 띄우려고 바꾼 것") → Postgres·SeaweedFS 기동 → **실행 중인 태스크 컨테이너 대기**(Airflow가 띄운 eonje 이미지 컨테이너, 최대 5분. 마이그레이션과 Airflow 재시작이 수집 중인 태스크를 끊지 않게) → `migrate`(Alembic) → **`backend-migrate`**(마트: `ensure_schema` 다음 Django `migrate`. 아래) → 원본·웨어하우스 버킷 확인(둘 다 "만들었음" 또는 "이미 있음"이어야 통과) → `up -d --wait`(헬스체크 대기. backend도 여기서 뜬다) → **`ensure-iceberg-tables`**(Iceberg 테이블 생성·컬럼 추가. Spark 클러스터가 떠 있어야 하므로 `up` 뒤) → **`spark-check`**(둘 다 `timeout 300`. worker가 없으면 executor를 기다리며 멈추므로). 실패하면 그 자리에서 멈추고 `image.env`는 직전 성공 sha를 유지하며 `deploy` 브랜치도 옮기지 않는다. 컨테이너는 이미 새 이미지로 떠 있지만 수집은 Spark와 무관해서 계속 돈다
@@ -1178,6 +1178,7 @@ Iceberg는 커밋마다 스냅샷을 하나 만들고, 스냅샷은 그때의 �
 - 시크릿 (GitHub Actions): `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET`, `DEPLOY_SSH_KEY`(배포 전용 키, 서버 `authorized_keys`에서 `from="100.64.0.0/10"`과 포워딩 금지로 제한), `DEPLOY_KNOWN_HOSTS`(eonje-a 호스트 키, Tailscale 주소 기준)
 - 롤백: Actions 탭에서 deploy 워크플로를 sha(`~/eonje/image.env.prev`의 값)로 수동 실행. 이미지와 DAG가 함께 되돌아간다. 마이그레이션은 되돌리지 않으므로, 스키마를 바꾸는 변경은 이전 코드와도 호환되게 만든다
   - **롤백 때 도는 워크플로 파일은 main의 것이고, 서버에서 도는 compose 파일과 스크립트만 그 sha의 것이다.** 그래서 워크플로가 요구하는 이미지 목록을 고정해 두면, 목록에 이미지가 더해지기 전의 sha는 전부 "이미지가 없다"로 막힌다. `eonje-backend`를 더할 때 이것을 놓쳐서, 처음에는 "옛 sha로 되돌려도 된다"고만 적었다 (서버 쪽만 본 것이다). 워크플로를 고치다 알았고, 이미지 확인을 체크아웃 뒤로 옮겨 그 sha의 compose 파일을 보게 했다. 이미지를 더하는 다음 변경도 같은 방식으로 한다
+  - **서비스가 프로필 아래에 있던 sha로 되돌리면 그 컨테이너는 새 이미지로 계속 돈다.** 프로필이 걸린 서비스는 `up`의 대상도 아니고 `--remove-orphans`가 지우는 것도 아니다. `backend`(2026.12.16 전의 sha)와 `web`(2026.12.29 전의 sha)이 그렇다. 화면이 문제여서 되돌린 것이라면 노드에서 그 컨테이너를 직접 내린다
   - `eonje-backend`를 올리기 전의 sha(2026.12.14 이전)로 되돌려도 된다: 그 sha의 compose 파일과 스크립트에는 `backend-migrate` 단계가 없다. `mart`의 테이블은 남지만 옛 코드는 그 스키마를 보지 않는다. 이전 main의 compose 파일에 `backend-migrate`가 없어 확인에서 빠지는 것까지는 봤고, 실제 롤백은 해 보지 않았다
   - 롤백은 순서가 정방향과 반대가 된다: 옛 Airflow 이미지가 먼저 뜨고 `deploy` 브랜치는 배포가 끝난 뒤에 옮겨지므로, 그사이 새 DAG가 옛 이미지에서 import된다. 그래서 `eonje_airflow`는 추가만 한다(이름을 지우거나 바꾸지 않는다)
   - **`eonje_airflow`가 없던 sha(`feat/fetch-master` 머지 이전)로 되돌릴 때는 `deploy` 브랜치를 먼저 그 sha로 옮긴 뒤**(`git push --force origin <sha>:refs/heads/deploy`) deploy 워크플로를 실행한다. 옛 DAG는 새 이미지에서도 돈다
@@ -2073,7 +2074,16 @@ backend의 층 (2026.12.15 결정). Django는 규칙을 어디에 둘지 정해 
 - **환경 변수는 한 파일에서만 읽는다** (`web/src/env.ts`. `eonje/config.py`, `backend/config/settings.py`와 같은 규칙). 골격은 읽는 값이 없다. API 주소가 첫 값이 된다. 브라우저에 내보내는 값(`NEXT_PUBLIC_`)은 빌드할 때 이미지에 박히므로 비밀 값을 넣지 않는다
 - **주소는 둘이다.** `/`(확인용 한 줄)와 `GET /healthz`(`{"status": "ok"}`, API를 부르지 않는다). compose 헬스체크와 CI의 이미지 확인이 쓴다
 - **포트는 3000이다.** 호스트에는 `${WEB_BIND:-127.0.0.1}:3000`으로 연다 (backend의 `BACKEND_BIND`와 같은 방식)
-- **운영에는 아직 띄우지 않는다.** compose 서비스를 프로필 `web` 아래에 두고, 이미지는 CI에서 빌드와 확인만 한다 (GHCR에 올리지 않는다). 띄우는 것은 화면 PR에서 한다
+- **운영에는 아직 띄우지 않는다.** compose 서비스를 프로필 `web` 아래에 두고, 이미지는 CI에서 빌드와 확인만 한다 (GHCR에 올리지 않는다). 띄우는 것은 화면 PR에서 한다 (2026.12.29에 띄운다: 아래 "웹을 운영에 띄우기")
+
+웹을 운영에 띄우기 (2026.12.29 결정, 브랜치 `feat/web-deploy`. 화면이 아니라 배포의 PR이다):
+- **웹은 스택과 함께 배포된다.** compose의 `web` 서비스에서 프로필을 뗀다. 배포 스크립트는 고치지 않는다: 이미지는 `pull`이 받고, 마지막 `up -d --wait`가 띄우고 헬스체크(`/healthz`)를 기다린다. 웹이 뜨지 않으면 배포는 실패로 끝난다
+- **이미지는 main에서 올린다.** `web-image` 잡이 배포가 있는 main 실행에서도 돌고 (다른 이미지 잡과 같다), `publish`가 `eonje-web`을 올린다. `make web-check`(테스트와 빌드)는 PR에서만 돈다
+- **웹만 바뀐 머지도 전체를 배포한다.** 이미지 태그가 커밋 sha라서 배포마다 Airflow, Spark, backend 컨테이너가 새로 만들어진다. 웹은 가장 자주 바뀔 부분이라 그 횟수가 는다. 스크립트가 수집 중인 태스크를 기다리므로 수집은 끊기지 않는다. 웹만 따로 배포하는 길은 스크립트를 둘로 나눠야 해서 이번에는 하지 않는다 (12장)
+- **노드 밖에서 보려면 `WEB_BIND`를 준다.** 기본은 `127.0.0.1`이라 그대로면 노드 안에서만 열린다. 노드의 `.env`에 `WEB_BIND=<Tailscale 주소>`를 넣는다 (`BACKEND_BIND`와 같은 방식. 사람이 넣는다). 공개(8단계) 뒤에는 Tunnel이 compose 네트워크 안에서 `web:3000`으로 보내므로 이 포트는 확인용으로만 남는다
+- **메모리 제한을 둔다.** 제한이 없으면 웹이 잘못될 때 같은 노드의 Postgres를 밀어낸다. 값은 개발 PC에서 컨테이너의 사용량을 재고 정한다 (아래 "만든 것"에 적는다)
+- **backend보다 먼저 떠도 된다.** `/healthz`는 API를 부르지 않고, 화면은 요청마다 API를 부른다. `depends_on`을 두지 않는다: backend가 잠깐 없으면 그동안의 화면이 오류 화면일 뿐이다
+- **요청 ID는 넣지 않는다** (2026.12.29). 웹은 Tailscale 안에서만 열리고 쓰는 사람이 우리뿐이라 두 로그를 시각으로 맞춰 볼 수 있다. 공개 전에 다시 정한다 (12장)
 - 이미지는 Next의 `standalone` 출력으로 만든다. root가 아닌 사용자로 돈다. 개발은 컨테이너 없이 PC에서 개발 서버를 띄운다 (`make web-run`). 컨테이너는 배포될 이미지를 확인할 때만 쓴다 (`make web-up`)
 - **스타일 도구와 지도·차트 라이브러리는 골격에 넣지 않는다.** 화면을 만들 때 디자인과 함께 정한다 (12장)
 - **Next의 사용 통계 전송을 끈다** (`NEXT_TELEMETRY_DISABLED=1`. make 타깃, 이미지, CI). 기본값은 Vercel로 보낸다
@@ -2408,7 +2418,8 @@ UI 점검으로 고친 것 (2026.12.28, 브랜치 `fix/web-ui-walkthrough`. 운�
   - **목록에 줄이 없는 값은 펼친 목록에서 풀 수 없다.** 이름 없는 시설(`facility=BO`)이나 목록에 없는 지역 코드가 주소에 있으면 알약은 "시설 1곳"으로 켜져 있는데 펼친 목록에 그 줄이 없다. 다른 줄을 골랐다가 풀어야 없어진다. 화면의 링크로는 생기지 않고 손으로 적거나 공유된 주소에서만 생긴다 (테스트를 쓰다 코드에서 읽은 것이다. 띄워 보지 않았다). 켜진 알약에 "지우기"를 둘지 정한다
   - ~~파비콘이 없어 콘솔에 `favicon.ico` 404가 남는다~~ 아이콘 파일 셋을 넣었다 (2026.12.27, web-design.md 2장)
   - 좁은 화면의 없는 주소 화면에는 검색창이 없다 (헤더가 넓은 화면에만 있다). "충전소 찾기" 단추는 있다. web-design.md 4장의 표를 맞췄다
-- backend의 요청 ID: 넣지 않았다 (9장 "API의 기반"). 웹이 API를 부르기 시작하면 웹의 로그와 backend의 로그를 한 요청으로 잇는 수단이 없다. 화면 PR에서는 넣지 않는다 (2026.12.26): backend를 고쳐야 하는 일이라 화면과 따로 간다. 운영에 띄우는 PR(11장 7-3) 전에 넣을지 정한다
+- backend의 요청 ID: 넣지 않았다 (9장 "API의 기반"). 웹이 API를 부르기 시작하면 웹의 로그와 backend의 로그를 한 요청으로 잇는 수단이 없다. 화면 PR에서는 넣지 않는다 (2026.12.26): backend를 고쳐야 하는 일이라 화면과 따로 간다. 운영에 띄우는 PR에서도 넣지 않았다 (2026.12.29, 9장 "웹을 운영에 띄우기"). 공개(8단계) 전에 넣을지 정한다
+- 웹만 바뀐 머지도 스택 전체를 다시 띄운다 (9장 "웹을 운영에 띄우기"). 화면을 자주 고치는 동안 Airflow와 Spark가 그만큼 자주 재시작된다. 불편해지면 웹만 배포하는 길을 만든다 (스크립트를 나누고, 웹의 이미지 태그를 따로 둔다)
 - 상세 화면에서 보지 못한 것 (2026.12.27, 9장 "상세 화면으로 만든 것"):
   - **실제 기기에서 본 것이 없다.** 휴대폰에서 13px 칸을 누르는 것, 기기의 공유 창, 홈 화면의 아이콘, 알림이 아래 탭을 가리지 않는지. Safari와 Firefox의 뒤로 가기도 보지 않았다 (화면 없는 Chrome만 썼다)
   - ~~길찾기가 카카오맵에서 길찾기 화면으로 열리는지~~ 사용자가 눌러 봤다 (2026.12.27). 브라우저 탭의 아이콘과 상세 맨 아래의 출처 줄도 사용자가 봤다
