@@ -258,12 +258,12 @@ make web-types                 # API가 바뀌면: 스펙에서 타입을 다시
 
 ```bash
 make build             # eonje-web:dev 포함
-make web-up            # 컨테이너 시작, 헬스체크 대기
+make web-up            # 컨테이너 시작, 헬스체크 대기 (make web-run이 떠 있으면 3000번이 겹친다)
 curl http://127.0.0.1:3000/healthz   # {"status":"ok"}
 make web-down
 ```
 
-- `make up`·`make down`은 web을 건드리지 않는다. compose 프로필 `web` 아래에 있어서다. 운영에도 아직 띄우지 않는다
+- `make up`은 web 컨테이너를 띄우지 않는다 (`--scale web=0`). 개발 서버(`make web-run`)가 3000번을 쓰기 때문이다. 떠 있는 web 컨테이너는 `make up`이 내린다. 운영에서는 배포가 다른 서비스와 함께 띄운다
 - 개발은 컨테이너 없이 `make web-run`으로 한다. 컨테이너는 배포될 이미지를 확인할 때만 쓴다
 
 ## 운영 노드 (eonje-a)
@@ -293,11 +293,11 @@ main에 머지되면 CI가 이미지를 GHCR에 푸시하고 eonje-a에 배포�
 매일 맞춘다. 수집한 상태는 10분마다 관측 테이블(`stg.obs_status`)로 적재하고, 이어서 관측을 직전 상태와 비교해
 상태 전이(`core.evt_transition`)를 만들고, 전이에서 충전기가 점유된 구간(`core.fact_session`)을 만든다.
 Iceberg 테이블은 매일 정리한다(`lake_maintenance_daily`). 서빙 쪽은 Django 프로젝트(`backend/`)와 마트 테이블,
-웹(`web/`)의 찾기, 상세, 내 충전소 화면까지 있다 (운영에는 아직 띄우지 않았다). 마트 테이블은 운영 DB에도 만들어져 있다 (배포가 마이그레이션을 적용한다).
+웹(`web/`)의 찾기, 상세, 내 충전소 화면까지 있다. 웹도 운영에서 돌고, 아직 공개하지 않아 Tailscale 주소로만 연다. 마트 테이블은 운영 DB에도 만들어져 있다 (배포가 마이그레이션을 적용한다).
 충전소·충전기 정보의 복사와 점유 집계는 DAG(`ev_aggregate_daily`, KST 04:00)가 매일 돌린다 (2026.12.15에 켰다).
 조회 API는 충전소 목록(`GET /v1/stations`)과 상세(`GET /v1/stations/{stat_id}`), 목록을 거르는 선택지(`GET /v1/districts`, `GET /v1/facilities`)가 있고, 운영에서는 Tailscale 주소로만 연다.
 디자인 검토는 끝났다 ([화면 디자인](docs/web-design.md)). 화면 전에 API에 더할 것(속도별 패턴, 문장, 고장 표시)도 넣었다.
-다음은 상세 화면이고, 그 뒤에 웹을 운영에 띄운다
+다음은 공개다: 도메인, Cloudflare Tunnel, 방문 측정
 ([설계 §11](docs/design.md#11-구현-순서-우선순위)).
 
 ## 데이터 출처

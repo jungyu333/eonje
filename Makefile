@@ -51,8 +51,10 @@ run:             ## job 실행. 예: make run JOB=fetch-delta RUN_ID=manual__x R
 	$(if $(and $(JOB),$(RUN_ID),$(RUN_AFTER)),,$(error usage: make run JOB=<job> RUN_ID=<id> RUN_AFTER=<ISO 8601 with offset like 2026-10-28T01:10:00+00:00>))
 	uv run python -m eonje.cli $(JOB) --run-id $(RUN_ID) --run-after $(RUN_AFTER)
 
-up:              ## 로컬 인프라 시작. 일부만: make up SERVICES=postgres
-	$(COMPOSE) up -d --wait $(SERVICES)
+# web 컨테이너는 make up이 띄우지 않는다: 개발은 make web-run(개발 서버)이 3000번을 쓴다.
+# 운영의 배포 스크립트는 compose를 직접 불러 web까지 띄운다. 이 PC에서 컨테이너로 보려면 make web-up
+up:              ## 로컬 인프라 시작 (web 컨테이너 제외: make web-up). 일부만: make up SERVICES=postgres
+	$(COMPOSE) up -d --wait $(if $(strip $(SERVICES)),$(SERVICES),--scale web=0)
 
 down:            ## 로컬 인프라 중지 (데이터 볼륨 유지)
 	$(COMPOSE) down
@@ -229,8 +231,8 @@ endif
 web-run:         ## web 개발 서버. http://127.0.0.1:3000. 부를 backend는 API=http://<주소>:8000 (없으면 make backend-run의 것)
 	cd web && pnpm dev
 
-web-up:          ## web 컨테이너 시작 (make build 먼저). http://127.0.0.1:3000/healthz
-	$(COMPOSE) --profile web up -d --wait web
+web-up:          ## web 컨테이너 시작 (make up은 띄우지 않는다. make build 먼저). http://127.0.0.1:3000
+	$(COMPOSE) up -d --wait web
 
-web-down:        ## web 컨테이너 중지·삭제 (make down은 프로필 서비스를 건드리지 않는다)
-	$(COMPOSE) --profile web rm -sf web
+web-down:        ## web 컨테이너만 중지·삭제 (make web-run이 3000번을 쓰려면 먼저 내린다)
+	$(COMPOSE) rm -sf web
