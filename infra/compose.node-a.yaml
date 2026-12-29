@@ -478,8 +478,10 @@ services:
 
   web:
     image: ${EONJE_IMAGE_REPO:-eonje}-web:${EONJE_IMAGE_TAG:-dev}
-    profiles: [ "web" ]
     restart: unless-stopped
+    # backend를 기다리지 않는다 (depends_on 없음): /healthz는 API를 부르지 않고, 화면은 요청마다 API를 부른다.
+    # 제한은 잰 값에서 정했다 (design.md 9장 "웹을 운영에 띄우기"): 제한이 있으면 Node가 힙을 그에 맞춰 줄인다
+    mem_limit: 512m
     environment:
       # backend를 compose 네트워크 안의 이름으로 부른다. Next 서버만 읽는 값이다 (web/src/env.ts)
       API_BASE_URL: http://backend:8000
