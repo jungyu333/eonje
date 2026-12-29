@@ -258,12 +258,12 @@ make web-types                 # API가 바뀌면: 스펙에서 타입을 다시
 
 ```bash
 make build             # eonje-web:dev 포함
-make web-up            # 컨테이너 시작, 헬스체크 대기
+make web-up            # 컨테이너 시작, 헬스체크 대기 (make web-run이 떠 있으면 3000번이 겹친다)
 curl http://127.0.0.1:3000/healthz   # {"status":"ok"}
 make web-down
 ```
 
-- `make up`·`make down`은 web을 건드리지 않는다. compose 프로필 `web` 아래에 있어서다. 운영에도 아직 띄우지 않는다
+- `make up`은 web 컨테이너를 띄우지 않는다 (`--scale web=0`). 개발 서버(`make web-run`)가 3000번을 쓰기 때문이다. 떠 있는 web 컨테이너는 `make up`이 내린다. 운영에서는 배포가 다른 서비스와 함께 띄운다
 - 개발은 컨테이너 없이 `make web-run`으로 한다. 컨테이너는 배포될 이미지를 확인할 때만 쓴다
 
 ## 운영 노드 (eonje-a)
