@@ -53,8 +53,10 @@ eonje/        # Pure Python package. Never imports airflow.
               #             mart.py (dimension read, sessions overlapping a window, JDBC write to a staging
               #             table in the mart schema)
   transform/  # Pure functions. Spark DataFrame in -> DataFrame out. No I/O. (dates.py is plain Python, no Spark.)
-              #   text.py holds the raw-string cleanup shared by dims.py and observations.py.
-              #   mart_dims.py picks the mart rows (served regions, fast/slow) and owns the mart column lists.
+              #   text.py holds the raw-string cleanup shared by dims.py and observations.py, and the station
+              #   name cleanup that mart_dims.py applies.
+              #   mart_dims.py picks the mart rows (served regions, fast/slow, cleaned station name) and owns the
+              #   mart column lists.
               #   occupancy.py picks the chargers to aggregate and turns sessions and observed time into the
               #   hourly aggregate rows (charger, station, station by speed).
   codes/      # Versioned code tables (YAML) + loader
@@ -330,6 +332,14 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   Code values are stored as received. Keys are a surrogate `id` plus a unique constraint on the natural key; the `id`
   changes on every reload, so never expose it. No database foreign keys between mart tables (`db_constraint=False`):
   the aggregate job replaces whole tables. `dow` is 1=Mon ... 7=Sun, as in `core.dim_date` (design.md section 6).
+- **A station name is cleaned only on the way to the mart** (`clean_station_name` in `transform/text.py`, called by
+  `mart_stations`). `core.dim_station.stat_nm` stays as received: cleaning it in `transform/dims.py` would write a new
+  SCD2 row for every renamed station each time the rule changes. Only listed shapes are removed (leading
+  underscores, one leading `(NN년)` or `(출입제한)`; inner underscores become spaces). Company marks such as `(주)`
+  are part of the name: never strip "any leading parenthesis". `(임시중단 ...)` stays too: stripping a mark that is
+  still true would show a closed station as usable. A new shape goes into `_NAME_MARKS`
+  and into design.md section 6 ("충전소 이름의 정리"). The list is sorted and searched in the database by this
+  column, so a name is never fixed in the API or the web.
 - **Mart tables are replaced whole, never written in place.** Spark writes a staging table (`<table>__stg`) over
   JDBC; the driver then runs `TRUNCATE` + `INSERT ... SELECT` + drop staging in one transaction with a
   `lock_timeout`, leaving `id` out of the column list. Tables written by one job are swapped in the same

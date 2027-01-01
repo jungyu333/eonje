@@ -14,7 +14,11 @@ from django.db.models import F, Q, Value
 
 
 class Station(models.Model):
-    """충전소. core.dim_station의 현재 버전을 복사한 것이다."""
+    """충전소. core.dim_station의 현재 버전을 복사한 것이다.
+
+    stat_nm만 차원의 값과 다를 수 있다: 파이프라인이 복사하면서 이름을 다듬는다
+    (design.md 6장 "충전소 이름의 정리").
+    """
 
     stat_id = models.TextField(primary_key=True)
     stat_nm = models.TextField(null=True)
