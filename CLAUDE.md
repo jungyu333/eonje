@@ -213,8 +213,9 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   record what it was before and why it changed. A component edited first leaves the two documents stale.
   **The design is refined, not replaced.** UI/UX review uses the `impeccable` skill (`critique`, `audit`, then
   `clarify`, `onboard`, `harden`, `adapt`, `layout`, `typeset`, `polish`); never start its new-look flow (`shape`,
-  new work, the look-pick page). A review covers both how a screen works and how finished it looks: tell the
-  review agent so, or it reports usability only. `PRODUCT.md` at the root is the product summary that skill reads; the design authority stays
+  new work, the look-pick page), and use `bolder`, `overdrive` or `colorize` only when the user picks them. A
+  review covers both how a screen works and how finished it looks: tell the review agent so, or it reports
+  usability only. `PRODUCT.md` at the root is the product summary that skill reads; the design authority stays
   `docs/web-design.md`, so never create a `DESIGN.md` (on Windows the skill takes `docs/design.md` for one: tell
   its review agents where the real one is). A suggestion that differs from `docs/web-design.md` is shown to the
   user, not applied (design.md section 11, 7-4).
