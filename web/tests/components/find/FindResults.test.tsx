@@ -299,7 +299,15 @@ describe("nothing found", () => {
     renderResults(given, NOTHING_FOUND);
 
     // THEN the word is kept only when there is something else to take away
-    expect(screen.getByRole("link", { name: "조건 지우기" })).toHaveAttribute("href", href);
+    const message = screen.getByRole("heading", { level: 2 }).parentElement!;
+    expect(within(message).getByRole("link", { name: "조건 지우기" })).toHaveAttribute(
+      "href",
+      href,
+    );
+    // The filter bar may have a link of the same name: it leads to the same place
+    for (const link of screen.getAllByRole("link", { name: "조건 지우기" })) {
+      expect(link).toHaveAttribute("href", href);
+    }
   });
 });
 

@@ -5,6 +5,7 @@ import {
   type Conditions,
   findHref,
   hasConditions,
+  hasFilters,
   lastPage,
   listValues,
   PAGE_SIZE,
@@ -13,6 +14,7 @@ import {
   toApiQuery,
   withCondition,
   withoutFields,
+  withoutFilters,
   withPage,
 } from "@/find/conditions";
 
@@ -115,6 +117,37 @@ describe("hasConditions", () => {
     // GIVEN a single condition other than the page
     // WHEN it is asked whether there is something to look for
     const found = hasConditions({ [key]: value });
+
+    // THEN there is
+    expect(found).toBe(true);
+  });
+});
+
+describe("hasFilters", () => {
+  test.each<[string, Conditions]>([
+    ["no conditions", {}],
+    ["only a search word", { q: "강남" }],
+    ["only a page", { page: "2" }],
+    ["a search word and a page", { q: "강남", page: "2" }],
+  ])("%s is no filter", (_case, conditions) => {
+    // GIVEN an address that narrows nothing down
+    // WHEN it is asked whether a filter is on
+    const found = hasFilters(conditions);
+
+    // THEN there is nothing to clear
+    expect(found).toBe(false);
+  });
+
+  test.each<[ConditionKey, string]>([
+    ["sigungu_code", "11680"],
+    ["facility", "A0"],
+    ["speed", "fast"],
+    ["restricted", "false"],
+    ["restricted", "true"],
+  ])("%s=%s alone is a filter", (key, value) => {
+    // GIVEN a single filter
+    // WHEN it is asked whether a filter is on
+    const found = hasFilters({ [key]: value });
 
     // THEN there is
     expect(found).toBe(true);
@@ -243,6 +276,45 @@ describe("withCondition", () => {
 
     // WHEN one link changes a condition
     withCondition(conditions, "speed", value);
+
+    // THEN the original is as it was
+    expect(conditions).toStrictEqual({ q: "a", speed: "fast", page: "3" });
+  });
+});
+
+describe("withoutFilters", () => {
+  const FILTERS: Conditions = {
+    sigungu_code: "11680",
+    facility: "A0",
+    speed: "fast",
+    restricted: "false",
+  };
+
+  test("only the search word is left", () => {
+    // GIVEN the third page of a search with every filter on
+    // WHEN the filters are cleared
+    const next = withoutFilters({ q: "강남", ...FILTERS, page: "3" });
+
+    // THEN the word is searched again from the first page
+    expect(next).toStrictEqual({ q: "강남" });
+  });
+
+  test("without a search word nothing is left", () => {
+    // GIVEN the third page of a list with every filter on and no word
+    // WHEN the filters are cleared
+    const next = withoutFilters({ ...FILTERS, page: "3" });
+
+    // THEN there is no key for the word either, and the address is the first screen
+    expect(next).toStrictEqual({});
+    expect(findHref(next)).toBe("/");
+  });
+
+  test("the given object is left alone", () => {
+    // GIVEN conditions that other links on the screen also start from
+    const conditions: Conditions = { q: "a", speed: "fast", page: "3" };
+
+    // WHEN one link clears the filters
+    withoutFilters(conditions);
 
     // THEN the original is as it was
     expect(conditions).toStrictEqual({ q: "a", speed: "fast", page: "3" });
