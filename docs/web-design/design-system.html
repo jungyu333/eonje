@@ -99,22 +99,23 @@ nav.toc{display:flex;gap:var(--space-4);flex-wrap:wrap;font-size:var(--text-capt
 
 /* 누르는 것 */
 .pills{display:flex;gap:var(--space-4) var(--space-2);flex-wrap:wrap;align-items:center;margin:var(--space-3) 0}
-.pill{border:var(--border-width) solid var(--color-border);border-radius:var(--radius-pill);padding:0 16px;font:inherit;font-size:var(--text-caption);font-weight:var(--font-weight-bold);background:var(--color-bg-base);color:var(--color-text-primary);min-height:var(--size-control-sm);position:relative;display:inline-flex;align-items:center;gap:2px;white-space:nowrap;cursor:pointer;transition:background-color var(--duration-fast) var(--ease-out)}
+.pill{border:var(--border-width) solid var(--color-border);border-radius:var(--radius-pill);padding:0 16px;font:inherit;font-size:var(--text-caption);font-weight:var(--font-weight-bold);background:var(--color-bg-base);color:var(--color-text-primary);min-height:var(--size-control-sm);position:relative;display:inline-flex;align-items:center;gap:var(--space-1);white-space:nowrap;cursor:pointer;transition:background-color var(--duration-fast) var(--ease-out)}
 .pill:hover,.pill.is-hover{background:var(--color-bg-subtle)}
 .pill[aria-pressed=true]{background:var(--color-bg-inverse);color:var(--color-text-inverse);border-color:var(--color-bg-inverse)}
-/* 필터 알약 (2027.01.01): 보이는 높이는 36px이고 누르는 자리는 44px이다. 위아래로 4px씩 보이지 않는 자리가 더 있다 */
-.pill::after,.pair button::after{content:"";position:absolute;inset:-4px 0}
+/* 필터 알약 (2027.01.01): 보이는 높이는 36px이고 누르는 자리는 44px이다. 44px 높이의 보이지 않는 자리를 가운데에 둔다.
+   위아래로 4px씩 빼는 것(inset)으로는 42px이 된다: 그 기준이 테두리 안쪽이다 (리뷰에서 쟀다) */
+.pill::after,.pair button::after{content:"";position:absolute;left:0;right:0;top:50%;height:var(--size-touch);transform:translateY(-50%)}
 .pill svg{width:var(--size-icon-sm);height:var(--size-icon-sm);flex:none}
 /* 목록을 펼치는 알약: 화살표가 붙고, 펼치면 뒤집히며 테두리가 짙어진다 */
-.pill.pick{padding-right:10px} .pill.pick.open{border-color:var(--color-border-strong)} .pill.pick.open svg{transform:rotate(180deg)}
+.pill.pick{padding-right:var(--space-3)} .pill.pick.open{border-color:var(--color-border-strong)} .pill.pick.open svg{transform:rotate(180deg)}
 /* 켜고 끄는 알약: 켜지면 체크가 붙는다 */
-.pill.check[aria-pressed=true]{padding-left:10px;gap:4px}
-/* 둘 중 하나만 고르는 알약: 붙은 한 덩어리. 넘치는 것을 자르지 않는다: 자르면 누르는 자리(위아래 4px)까지 잘린다 */
-.pair{display:inline-flex;height:var(--size-control-sm);border:var(--border-width) solid var(--color-border);border-radius:var(--radius-pill)}
-.pair button{position:relative;border:0;background:var(--color-bg-base);color:var(--color-text-primary);padding:0 14px;font:inherit;font-size:var(--text-caption);font-weight:var(--font-weight-bold);cursor:pointer;transition:background-color var(--duration-fast) var(--ease-out)}
-.pair button:first-child{border-radius:var(--radius-pill) 0 0 var(--radius-pill)} .pair button:last-child{border-radius:0 var(--radius-pill) var(--radius-pill) 0}
-.pair button+button{border-left:var(--border-width) solid var(--color-border)}
-.pair button:hover{background:var(--color-bg-subtle)} .pair button[aria-pressed=true]{background:var(--color-bg-inverse);color:var(--color-text-inverse)}
+.pill.check[aria-pressed=true]{padding-left:var(--space-3)}
+/* 둘 중 하나만 고르는 알약: 붙은 한 덩어리. 테두리는 칸마다 있고 사이의 선은 끝 칸의 왼쪽 테두리 하나다.
+   초점이 온 칸은 옆 칸 위로 올라온다: 그대로 두면 뒤에 오는 칸의 바탕이 앞 칸의 초점 테두리를 덮는다 */
+.pair{display:inline-flex}
+.pair button{position:relative;height:var(--size-control-sm);border:var(--border-width) solid var(--color-border);background:var(--color-bg-base);color:var(--color-text-primary);padding:0 var(--space-4);font:inherit;font-size:var(--text-caption);font-weight:var(--font-weight-bold);cursor:pointer;transition:background-color var(--duration-fast) var(--ease-out)}
+.pair button:first-child{border-radius:var(--radius-pill) 0 0 var(--radius-pill);border-right:0} .pair button:last-child{border-radius:0 var(--radius-pill) var(--radius-pill) 0}
+.pair button:hover{background:var(--color-bg-subtle)} .pair button[aria-pressed=true]{background:var(--color-bg-inverse);color:var(--color-text-inverse);border-color:transparent} .pair button:focus-visible{position:relative;z-index:1}
 /* 필터 줄: 넓은 화면은 한 줄, 좁은 화면은 두 줄 (지역과 시설, 그 아래 급속·완속과 누구나). "조건 지우기"는 첫 줄의 끝 */
 .filters{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-4) var(--space-2);margin:var(--space-3) 0} .filters .grp{display:inline-flex;gap:var(--space-2)}
 .filters .clear{margin-left:auto;font-size:var(--text-caption);color:var(--color-text-secondary);min-height:var(--size-control-sm)}

@@ -293,6 +293,19 @@ describe("nothing found", () => {
     ["a word only", { q: "zzz" }, "/"],
     ["a filter only", { speed: "fast" }, "/"],
     ["a word and a page", { q: "zzz", page: "3" }, "/"],
+    ["a filter and a page", { speed: "fast", page: "3" }, "/"],
+    [
+      "a word, every filter and a page",
+      {
+        q: "zzz",
+        sigungu_code: "11680",
+        facility: "B0",
+        speed: "fast",
+        restricted: "false",
+        page: "3",
+      },
+      "/?q=zzz",
+    ],
   ])("with %s clearing the conditions leads to the next wider search", (_case, given, href) => {
     // GIVEN an empty list for those conditions
     // WHEN the results are drawn

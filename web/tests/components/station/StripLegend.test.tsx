@@ -37,15 +37,26 @@ test.each([
   expect(screen.getByText(sentence)).toBeInTheDocument();
 });
 
-test("the scale and the word for now are there to read", () => {
+test("a screen reader reads the sentence about the day", () => {
   // GIVEN a Friday
   // WHEN the legend is drawn
   render(<StripLegend dow={FRIDAY} />);
 
-  // THEN none of the words is hidden from a screen reader
+  // THEN the sentence is not in a hidden part
+  expect(screen.getByText("금요일은 보통 이래요").closest("[aria-hidden]")).toBeNull();
+});
+
+test("the scale and now are seen but not read out, like the strips they explain", () => {
+  // GIVEN a Friday
+  // WHEN the legend is drawn
+  render(<StripLegend dow={FRIDAY} />);
+
+  // THEN the words are on the screen, and they and the sample of now are in a hidden part
   for (const word of ["여유", "붐빔", "지금"]) {
-    expect(screen.getByText(word).closest("[aria-hidden]")).toBeNull();
+    expect(screen.getByText(word)).toBeVisible();
+    expect(screen.getByText(word).closest('[aria-hidden="true"]')).not.toBeNull();
   }
+  expect(nowSample().closest('[aria-hidden="true"]')).not.toBeNull();
 });
 
 test("the sample of now is outlined like the current hour of a strip", () => {
@@ -56,10 +67,9 @@ test("the sample of now is outlined like the current hour of a strip", () => {
   // WHEN the legend is drawn
   render(<StripLegend dow={FRIDAY} />);
 
-  // THEN the sample looks like what it explains, and only the word is read out
+  // THEN the sample looks like what it explains
   expect(outlineClasses(nowSample())).toEqual(outlineClasses(currentHour));
   expect(nowSample()).toHaveClass("outline-2", "-outline-offset-2", "outline-now");
-  expect(nowSample()).toHaveAttribute("aria-hidden", "true");
 });
 
 test.each([0, 8])("on the unknown day %i only the sentence about the day is missing", (dow) => {

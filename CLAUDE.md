@@ -242,8 +242,11 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   header has no search box on `/`, where the screen has its own). A selected filter uses the inverse colours, not the main
   colour; the search box shows focus as a thin border on the pill, one of two exceptions to the 3px focus ring (the heatmap is the other).
   Filter pills differ by what they do (`PILL` toggles, `PILL_PICKER` opens a list, `PILL_PAIR_ITEM` is one of two,
-  in `components/ui/button.ts`). A pill shows 36px (`h-control-sm`) and is pressed at 44px through `after:`, so
-  rows of pills keep 16px between them, and the joined pair puts its border on each item, not on the wrapper.
+  in `components/ui/button.ts`). A pill shows 36px (`h-control-sm`) and is pressed at 44px: `after:` holds a
+  44px-high area centred on it (`after:top-1/2 after:h-touch after:-translate-y-1/2`). Do not use an inset for
+  that: it is measured from inside the border and gave 42px, and jsdom tests do not measure sizes, so measure in
+  a browser. Rows of pills keep 16px between them. In the joined pair the focused item is raised
+  (`focus-visible:z-1`), or the next item's background covers its focus ring.
   A link that disappears when pressed ("조건 지우기") cannot move focus in its own click, because it only goes
   away when the next screen arrives: `FilterBar` remembers the pressed element and moves focus after the render
   that removed it.
@@ -255,7 +258,8 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   show it has `<PendingMark />` inside (`useLinkStatus`), and what dims reads it through CSS `:has` with the
   class sets in `components/ui/pending.ts` (`PENDING_SELF` on the link, `PENDING_GROUP`/`PENDING_LIST` for the
   find list; `scope="list"` on links that change the list). Nothing dims before `delay-pending` (300 ms), the
-  same wait after which the search button reads "찾는 중". Do not close or unmount a link on click: its pending
+  same wait after which the search button reads "찾는 중". One exception: a filter pill that is on dims at once
+  when pressed (`PILL_BASE`), because the pressed control has to look pressed and is about to change anyway. Do not close or unmount a link on click: its pending
   state goes with it. `FilterBar` remembers the URL its list was opened at and treats another URL as closed;
   never remount it with a `key`, which drops keyboard focus from the filter just pressed.
 - **What only the browser knows is drawn after the server's HTML** (design.md section 9, "상세 화면으로 만든 것").

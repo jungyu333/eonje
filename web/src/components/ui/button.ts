@@ -44,13 +44,16 @@ export const BLOCKED_ACTION_QUIET =
  * 고른 것은 `aria-current`(링크)나 `aria-expanded`가 아니라 `data-on`으로 표시한다: 링크와 단추가 함께 쓴다.
  *
  * 하는 일마다 모양이 다르다: 켜고 끄는 것(`PILL`), 목록을 펼치는 것(`PILL_PICKER`), 둘 중 하나만 고르는
- * 것의 한 칸(`PILL_PAIR_ITEM`). 보이는 높이는 36px이고 누르는 자리는 44px이다: `after`가 위아래로 4px씩
- * 보이지 않는 자리를 더한다. 그래서 알약의 줄이 바뀌는 곳은 줄 사이를 16px로 둔다 (누르는 자리끼리 8px).
- * 누른 알약은 답을 기다리는 동안 바로 달라진다: 꺼진 것은 테두리가 짙어지고 켜진 것은 흐려진다
- * (목록은 300ms 뒤에야 흐려진다).
+ * 것의 한 칸(`PILL_PAIR_ITEM`). 보이는 높이는 36px이고 누르는 자리는 44px이다: `after`가 44px 높이의
+ * 보이지 않는 자리를 알약의 가운데에 놓는다. 위아래로 4px씩 빼는 것(inset)으로는 안 된다: 그 기준이
+ * 테두리 안쪽(34px)이라 42px이 된다. 그래서 알약의 줄이 바뀌는 곳은 줄 사이를 16px로 둔다
+ * (누르는 자리끼리 8px).
+ * 누른 알약은 답을 기다리는 동안 바로 달라진다: 꺼진 것은 테두리가 짙어지고 켜진 것은 흐려진다.
+ * "300ms 전에는 흐려지지 않는다"(`ui/pending.ts`)의 하나뿐인 예외다: 누른 것이 눌린 것으로 보여야 하고,
+ * 그 알약은 어차피 곧 모양이 바뀐다.
  */
 const PILL_BASE =
-  "relative inline-flex h-control-sm cursor-pointer items-center border bg-base text-caption font-bold whitespace-nowrap transition-colors duration-fast ease-out after:absolute after:inset-x-0 after:-inset-y-1 hover:bg-subtle has-[[data-pending]]:border-strong data-[on=true]:border-transparent data-[on=true]:bg-inverse data-[on=true]:text-inverse data-[on=true]:hover:bg-inverse data-[on=true]:has-[[data-pending]]:opacity-pending";
+  "relative inline-flex h-control-sm cursor-pointer items-center border bg-base text-caption font-bold whitespace-nowrap transition-colors duration-fast ease-out after:absolute after:inset-x-0 after:top-1/2 after:h-touch after:-translate-y-1/2 hover:bg-subtle has-[[data-pending]]:border-strong data-[on=true]:border-transparent data-[on=true]:bg-inverse data-[on=true]:text-inverse data-[on=true]:hover:bg-inverse data-[on=true]:has-[[data-pending]]:opacity-pending";
 
 /** 켜고 끄는 알약 (누구나 쓸 수 있는 곳만). 켜지면 글자 앞에 체크가 붙고 왼쪽 여백이 준다. */
 export const PILL = `${PILL_BASE} gap-1 rounded-pill px-4 data-[on=true]:pl-3`;
@@ -64,14 +67,14 @@ export const PILL_PICKER_ICON =
 
 /**
  * 둘 중 하나만 고르는 알약의 한 칸 (급속, 완속). 붙은 한 덩어리로 보인다: 첫 칸과 끝 칸의 바깥쪽만 둥글고
- * 사이의 선은 끝 칸의 왼쪽 테두리 하나다. 칸을 감싼 쪽에 테두리를 두지 않는다: 칸이 34px이 되어
- * 누르는 자리가 44px에 못 미친다.
+ * 사이의 선은 끝 칸의 왼쪽 테두리 하나다. 초점이 온 칸은 옆 칸 위로 올라온다: 그대로 두면 뒤에 오는
+ * 칸의 바탕이 앞 칸의 초점 테두리를 덮는다.
  */
-export const PILL_PAIR_ITEM = `${PILL_BASE} px-4 first:rounded-l-pill first:border-r-0 last:rounded-r-pill`;
+export const PILL_PAIR_ITEM = `${PILL_BASE} px-4 first:rounded-l-pill first:border-r-0 last:rounded-r-pill focus-visible:z-1`;
 
 /**
  * 알약의 줄 끝에 놓는 글자 단추 ("조건 지우기"). 글자 단추(`TEXT_BUTTON`)와 같은 색이고 보이는 높이만
- * 알약에 맞춘다: 44px이면 알약의 줄이 그만큼 높아진다. 누르는 자리는 44px이다.
+ * 알약에 맞춘다: 44px이면 알약의 줄이 그만큼 높아진다. 누르는 자리는 44px이다. 누르면 글자가 바로 짙어진다.
  */
 export const PILL_ROW_ACTION =
-  "relative inline-flex h-control-sm cursor-pointer items-center text-caption font-bold text-secondary transition-colors duration-fast ease-out after:absolute after:inset-x-0 after:-inset-y-1 hover:text-primary";
+  "relative inline-flex h-control-sm cursor-pointer items-center text-caption font-bold text-secondary transition-colors duration-fast ease-out after:absolute after:inset-x-0 after:top-1/2 after:h-touch after:-translate-y-1/2 hover:text-primary has-[[data-pending]]:text-primary";
