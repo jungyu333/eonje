@@ -335,8 +335,9 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
 - **A station name is cleaned only on the way to the mart** (`clean_station_name` in `transform/text.py`, called by
   `mart_stations`). `core.dim_station.stat_nm` stays as received: cleaning it in `transform/dims.py` would write a new
   SCD2 row for every renamed station each time the rule changes. Only listed shapes are removed (leading
-  underscores, a leading `(NN년)`, `(출입제한)` or `(임시중단 ...)`; inner underscores become spaces). Company marks
-  such as `(주)` are part of the name: never strip "any leading parenthesis". A new shape goes into `_NAME_MARKS`
+  underscores, one leading `(NN년)` or `(출입제한)`; inner underscores become spaces). Company marks such as `(주)`
+  are part of the name: never strip "any leading parenthesis". `(임시중단 ...)` stays too: stripping a mark that is
+  still true would show a closed station as usable. A new shape goes into `_NAME_MARKS`
   and into design.md section 6 ("충전소 이름의 정리"). The list is sorted and searched in the database by this
   column, so a name is never fixed in the API or the web.
 - **Mart tables are replaced whole, never written in place.** Spark writes a staging table (`<table>__stg`) over

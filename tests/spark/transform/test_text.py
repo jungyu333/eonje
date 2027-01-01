@@ -29,8 +29,6 @@ MARKED_NAMES = [
     pytest.param("__이름", "이름", id="two_underscores_made_up"),
     pytest.param("(23년) 금천구청", "금천구청", id="year_and_space"),
     pytest.param("(출입제한)대한항공 P1주차장", "대한항공 P1주차장", id="restricted"),
-    pytest.param("(임시중단 8/9까지) 강남차병원", "강남차병원", id="suspended_until_a_date"),
-    pytest.param("(임시중단) 이름", "이름", id="suspended_without_a_date_made_up"),
 ]
 
 
@@ -42,6 +40,46 @@ def test_leading_mark_of_the_operator_is_removed(
     # WHEN it is cleaned
     # THEN it starts with the name of the place
     assert _clean(spark, name) == expected
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("_(23년) 이름", id="underscore_before_the_mark"),
+        pytest.param("(23년)_이름", id="underscore_after_the_mark"),
+    ],
+)
+def test_underscore_next_to_a_leading_mark_is_removed_with_it(
+    spark: SparkSession, name: str
+) -> None:
+    # GIVEN a made-up name with both an underscore and a mark before it
+    # WHEN it is cleaned
+    # THEN neither hides the other
+    assert _clean(spark, name) == "이름"
+
+
+def test_very_long_run_of_leading_underscores_is_removed(spark: SparkSession) -> None:
+    # GIVEN a made-up name behind 5,000 underscores
+    name = "_" * 5_000 + "이름"
+
+    # WHEN it is cleaned
+    # THEN it does not fail: a pattern that repeats a group overflows the stack of the JVM here
+    assert _clean(spark, name) == "이름"
+
+
+SUSPENDED_NAMES = [
+    pytest.param("(임시중단 8/9까지) 강남차병원", id="until_a_date"),
+    pytest.param("(임시중단) 이름", id="without_a_date_made_up"),
+    pytest.param("(임시중단 8/9(월)까지) 이름", id="with_parentheses_inside_made_up"),
+]
+
+
+@pytest.mark.parametrize("name", SUSPENDED_NAMES)
+def test_leading_mark_of_a_suspension_stays(spark: SparkSession, name: str) -> None:
+    # GIVEN a name that starts by saying that the station is suspended
+    # WHEN it is cleaned
+    # THEN nothing is removed: if it is still true, the station would look usable without it
+    assert _clean(spark, name) == name
 
 
 COMPANY_MARKS = [
@@ -60,12 +98,32 @@ def test_leading_company_mark_stays(spark: SparkSession, name: str) -> None:
     assert _clean(spark, name) == name
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("_(주)회사", id="after_an_underscore"),
+        pytest.param("(출입제한)(주)회사", id="after_a_removed_mark"),
+    ],
+)
+def test_company_mark_stays_when_what_is_before_it_is_removed(
+    spark: SparkSession, name: str
+) -> None:
+    # GIVEN a made-up company name behind something that is removed
+    # WHEN it is cleaned
+    # THEN the company mark, now at the start, is still part of the name
+    assert _clean(spark, name) == "(주)회사"
+
+
 LATER_PARENTHESES = [
     pytest.param(
         "(22년) 은평공영차고지(버스전용)", "은평공영차고지(버스전용)", id="after_a_removed_mark"
     ),
     pytest.param("농협생명빌딩(동관)", "농협생명빌딩(동관)", id="at_the_end"),
-    pytest.param("대한항공(출입제한)", "대한항공(출입제한)", id="text_of_a_mark_made_up"),
+    pytest.param("대한항공(출입제한)", "대한항공(출입제한)", id="restricted_made_up"),
+    pytest.param("인헌운수(26년)", "인헌운수(26년)", id="year"),
+    pytest.param(
+        "방화로 노상공영주차장(임시중단)", "방화로 노상공영주차장(임시중단)", id="suspended"
+    ),
 ]
 
 
@@ -73,15 +131,13 @@ LATER_PARENTHESES = [
 def test_parentheses_after_the_name_stay(spark: SparkSession, name: str, expected: str) -> None:
     # GIVEN a name with parentheses that are not at its start
     # WHEN it is cleaned
-    # THEN they stay, even when a mark with the same text is removed at the start
+    # THEN they stay, even when they hold the text of a mark that is removed at the start
     assert _clean(spark, name) == expected
 
 
 LOOKALIKES = [
     pytest.param("(2023년) 이름", id="year_of_four_digits"),
     pytest.param("(출입제한구역) 이름", id="longer_word"),
-    # Cut at the first closing parenthesis, half of the mark would be left in the name
-    pytest.param("(임시중단 8/9(월)까지) 이름", id="parentheses_inside_the_mark"),
 ]
 
 
