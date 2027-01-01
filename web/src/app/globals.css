@@ -65,7 +65,7 @@
   --tracking-snug: var(--tracking-snug);
   --tracking-normal: var(--tracking-normal);
 
-  /* 간격 (p-1 ~ p-7, gap-1 ~ gap-7)과 크기 (h-header, min-h-touch, size-icon, size-icon-sm) */
+  /* 간격 (p-1 ~ p-7, gap-1 ~ gap-7)과 크기 (h-header, min-h-touch, h-control-sm, size-icon, size-icon-sm) */
   /* 0은 토큰이 아니지만 없으면 bottom-0, inset-x-0, p-0이 만들어지지 않는다 */
   --spacing-0: 0px;
   --spacing-1: var(--space-1);
@@ -76,6 +76,7 @@
   --spacing-6: var(--space-6);
   --spacing-7: var(--space-7);
   --spacing-touch: var(--size-touch);
+  --spacing-control-sm: var(--size-control-sm);
   --spacing-icon: var(--size-icon);
   --spacing-icon-sm: var(--size-icon-sm);
   --spacing-icon-lg: var(--size-icon-lg);

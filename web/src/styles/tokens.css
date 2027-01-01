@@ -97,6 +97,8 @@
   --focus-ring-width: 3px;
   --focus-ring-offset: 2px;
   --size-touch: 44px;
+  /* 필터 알약의 보이는 높이. 누르는 자리는 size-touch 그대로다 (위아래로 4px씩 보이지 않는 자리) */
+  --size-control-sm: 36px;
   --size-icon: 22px;
   /* 막힌 화면의 아이콘 (오류, 없는 주소, 없는 충전소) */
   --size-icon-lg: 40px;

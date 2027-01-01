@@ -31,7 +31,7 @@
   --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:24px; --space-6:32px; --space-7:48px;
   --radius-none:0; --radius-pill:999px; --radius-box:16px;
   --border-width:1px; --focus-ring-width:3px; --focus-ring-offset:2px;
-  --size-touch:44px; --size-icon:22px; --size-icon-lg:40px;--size-icon-sm:16px; --size-popover:320px;
+  --size-touch:44px; --size-control-sm:36px; --size-icon:22px; --size-icon-lg:40px;--size-icon-sm:16px; --size-popover:320px;
   --duration-fast:120ms; --duration-normal:200ms; --ease-out:cubic-bezier(.2,0,0,1); --delay-pending:300ms; --opacity-pending:.5;
   --breakpoint-md:768px; --width-content:720px;
   --z-header:10; --z-popover:20; --z-toast:30;
@@ -98,10 +98,27 @@ nav.toc{display:flex;gap:var(--space-4);flex-wrap:wrap;font-size:var(--text-capt
 .tag{font-size:var(--text-micro);font-weight:var(--font-weight-bold);border:var(--border-width) solid var(--color-border-strong);padding:1px 6px;margin-left:6px;vertical-align:2px}
 
 /* 누르는 것 */
-.pills{display:flex;gap:var(--space-2);flex-wrap:wrap;margin:var(--space-3) 0}
-.pill{border:var(--border-width) solid var(--color-border);border-radius:var(--radius-pill);padding:0 16px;font:inherit;font-size:var(--text-caption);font-weight:var(--font-weight-bold);background:var(--color-bg-base);color:var(--color-text-primary);min-height:var(--size-touch);cursor:pointer;transition:background-color var(--duration-fast) var(--ease-out)}
+.pills{display:flex;gap:var(--space-4) var(--space-2);flex-wrap:wrap;align-items:center;margin:var(--space-3) 0}
+.pill{border:var(--border-width) solid var(--color-border);border-radius:var(--radius-pill);padding:0 16px;font:inherit;font-size:var(--text-caption);font-weight:var(--font-weight-bold);background:var(--color-bg-base);color:var(--color-text-primary);min-height:var(--size-control-sm);position:relative;display:inline-flex;align-items:center;gap:2px;white-space:nowrap;cursor:pointer;transition:background-color var(--duration-fast) var(--ease-out)}
 .pill:hover,.pill.is-hover{background:var(--color-bg-subtle)}
 .pill[aria-pressed=true]{background:var(--color-bg-inverse);color:var(--color-text-inverse);border-color:var(--color-bg-inverse)}
+/* 필터 알약 (2027.01.01): 보이는 높이는 36px이고 누르는 자리는 44px이다. 위아래로 4px씩 보이지 않는 자리가 더 있다 */
+.pill::after,.pair button::after{content:"";position:absolute;inset:-4px 0}
+.pill svg{width:var(--size-icon-sm);height:var(--size-icon-sm);flex:none}
+/* 목록을 펼치는 알약: 화살표가 붙고, 펼치면 뒤집히며 테두리가 짙어진다 */
+.pill.pick{padding-right:10px} .pill.pick.open{border-color:var(--color-border-strong)} .pill.pick.open svg{transform:rotate(180deg)}
+/* 켜고 끄는 알약: 켜지면 체크가 붙는다 */
+.pill.check[aria-pressed=true]{padding-left:10px;gap:4px}
+/* 둘 중 하나만 고르는 알약: 붙은 한 덩어리. 넘치는 것을 자르지 않는다: 자르면 누르는 자리(위아래 4px)까지 잘린다 */
+.pair{display:inline-flex;height:var(--size-control-sm);border:var(--border-width) solid var(--color-border);border-radius:var(--radius-pill)}
+.pair button{position:relative;border:0;background:var(--color-bg-base);color:var(--color-text-primary);padding:0 14px;font:inherit;font-size:var(--text-caption);font-weight:var(--font-weight-bold);cursor:pointer;transition:background-color var(--duration-fast) var(--ease-out)}
+.pair button:first-child{border-radius:var(--radius-pill) 0 0 var(--radius-pill)} .pair button:last-child{border-radius:0 var(--radius-pill) var(--radius-pill) 0}
+.pair button+button{border-left:var(--border-width) solid var(--color-border)}
+.pair button:hover{background:var(--color-bg-subtle)} .pair button[aria-pressed=true]{background:var(--color-bg-inverse);color:var(--color-text-inverse)}
+/* 필터 줄: 넓은 화면은 한 줄, 좁은 화면은 두 줄 (지역과 시설, 그 아래 급속·완속과 누구나). "조건 지우기"는 첫 줄의 끝 */
+.filters{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-4) var(--space-2);margin:var(--space-3) 0} .filters .grp{display:inline-flex;gap:var(--space-2)}
+.filters .clear{margin-left:auto;font-size:var(--text-caption);color:var(--color-text-secondary);min-height:var(--size-control-sm)}
+.phone .filters .clear{order:1} .phone .filters .grp+.grp{order:2;flex-basis:100%}
 .btn{border:var(--border-width) solid var(--color-border-strong);border-radius:var(--radius-pill);padding:0 22px;font:inherit;font-weight:var(--font-weight-bold);background:var(--color-bg-base);color:var(--color-text-primary);min-height:48px;cursor:pointer;transition:background-color var(--duration-fast) var(--ease-out)}
 .btn:hover,.btn.is-hover{background:var(--color-bg-subtle)} .btn:active,.btn.is-active{background:var(--color-border)}
 .btn.primary{background:var(--color-action-bg);color:var(--color-action-text);border-color:var(--color-action-bg)}
@@ -181,12 +198,18 @@ dl.info{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:var(--sp
 </div>
 <p class="sub">으뜸 단추는 화면에 하나다. 높이 48px, 알약 모양.</p>
 <h3>필터 알약</h3>
+<p class="sub">하는 일마다 모양이 다르다 (2027.01.01). 보이는 높이는 36px(<code>size-control-sm</code>)이고 누르는 자리는 44px이다. 전에는 다섯이 똑같은 44px 알약이었고, 고른 알약에 ✕가 붙은 "지울 수 있음"이 여기 있었다 (만들지 않았다).</p>
 <div class="states">
- <figure><button class="pill">급속</button><figcaption>기본</figcaption></figure>
- <figure><button class="pill is-hover">급속</button><figcaption>올려놓음</figcaption></figure>
- <figure><button class="pill" aria-pressed="true">급속</button><figcaption>고름</figcaption></figure>
- <figure><button class="pill" aria-pressed="true">강남구 ✕</button><figcaption>고름, 지울 수 있음</figcaption></figure>
- <figure><button class="pill is-focus">급속</button><figcaption>초점</figcaption></figure>
+ <figure><button class="pill pick">지역<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><figcaption>펼치는 것</figcaption></figure>
+ <figure><button class="pill pick open" aria-expanded="true">지역<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><figcaption>펼침</figcaption></figure>
+ <figure><button class="pill pick" aria-pressed="true">강남구<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><figcaption>고름</figcaption></figure>
+ <figure><span class="pair" role="group" aria-label="충전 속도"><button aria-pressed="false">급속</button><button aria-pressed="false">완속</button></span><figcaption>둘 중 하나만 고르는 것</figcaption></figure>
+ <figure><span class="pair" role="group" aria-label="충전 속도"><button aria-pressed="true">급속</button><button aria-pressed="false">완속</button></span><figcaption>급속을 고름</figcaption></figure>
+ <figure><button class="pill check">누구나 쓸 수 있는 곳만</button><figcaption>켜고 끄는 것</figcaption></figure>
+ <figure><button class="pill check" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>누구나 쓸 수 있는 곳만</button><figcaption>켬</figcaption></figure>
+ <figure><button class="pill is-hover">누구나 쓸 수 있는 곳만</button><figcaption>올려놓음</figcaption></figure>
+ <figure><button class="pill is-focus">누구나 쓸 수 있는 곳만</button><figcaption>초점</figcaption></figure>
+ <figure><button class="textbtn" style="font-size:var(--text-caption);color:var(--color-text-secondary)">조건 지우기</button><figcaption>조건이 걸려 있을 때만</figcaption></figure>
 </div>
 <h3>검색창, 링크, 설명 상자, 짧은 알림</h3>
 <div class="states" style="align-items:flex-start">
@@ -376,7 +399,7 @@ const RW=[["10% 미만","여유 있어요","46%"],["10 ~ 30%","여유 있어요"
 const rampTable=()=>document.getElementById("ramp").innerHTML='<table><tr><th></th><th>이름</th><th>값</th><th>차 있는 비율</th><th>말</th><th>칸의 분포</th><th>앞 단계와의 명암</th></tr>'+RW.map((r,i)=>{const h=hex("--color-ramp-"+(i+1));const prev=i?hex("--color-ramp-"+i):hex("--color-bg-base");return `<tr><td><i class="sw l${i}"></i></td><td><code>color-ramp-${i+1}</code></td><td><code>${h}</code></td><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${CR(h,prev)} : 1</td></tr>`}).join("")+'<tr><td><i class="sw thin"></i></td><td colspan="6">자료 부족. 빗금이다</td></tr></table>';
 const TY=[["text-display","결론 문장 (PC)",38,"heavy","tight","tight","밤 10시부터 아침 8시까지"],["text-display-sm","결론 문장 (휴대폰)",22,"heavy","tight","snug","밤 10시부터 아침 8시까지 붐벼요"],["text-title","화면 이름",21,"heavy","tight","snug","내 충전소"],["text-heading","구역 이름",17,"heavy","normal","normal","요일과 시간"],["text-body","본문, 충전소 이름(bold)",16,"regular","normal","normal","보통 9대 중 4대가 비어 있어요"],["text-caption","덧붙이는 말",14,"regular","normal","normal","완속 9대, 서울특별시 강남구 자곡로 186"],["text-micro","눈금, 탭",12,"regular","normal","normal","0시 6시 12시 18시"]];
 document.getElementById("type").innerHTML='<table><tr><th>이름</th><th>쓰임</th><th>크기</th><th>굵기</th><th>줄 간격</th><th>자간</th><th>견본</th></tr>'+TY.map(t=>`<tr><td><code>${t[0]}</code></td><td>${t[1]}</td><td>${t[2]}px</td><td>${t[3]}</td><td>${t[4]}</td><td>${t[5]}</td><td style="font-size:var(--${t[0]});font-weight:var(--font-weight-${t[3]});letter-spacing:var(--tracking-${t[5]});line-height:var(--leading-${t[4]})">${t[6]}</td></tr>`).join("")+'</table><table><tr><th>이름</th><th>값</th></tr><tr><td><code>font-main</code></td><td>SUIT (OFL). 없으면 Apple SD Gothic Neo, 맑은 고딕</td></tr><tr><td><code>font-weight-regular / bold / heavy</code></td><td>500 / 700 / 800</td></tr><tr><td><code>leading-tight / normal</code></td><td>1.3 / 1.55</td></tr><tr><td><code>tracking-tight / snug / normal</code></td><td>-0.035em / -0.02em / 0</td></tr></table>';
-const MISC=[["space-1 ~ space-7","4, 8, 12, 16, 24, 32, 48px","간격"],["radius-pill","999px","누르는 것 (단추, 필터, 검색창, 짧은 알림)"],["radius-box","16px","여러 줄이 든 누르는 상자 (동네로 찾기)"],["radius-none","0","정보 (칸, 고장 표시, 줄, 설명 상자)"],["border-width","1px","선"],["focus-ring-width / offset","3px / 2px","초점 테두리"],["size-touch","44px","누르는 것의 가장 작은 크기"],["size-icon","22px, 선 굵기 2","아이콘. Lucide"],["size-icon-sm","16px","글 옆에 놓는 작은 아이콘 (기본 정보, 충전기의 줄, 경고)"],["size-popover","320px","설명 상자의 폭 (히트맵의 ⓘ)"],["duration-fast / normal","120ms / 200ms","색이 바뀔 때 / 열리고 닫힐 때"],["ease-out","cubic-bezier(.2,0,0,1)",""],["delay-pending / opacity-pending","300ms / 0.5","바뀌는 중: 답이 이만큼 늦으면 앞의 내용이 이만큼 흐려진다"],["breakpoint-md","768px","휴대폰과 PC의 경계"],["width-content","720px","PC에서 내용의 최대 너비"],["z-header / popover / toast","10 / 20 / 30","겹침 순서"],["그림자","없다","쓰지 않는다"],["heatmap-gap / gap-sm","2px / 1px","히트맵과 띠의 칸 사이 (PC / 휴대폰)"],["heatmap-now","color-text-primary","고른 칸의 테두리"],["size-header / size-tabbar","60px / 56px","PC 헤더와 휴대폰 아래 탭의 높이"],["strip-height","16px","하루 띠의 높이"]];
+const MISC=[["space-1 ~ space-7","4, 8, 12, 16, 24, 32, 48px","간격"],["radius-pill","999px","누르는 것 (단추, 필터, 검색창, 짧은 알림)"],["radius-box","16px","여러 줄이 든 누르는 상자 (동네로 찾기)"],["radius-none","0","정보 (칸, 고장 표시, 줄, 설명 상자)"],["border-width","1px","선"],["focus-ring-width / offset","3px / 2px","초점 테두리"],["size-touch","44px","누르는 것의 가장 작은 크기"],["size-control-sm","36px","필터 알약의 보이는 높이. 누르는 자리는 size-touch 그대로다"],["size-icon","22px, 선 굵기 2","아이콘. Lucide"],["size-icon-sm","16px","글 옆에 놓는 작은 아이콘 (기본 정보, 충전기의 줄, 경고)"],["size-popover","320px","설명 상자의 폭 (히트맵의 ⓘ)"],["duration-fast / normal","120ms / 200ms","색이 바뀔 때 / 열리고 닫힐 때"],["ease-out","cubic-bezier(.2,0,0,1)",""],["delay-pending / opacity-pending","300ms / 0.5","바뀌는 중: 답이 이만큼 늦으면 앞의 내용이 이만큼 흐려진다"],["breakpoint-md","768px","휴대폰과 PC의 경계"],["width-content","720px","PC에서 내용의 최대 너비"],["z-header / popover / toast","10 / 20 / 30","겹침 순서"],["그림자","없다","쓰지 않는다"],["heatmap-gap / gap-sm","2px / 1px","히트맵과 띠의 칸 사이 (PC / 휴대폰)"],["heatmap-now","color-text-primary","고른 칸의 테두리"],["size-header / size-tabbar","60px / 56px","PC 헤더와 휴대폰 아래 탭의 높이"],["strip-height","16px","하루 띠의 높이"]];
 document.getElementById("misc").innerHTML='<table><tr><th>이름</th><th>값</th><th>쓰는 곳</th></tr>'+MISC.map(m=>`<tr><td><code>${m[0]}</code></td><td>${m[1]}</td><td>${m[2]}</td></tr>`).join("")+'</table>';
 // 밝은 화면과 어두운 화면
 const MODES={light:"밝은 화면",dark:"어두운 화면"};
@@ -394,7 +417,7 @@ const inSpan=(m,h)=>m&&((h-m[0]+24)%24)<m[1];
 const cell=(v,mk,now)=>`<i class="${v==null?"thin":"l"+level(v)}${now?" now":""}"></i>`;
 function heat(d){const m=marks(d);let h='<div class="hm"><span></span>'+Array.from({length:24},(_,i)=>`<span class="hh">${i%6===0?i+"시":""}</span>`).join("");
   for(let w=0;w<7;w++){h+=`<span class="${w===today?"today":""}">${DOW[w]}</span>`;for(let k=0;k<24;k++)h+=cell(d.cells[w*24+k],inSpan(m[w],k),w===today&&k===NOW.hour)}
-  return h+`</div><div class="legend"><span>한가함</span>${[0,1,2,3,4].map(i=>`<i class="l${i}"></i>`).join("")}<span>붐빔</span><i class="thin" style="margin-left:8px"></i><span>자료 부족</span><span style="margin-left:auto">11월 22일 ~ 12월 19일</span></div>`}
+  return h+`</div><div class="legend"><span>여유</span>${[0,1,2,3,4].map(i=>`<i class="l${i}"></i>`).join("")}<span>붐빔</span><i class="thin" style="margin-left:8px"></i><span>기록 부족</span><span style="margin-left:auto">11월 22일 ~ 12월 19일</span></div>`}
 // 죽은 충전소의 결론은 살구 바탕의 경고 줄이다 (2026.12.28)
 const WARN='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;height:1lh"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>';
 function head(d){const c=conclusion(d);const bad=c[0][0].indexOf("고장")>=0;
@@ -408,10 +431,12 @@ document.getElementById("pick").addEventListener("click",e=>{const b=e.target.cl
 draw();
 function row(r,tag){const v=r.today[NOW.hour];
   return `<div class="row"><p class="name">${r.name}${tag?`<span class="lock" role="img" aria-label="${tag}" title="${tag}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>`:""}</p><p class="word">${freeText(v,r.count.total).replace("보통 ","지금 시간에는 보통 ")}</p><p class="addr">${r.count.fast?"급속 "+r.count.fast+"대 ":""}${r.count.slow?"완속 "+r.count.slow+"대":""}, ${r.address}</p><div class="strip">${r.today.map((x,h)=>cell(x,false,h===NOW.hour)).join("")}</div><div class="ticks">${Array.from({length:24},(_,h)=>`<span>${h%6===0?h+"시":""}</span>`).join("")}</div></div>`}
+const CHEV='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 const rows=[...D.rows.slice(0,3),...D.three.rows.slice(0,2)];
 const list=`<div class="search"><input placeholder="예) 강남구청 또는 테헤란로 152" aria-label="충전소 이름이나 주소"><button class="btn primary" aria-label="찾기"><svg width="16" height="16" style="width:var(--size-icon);height:var(--size-icon);flex:none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></svg></button></div>
-<div class="pills"><button class="pill" aria-pressed="true">강남구 ✕</button><button class="pill">급속</button><button class="pill">완속</button><button class="pill">누구나 쓸 수 있는 곳만</button></div>
-<p class="sub">강남구 1,062곳. 띠는 오늘 하루예요.</p>${rows.map((r,i)=>row(r,i===1?"이용 제한":"")).join("")}`;
+<div class="filters"><span class="grp"><button class="pill pick" aria-pressed="true">강남구${CHEV}</button><button class="pill pick">시설${CHEV}</button></span><span class="grp"><span class="pair" role="group" aria-label="충전 속도"><button aria-pressed="false">급속</button><button aria-pressed="false">완속</button></span><button class="pill check">누구나 쓸 수 있는 곳만</button></span><button class="textbtn clear">조건 지우기</button></div>
+<p class="sub" style="margin:var(--space-5) 0 0">강남구 1,062곳</p>
+<div class="legend" style="margin-top:var(--space-1)"><span>${DOW[today]}요일은 보통 이래요</span><span style="margin-left:auto;display:inline-flex;align-items:center;gap:var(--space-2)">여유<span style="display:inline-flex;gap:var(--heatmap-gap-sm)">${[0,1,2,3,4].map(i=>`<i class="l${i}"></i>`).join("")}</span>붐빔<i class="l1 now" style="margin-left:var(--space-2)"></i>지금</span></div>${rows.map((r,i)=>row(r,i===1?"이용 제한":"")).join("")}`;
 document.getElementById("listpc").innerHTML=list;
 document.getElementById("listph").innerHTML=list+`<div class="tabs"><div class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>찾기</div><div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8L3.5 9.7l5.9-.9z"/></svg>내 충전소</div></div>`;
 </script></body></html>
