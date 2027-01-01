@@ -297,7 +297,9 @@ Iceberg 테이블은 매일 정리한다(`lake_maintenance_daily`). 서빙 쪽�
 충전소·충전기 정보의 복사와 점유 집계는 DAG(`ev_aggregate_daily`, KST 04:00)가 매일 돌린다 (2026.12.15에 켰다).
 조회 API는 충전소 목록(`GET /v1/stations`)과 상세(`GET /v1/stations/{stat_id}`), 목록을 거르는 선택지(`GET /v1/districts`, `GET /v1/facilities`)가 있고, 운영에서는 Tailscale 주소로만 연다.
 디자인 검토는 끝났다 ([화면 디자인](docs/web-design.md)). 화면 전에 API에 더할 것(속도별 패턴, 문장, 고장 표시)도 넣었다.
-다음은 공개다: 도메인, Cloudflare Tunnel, 방문 측정
+공개 전에 만든 화면을 검토했다 ([검토 결과](docs/web-review.md): 찾기 82건, 상세 65건. 제품 사실은 [PRODUCT.md](PRODUCT.md)).
+다음은 그 목록을 묶음마다 고치는 것이다: 새로 디자인하지 않고 지금의 화면 위에서 다듬는다.
+그 뒤가 공개다: 도메인, Cloudflare Tunnel, 방문 측정
 ([설계 §11](docs/design.md#11-구현-순서-우선순위)).
 
 ## 데이터 출처

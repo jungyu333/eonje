@@ -96,7 +96,8 @@ docker/       # One Dockerfile per runtime image: tasks/collector, tasks/spark, 
 infra/        # compose.node-a.yaml, compose.node-b.yaml, postgres/init.sh, migrations/ (Alembic), .env.example
 tests/        # unit/ (no Airflow, no network, no JVM), db/ (`db` marker, needs Postgres), spark/ (`spark` marker, runs
               #   inside the eonje-spark image: transform, storage/lake, load flows), fixtures/ (real API responses, keys removed)
-docs/         # design.md, requirements.md, web-design.md (screens, colors, type, components, wording; mockups in web-design/)
+docs/         # design.md, requirements.md, web-design.md (screens, colors, type, components, wording; mockups in web-design/),
+              #   web-review.md (the pre-launch screen review: findings by bundle, and the status a fix PR updates)
 ```
 
 ## Boundary Rules
@@ -210,6 +211,14 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   **Change the design system first, then the part**: when a UI part's look, size, place or wording changes,
   edit `docs/web-design.md` and `docs/web-design/design-system.html` (and the token) before the component, and
   record what it was before and why it changed. A component edited first leaves the two documents stale.
+  **The design is refined, not replaced.** UI/UX review uses the `impeccable` skill (`critique`, `audit`, then
+  `clarify`, `onboard`, `harden`, `adapt`, `layout`, `typeset`, `polish`); never start its new-look flow (`shape`,
+  new work, the look-pick page), and use `bolder`, `overdrive` or `colorize` only when the user picks them. A
+  review covers both how a screen works and how finished it looks: tell the review agent so, or it reports
+  usability only. `PRODUCT.md` at the root is the product summary that skill reads; the design authority stays
+  `docs/web-design.md`, so never create a `DESIGN.md` (on Windows the skill takes `docs/design.md` for one: tell
+  its review agents where the real one is). A suggestion that differs from `docs/web-design.md` is shown to the
+  user, not applied (design.md section 11, 7-4).
   `menuOf` in `components/shell/menu.ts` decides which menu an address belongs to; a new screen's address goes
   there. Before using a Next API, read its page under `web/node_modules/next/dist/docs/` (`error.tsx` gets
   `retry` to fetch again; `reset` only clears the error and is used when the query changes, because Next clears
