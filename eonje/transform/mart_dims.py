@@ -1,8 +1,8 @@
 """차원의 현재 버전 → 마트의 충전소·충전기 행. 순수 함수: DataFrame in → DataFrame out, I/O 없음.
 
 mart.station·mart.charger는 서빙하는 지역의 충전소와 그 충전기를 차원에서 복사한 것이다.
-컬럼 이름은 차원의 것을 그대로 쓰고, 계산하는 값은 급속/완속(speed) 하나다
-(design.md 6장 "copy-dims 규칙").
+컬럼 이름은 차원의 것을 그대로 쓴다. 값을 바꾸는 것은 둘이다: 급속/완속(speed)을 계산하고,
+충전소 이름(stat_nm)을 다듬는다 (design.md 6장 "copy-dims 규칙", "충전소 이름의 정리").
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ from collections.abc import Sequence
 
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
+
+from eonje.transform.text import clean_station_name
 
 FAST = "fast"
 SLOW = "slow"
@@ -64,12 +66,15 @@ def mart_stations(stations: DataFrame, *, zcodes: Sequence[str]) -> DataFrame:
 
     현재 버전(is_current)이면서 시도 코드(zcode)가 zcodes에 있는 충전소만 남긴다.
     zcodes가 비어 있으면 실패한다. 빈 목록을 전국으로 읽으면 설정이 빠졌을 때 전부 복사한다.
+    이름(stat_nm)은 다듬은 것이다. 다른 컬럼은 차원의 값 그대로다.
     """
 
     if not zcodes:
         raise ValueError("zcodes is empty: set EONJE_SERVE_ZCODES to the regions to serve")
-    return stations.where(F.col("is_current") & F.col("zcode").isin(*zcodes)).select(
-        *STATION_COLUMNS,
+    return (
+        stations.where(F.col("is_current") & F.col("zcode").isin(*zcodes))
+        .withColumn("stat_nm", clean_station_name(F.col("stat_nm")))
+        .select(*STATION_COLUMNS)
     )
 
 

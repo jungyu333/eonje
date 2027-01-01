@@ -179,7 +179,8 @@ def _copy_chargers(
 
 
 def _mart_station(version: Row) -> Row:
-    """The mart.station row a dim_station version should give: its columns copied unchanged."""
+    """The mart.station row a dim_station version should give when its name has nothing to clean
+    (the names of the real stations here do not): its columns copied unchanged."""
     return {c: version[c] for c in STATION_COLUMNS}
 
 
@@ -227,6 +228,28 @@ def test_current_station_in_a_served_region_is_copied_with_its_values_unchanged(
 
     # THEN every station is kept, each with the dimension's values
     assert _rows(out) == sorted((_mart_station(r) for r in current), key=_order)
+
+
+def test_station_name_is_cleaned(spark: SparkSession) -> None:
+    # GIVEN the current version of a station whose operator puts an underscore before the name
+    dim = _dim_stations(spark, _station(A, stat_nm="_더피나클강남"))
+
+    # WHEN it is turned into a mart row
+    row = _only(mart_stations(dim, zcodes=SERVED))
+
+    # THEN the mart has the name without it (the other shapes are in test_text.py)
+    assert row["stat_nm"] == "더피나클강남"
+
+
+def test_only_the_name_of_a_station_is_cleaned(spark: SparkSession) -> None:
+    # GIVEN a station with underscores in its name and, made up, in its address
+    version = _station(A, stat_nm="_더피나클강남", addr="_서울특별시 강남구_1")
+
+    # WHEN it is turned into a mart row
+    row = _only(mart_stations(_dim_stations(spark, version), zcodes=SERVED))
+
+    # THEN every column but the name has the dimension's value, the address included
+    assert row == {**_mart_station(version), "stat_nm": "더피나클강남"}
 
 
 def test_station_with_only_a_closed_version_is_not_copied(spark: SparkSession) -> None:
