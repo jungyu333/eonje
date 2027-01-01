@@ -210,6 +210,12 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   **Change the design system first, then the part**: when a UI part's look, size, place or wording changes,
   edit `docs/web-design.md` and `docs/web-design/design-system.html` (and the token) before the component, and
   record what it was before and why it changed. A component edited first leaves the two documents stale.
+  **The design is refined, not replaced.** UI/UX review uses the `impeccable` skill (`critique`, `audit`, then
+  `clarify`, `onboard`, `harden`, `adapt`, `polish`); never start its new-look flow (`shape`, new work, the
+  look-pick page). `PRODUCT.md` at the root is the product summary that skill reads; the design authority stays
+  `docs/web-design.md`, so never create a `DESIGN.md` (on Windows the skill takes `docs/design.md` for one: tell
+  its review agents where the real one is). A suggestion that differs from `docs/web-design.md` is shown to the
+  user, not applied (design.md section 11, 7-4).
   `menuOf` in `components/shell/menu.ts` decides which menu an address belongs to; a new screen's address goes
   there. Before using a Next API, read its page under `web/node_modules/next/dist/docs/` (`error.tsx` gets
   `retry` to fetch again; `reset` only clears the error and is used when the query changes, because Next clears
