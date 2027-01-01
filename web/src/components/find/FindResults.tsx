@@ -3,10 +3,11 @@ import Link from "next/link";
 import type { components } from "@/api/schema";
 import { StateMessage } from "@/components/state/StateMessage";
 import { StationRow } from "@/components/station/StationRow";
+import { StripLegend } from "@/components/station/StripLegend";
 import { PRIMARY_BUTTON } from "@/components/ui/button";
 import { PENDING_GROUP, PENDING_LIST } from "@/components/ui/pending";
 import { PendingMark } from "@/components/ui/PendingMark";
-import { CONDITION_KEYS, type Conditions, findHref, withPage } from "@/find/conditions";
+import { type Conditions, findHref, hasFilters, withoutFilters, withPage } from "@/find/conditions";
 
 import { FilterBar } from "./FilterBar";
 import type { Option } from "./OptionList";
@@ -50,12 +51,9 @@ function Body({ conditions, list }: { conditions: Conditions; list: StationList 
   const quoted = conditions.q === undefined ? "" : `"${conditions.q}" `;
 
   if (list.count === 0) {
-    // 검색어 말고 다른 조건이 있으면 그것만 지워 검색어로 다시 찾는다. 없으면 첫 화면으로 간다
-    const { q } = conditions;
-    const filtered = CONDITION_KEYS.some(
-      (key) => key !== "q" && key !== "page" && conditions[key] !== undefined,
-    );
-    const onlyQuery = q !== undefined && filtered;
+    // 필터가 걸려 있으면 그것만 지워 검색어로 다시 찾는다 (필터 줄의 "조건 지우기"와 같은 주소다).
+    // 검색어뿐이면 첫 화면으로 간다
+    const cleared = hasFilters(conditions) ? findHref(withoutFilters(conditions)) : "/";
     return (
       <div className="mt-6">
         <StateMessage
@@ -66,7 +64,7 @@ function Body({ conditions, list }: { conditions: Conditions; list: StationList 
           }
           description="이름의 일부나 도로 이름으로 다시 찾아 보세요."
         >
-          <Link href={onlyQuery ? findHref({ q }) : "/"} className={PRIMARY_BUTTON}>
+          <Link href={cleared} className={PRIMARY_BUTTON}>
             조건 지우기
             <PendingMark scope="list" />
           </Link>
@@ -94,10 +92,13 @@ function Body({ conditions, list }: { conditions: Conditions; list: StationList 
 
   return (
     <>
-      <p className="mt-4 text-caption text-secondary">
+      {/* 개수 줄은 개수만 말한다. 위의 24px이 조건과 결과를 가른다 (web-design.md 7장 "하루 띠") */}
+      <p className="mt-5 text-caption text-secondary">
         {quoted}
-        {count}곳.{list.period === null ? "" : " 띠는 오늘 하루예요."}
+        {count}곳
       </p>
+      {/* 띠를 읽는 법은 목록 위에 한 번만 적는다. 집계가 없으면 띠가 없으므로 범례도 없다 */}
+      {list.period !== null && <StripLegend dow={list.now.dow} />}
       <ul>
         {list.results.map((station) => (
           <li key={station.id}>

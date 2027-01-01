@@ -43,6 +43,14 @@ function button(name: string): HTMLElement {
   return screen.getByRole("button", { name });
 }
 
+const EVERYONE = "누구나 쓸 수 있는 곳만";
+const RESTRICTED_ONLY = "이용이 제한된 곳만";
+const CLEAR = "조건 지우기";
+
+/** The icons as lucide names them in the class of their `svg`. */
+const ARROW = "svg.lucide-chevron-down";
+const CHECK = "svg.lucide-check";
+
 /** jsdom cannot open another page; stop the click after the component has seen it. */
 function stopNavigation(event: Event): void {
   event.preventDefault();
@@ -58,7 +66,7 @@ afterEach(() => {
 });
 
 describe("pills", () => {
-  test("the filters are in order: area, fast, slow, open to everyone, facility", () => {
+  test("the filters are in order: area, facility, fast, slow, open to everyone", () => {
     // GIVEN no conditions
     // WHEN the filter bar is drawn
     const container = renderBar({});
@@ -67,11 +75,39 @@ describe("pills", () => {
     const pills = Array.from(container.querySelectorAll("a, button"));
     expect(pills.map((pill) => [pill.tagName, pill.textContent])).toEqual([
       ["BUTTON", "지역"],
+      ["BUTTON", "시설"],
       ["A", "급속"],
       ["A", "완속"],
-      ["A", "누구나 쓸 수 있는 곳만"],
-      ["BUTTON", "시설"],
+      ["A", EVERYONE],
     ]);
+  });
+
+  test("only the two that open a list have an arrow, after their name", () => {
+    // GIVEN links that are on, so that they show whatever icon they have
+    // WHEN the filter bar is drawn
+    const container = renderBar({ speed: "fast", restricted: "false" });
+
+    // THEN the arrows are in the two buttons, and a screen reader does not see them
+    const arrows = Array.from(container.querySelectorAll(ARROW));
+    expect(arrows.map((arrow) => arrow.closest("a, button"))).toEqual([
+      button("지역"),
+      button("시설"),
+    ]);
+    expect(arrows.map((arrow) => arrow.previousSibling?.textContent)).toEqual(["지역", "시설"]);
+    for (const arrow of arrows) {
+      expect(arrow).toHaveAttribute("aria-hidden", "true");
+    }
+  });
+
+  test("the two speeds are a group of their own", () => {
+    // GIVEN no conditions
+    // WHEN the filter bar is drawn
+    renderBar({});
+
+    // THEN the group has a name, and nothing but the two links
+    const group = screen.getByRole("group", { name: "충전 속도" });
+    expect(Array.from(group.children)).toEqual([link("급속"), link("완속")]);
+    expect(group.textContent).toBe("급속완속");
   });
 
   test("without conditions no filter is on", () => {
@@ -86,7 +122,7 @@ describe("pills", () => {
   test.each([
     ["급속", "/?q=a&speed=fast"],
     ["완속", "/?q=a&speed=slow"],
-    ["누구나 쓸 수 있는 곳만", "/?q=a&restricted=false"],
+    [EVERYONE, "/?q=a&restricted=false"],
   ])("%s adds its condition to the search word", (name, href) => {
     // GIVEN a search word and no filters
     // WHEN the filter bar is drawn
@@ -124,19 +160,70 @@ describe("pills", () => {
     renderBar({ q: "a", restricted: "false" });
 
     // THEN pressing it again turns it off
-    expect(link("누구나 쓸 수 있는 곳만")).toHaveAttribute("data-on", "true");
-    expect(link("누구나 쓸 수 있는 곳만")).toHaveAttribute("aria-current", "true");
-    expect(link("누구나 쓸 수 있는 곳만")).toHaveAttribute("href", "/?q=a");
+    expect(link(EVERYONE)).toHaveAttribute("data-on", "true");
+    expect(link(EVERYONE)).toHaveAttribute("aria-current", "true");
+    expect(link(EVERYONE)).toHaveAttribute("href", "/?q=a");
   });
 
-  test("open to everyone is off for restricted=true", () => {
+  test("open to everyone is off for restricted=true and its link replaces it", () => {
     // GIVEN an address written by hand that asks for the opposite
     // WHEN the filter bar is drawn
-    renderBar({ restricted: "true" });
+    renderBar({ q: "a", restricted: "true" });
 
-    // THEN the filter does not claim to be chosen
-    expect(link("누구나 쓸 수 있는 곳만")).toHaveAttribute("data-on", "false");
-    expect(link("누구나 쓸 수 있는 곳만")).not.toHaveAttribute("aria-current");
+    // THEN the filter does not claim to be chosen, and the two are never asked for together
+    expect(link(EVERYONE)).toHaveAttribute("data-on", "false");
+    expect(link(EVERYONE)).not.toHaveAttribute("aria-current");
+    expect(link(EVERYONE)).toHaveAttribute("href", "/?q=a&restricted=false");
+  });
+
+  test("restricted=true has a filter of its own that is on and can be taken away", () => {
+    // GIVEN an address written by hand that asks for restricted stations
+    // WHEN the filter bar is drawn
+    renderBar({ q: "a", restricted: "true" });
+
+    // THEN the condition is seen, and pressing it turns it off
+    expect(link(RESTRICTED_ONLY)).toHaveAttribute("data-on", "true");
+    expect(link(RESTRICTED_ONLY)).toHaveAttribute("aria-current", "true");
+    expect(link(RESTRICTED_ONLY)).toHaveAttribute("href", "/?q=a");
+  });
+
+  test.each<[string, Conditions]>([
+    ["no condition on it", {}],
+    ["restricted=false", { restricted: "false" }],
+  ])("with %s there is no filter for restricted stations", (_case, conditions) => {
+    // GIVEN an address the screen itself can lead to
+    // WHEN the filter bar is drawn
+    renderBar(conditions);
+
+    // THEN nobody is offered to look for stations they cannot use
+    expect(screen.queryByText(RESTRICTED_ONLY)).not.toBeInTheDocument();
+  });
+
+  test.each([
+    [EVERYONE, "false"],
+    [RESTRICTED_ONLY, "true"],
+  ])("%s has a check before its name when it is on", (name, restricted) => {
+    // GIVEN the value that turns the filter on
+    // WHEN the filter bar is drawn
+    const container = renderBar({ speed: "fast", restricted });
+
+    // THEN it is the only check, and a screen reader does not see it
+    const checks = Array.from(container.querySelectorAll(CHECK));
+    expect(checks.map((check) => check.closest("a, button"))).toEqual([link(name)]);
+    expect(checks[0]?.nextSibling).toHaveTextContent(name);
+    expect(checks[0]).toHaveAttribute("aria-hidden", "true");
+  });
+
+  test.each<[string, Conditions]>([
+    ["no condition on it", {}],
+    ["restricted=true", { restricted: "true" }],
+  ])("with %s open to everyone has no check", (_case, conditions) => {
+    // GIVEN conditions that leave the filter off
+    // WHEN the filter bar is drawn
+    renderBar(conditions);
+
+    // THEN it does not look chosen
+    expect(link(EVERYONE).querySelector(CHECK)).toBeNull();
   });
 
   test("a chosen filter is painted in the inverse color, not in the main color", () => {
@@ -153,17 +240,150 @@ describe("pills", () => {
     }
   });
 
-  test("no filter link carries the page", () => {
-    // GIVEN the second page of a list with a filter on
+  test.each<[string, Conditions, [string, string][]]>([
+    [
+      "a speed on",
+      { q: "a", speed: "fast", page: "2" },
+      [
+        ["급속", "/?q=a"],
+        ["완속", "/?q=a&speed=slow"],
+        [EVERYONE, "/?q=a&speed=fast&restricted=false"],
+        [CLEAR, "/?q=a"],
+      ],
+    ],
+    [
+      "restricted=true",
+      { q: "a", restricted: "true", page: "2" },
+      [
+        ["급속", "/?q=a&speed=fast&restricted=true"],
+        ["완속", "/?q=a&speed=slow&restricted=true"],
+        [EVERYONE, "/?q=a&restricted=false"],
+        [RESTRICTED_ONLY, "/?q=a"],
+        [CLEAR, "/?q=a"],
+      ],
+    ],
+  ])("with %s no filter link carries the page", (_case, conditions, expected) => {
+    // GIVEN the second page of a filtered list
     // WHEN the filter bar is drawn
-    renderBar({ q: "a", speed: "fast", page: "2" });
+    renderBar(conditions);
 
     // THEN changing a filter goes back to the first page, whether it is turned on or off
-    expect(screen.getAllByRole("link").map((item) => item.getAttribute("href"))).toEqual([
-      "/?q=a",
-      "/?q=a&speed=slow",
-      "/?q=a&speed=fast&restricted=false",
-    ]);
+    const links = screen.getAllByRole("link");
+    expect(links.map((item) => [item.textContent, item.getAttribute("href")])).toEqual(expected);
+  });
+});
+
+describe("clearing the filters", () => {
+  test.each<[string, Conditions]>([
+    ["no conditions", {}],
+    ["only a search word", { q: "a" }],
+    ["a search word and a page", { q: "a", page: "2" }],
+  ])("with %s there is nothing to clear", (_case, conditions) => {
+    // GIVEN an address without a filter
+    // WHEN the filter bar is drawn
+    renderBar(conditions);
+
+    // THEN the link is not there
+    expect(screen.queryByText(CLEAR)).not.toBeInTheDocument();
+  });
+
+  const FILTERS: [string, Conditions][] = [
+    ["an area", { sigungu_code: "11680" }],
+    ["a facility", { facility: "B0" }],
+    ["a speed", { speed: "slow" }],
+    ["open to everyone", { restricted: "false" }],
+    ["restricted=true", { restricted: "true" }],
+    ["all of them", { sigungu_code: "11680", facility: "B0", speed: "slow", restricted: "false" }],
+  ];
+
+  test.each(FILTERS)("with %s the link keeps only the search word", (_case, filters) => {
+    // GIVEN the second page of a search with that filter on
+    // WHEN the filter bar is drawn
+    renderBar({ q: "강남", ...filters, page: "2" });
+
+    // THEN what was searched for does not have to be typed again
+    expect(link(CLEAR)).toHaveAttribute("href", "/?q=%EA%B0%95%EB%82%A8");
+  });
+
+  test.each(FILTERS)(
+    "with %s and no search word it leads to the first screen",
+    (_case, filters) => {
+      // GIVEN that filter and nothing else
+      // WHEN the filter bar is drawn
+      renderBar(filters);
+
+      // THEN no empty condition is left behind
+      expect(link(CLEAR)).toHaveAttribute("href", "/");
+    },
+  );
+
+  test("it is the last of the row", () => {
+    // GIVEN conditions under which every other filter is there
+    // WHEN the filter bar is drawn
+    const container = renderBar({ sigungu_code: "11680", speed: "fast", restricted: "true" });
+
+    // THEN a keyboard user passes every filter before it
+    expect(Array.from(container.querySelectorAll("a, button")).at(-1)).toBe(link(CLEAR));
+  });
+});
+
+describe("the focus when a link of the row goes away", () => {
+  /** Draws the bar and returns how to draw it for other conditions. */
+  function drawBar(conditions: Conditions): (next: Conditions) => void {
+    const bar = (given: Conditions) => (
+      <FilterBar conditions={given} districts={DISTRICTS} facilities={FACILITIES} />
+    );
+    const { rerender } = render(bar(conditions));
+    return (next) => rerender(bar(next));
+  }
+
+  /** Presses a link the way a keyboard does: it has the focus when it is pressed. */
+  function press(name: string): void {
+    link(name).focus();
+    fireEvent.click(link(name));
+  }
+
+  test.each<[string, Conditions]>([
+    [CLEAR, { q: "a", speed: "fast" }],
+    [RESTRICTED_ONLY, { q: "a", restricted: "true" }],
+  ])("after %s is pressed it goes to open to everyone", (name, conditions) => {
+    // GIVEN a keyboard user who pressed a link that is there only while its condition is on
+    const redraw = drawBar(conditions);
+    press(name);
+
+    // WHEN the bar is drawn without that condition
+    redraw({ q: "a" });
+
+    // THEN the next key press goes on from the row, not from the top of the page
+    expect(screen.queryByText(name)).not.toBeInTheDocument();
+    expect(link(EVERYONE)).toHaveFocus();
+  });
+
+  test("it stays where the user has moved it while waiting", () => {
+    // GIVEN a pressed link, and a user who went on to the area button before the answer came
+    const redraw = drawBar({ q: "a", speed: "fast" });
+    press(CLEAR);
+    button("지역").focus();
+
+    // WHEN the bar is drawn without the filters
+    redraw({ q: "a" });
+
+    // THEN the focus is not taken away from there
+    expect(screen.queryByText(CLEAR)).not.toBeInTheDocument();
+    expect(button("지역")).toHaveFocus();
+  });
+
+  test("it is not moved when nobody pressed the link that went away", () => {
+    // GIVEN a link that has the focus but was not pressed
+    const redraw = drawBar({ q: "a", speed: "fast" });
+    link(CLEAR).focus();
+
+    // WHEN the conditions change by themselves, as when the user goes back
+    redraw({ q: "a" });
+
+    // THEN the bar does not pull the focus to itself
+    expect(screen.queryByText(CLEAR)).not.toBeInTheDocument();
+    expect(document.body).toHaveFocus();
   });
 });
 
@@ -416,14 +636,16 @@ describe("addresses that hold several values", () => {
 });
 
 describe("waiting for the next list", () => {
-  const TOGGLES = ["급속", "완속", "누구나 쓸 수 있는 곳만"];
+  /** The conditions under which every link of the row is there. */
+  const EVERY_LINK: Conditions = { restricted: "true" };
+  const LINKS = ["급속", "완속", EVERYONE, RESTRICTED_ONLY, CLEAR];
 
-  test.each(TOGGLES)("%s says that the station list waits", (name) => {
+  test.each(LINKS)("%s says that the station list waits", (name) => {
     // GIVEN a pressed filter whose list has not arrived
     pendingLink.pending = true;
 
     // WHEN the filter bar is drawn
-    renderBar({});
+    renderBar(EVERY_LINK);
 
     // THEN the mark is inside the link and does not change its name
     const marks = link(name).querySelectorAll("[data-pending]");
@@ -434,7 +656,7 @@ describe("waiting for the next list", () => {
   test("at rest no filter says so", () => {
     // GIVEN filters nobody has pressed
     // WHEN the filter bar is drawn
-    const container = renderBar({});
+    const container = renderBar(EVERY_LINK);
 
     // THEN there is no mark
     expect(container.querySelectorAll("[data-pending]")).toHaveLength(0);

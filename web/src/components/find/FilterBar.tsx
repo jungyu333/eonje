@@ -1,11 +1,26 @@
 "use client";
 
+import { Check, ChevronDown } from "lucide-react";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { type MouseEvent, useEffect, useId, useRef, useState } from "react";
 
-import { PILL } from "@/components/ui/button";
+import {
+  PILL,
+  PILL_PAIR_ITEM,
+  PILL_PICKER,
+  PILL_PICKER_ICON,
+  PILL_ROW_ACTION,
+} from "@/components/ui/button";
+import { ICON_SMALL } from "@/components/ui/icon";
 import { PendingMark } from "@/components/ui/PendingMark";
-import { type Conditions, findHref, listValues, withCondition } from "@/find/conditions";
+import {
+  type Conditions,
+  findHref,
+  hasFilters,
+  listValues,
+  withCondition,
+  withoutFilters,
+} from "@/find/conditions";
 
 import { type Option, OptionList } from "./OptionList";
 
@@ -15,7 +30,11 @@ type Picker = "sigungu_code" | "facility";
 const PICKER_NAME: Record<Picker, string> = { sigungu_code: "지역", facility: "시설" };
 
 /**
- * 필터 줄 (web-design.md 4장 "와이어프레임"): 지역, 급속, 완속, 누구나 쓸 수 있는 곳만, 시설.
+ * 필터 줄 (web-design.md 7장 "필터"): 지역, 시설, 급속·완속, 누구나 쓸 수 있는 곳만.
+ *
+ * 하는 일마다 모양이 다르다. 지역과 시설은 목록을 펼치고 (화살표), 급속과 완속은 둘 중 하나만 켜지고
+ * (붙은 한 덩어리), 누구나 쓸 수 있는 곳만은 켜고 끈다 (체크). 조건이 걸려 있으면 "조건 지우기"가 나온다:
+ * 필터만 지우고 검색어는 남긴다.
  *
  * 필터는 상태가 아니라 다음 주소로 가는 링크다 (design.md 9장 "찾기 화면"). 이 부품이 브라우저에서
  * 도는 까닭은 하나다: 지역과 시설의 목록을 펼치고 접는다. 목록은 줄 아래에 펼쳐진다.
@@ -44,6 +63,26 @@ export function FilterBar({
   const panelId = useId();
   const options = { sigungu_code: districts, facility: facilities };
 
+  // 눌러서 사라지는 둘("조건 지우기", "이용이 제한된 곳만")은 초점을 바로 앞의 알약으로 넘긴다.
+  // 그대로 두면 초점이 화면의 맨 위로 떨어진다. 링크라서 누른 자리에서 옮길 수 없다: 누른 것을
+  // 기억해 두고, 새 조건으로 다시 그려져 그것이 사라진 뒤에 옮긴다
+  const openToAll = useRef<HTMLAnchorElement>(null);
+  const pressed = useRef<HTMLElement | null>(null);
+  const remember = (event: MouseEvent<HTMLElement>) => {
+    pressed.current = event.currentTarget;
+  };
+  useEffect(() => {
+    const gone = pressed.current;
+    if (gone === null || gone.isConnected) {
+      return;
+    }
+    pressed.current = null;
+    // 기다리는 사이에 초점이 다른 곳으로 갔으면 빼앗지 않는다
+    if (document.activeElement === document.body) {
+      openToAll.current?.focus();
+    }
+  });
+
   const picker = (key: Picker) => {
     const chosen = listValues(conditions[key]);
     return (
@@ -53,24 +92,47 @@ export function FilterBar({
         aria-controls={panelId}
         data-on={chosen.length > 0}
         onClick={() => setOpened(open === key ? null : { picker: key, href: here })}
-        className={PILL}
+        className={PILL_PICKER}
       >
         {pickerLabel(PICKER_NAME[key], chosen, options[key])}
+        <ChevronDown aria-hidden className={PILL_PICKER_ICON} />
       </button>
     );
   };
 
-  const toggle = (key: "speed" | "restricted", value: string, label: string) => {
-    const on = conditions[key] === value;
+  // 급속과 완속은 값 하나를 나눠 쓴다: 다른 쪽을 누르면 바뀌고 고른 쪽을 다시 누르면 풀린다
+  const speed = (value: "fast" | "slow", label: string) => {
+    const on = conditions.speed === value;
     return (
       <Link
-        href={findHref(withCondition(conditions, key, on ? undefined : value))}
+        href={findHref(withCondition(conditions, "speed", on ? undefined : value))}
         replace
         scroll={false}
         aria-current={on ? "true" : undefined}
         data-on={on}
+        className={PILL_PAIR_ITEM}
+      >
+        {label}
+        <PendingMark scope="list" />
+      </Link>
+    );
+  };
+
+  const restricted = (value: "false" | "true", label: string) => {
+    const on = conditions.restricted === value;
+    return (
+      <Link
+        href={findHref(withCondition(conditions, "restricted", on ? undefined : value))}
+        replace
+        scroll={false}
+        aria-current={on ? "true" : undefined}
+        data-on={on}
+        // "이용이 제한된 곳만"은 끄면 사라진다: 초점을 "누구나 쓸 수 있는 곳만"이 받는다
+        ref={value === "false" ? openToAll : undefined}
+        onClick={value === "true" ? remember : undefined}
         className={PILL}
       >
+        {on && <Check aria-hidden className={ICON_SMALL} />}
         {label}
         <PendingMark scope="list" />
       </Link>
@@ -79,12 +141,35 @@ export function FilterBar({
 
   return (
     <div>
-      <div className="flex flex-wrap gap-2">
-        {picker("sigungu_code")}
-        {toggle("speed", "fast", "급속")}
-        {toggle("speed", "slow", "완속")}
-        {toggle("restricted", "false", "누구나 쓸 수 있는 곳만")}
-        {picker("facility")}
+      {/* 좁은 화면은 두 줄이다: 펼치는 것 둘, 그 아래 고르는 것들. "조건 지우기"는 첫 줄의 끝에 보인다.
+          넓은 화면은 한 줄이다. 키보드의 순서는 어느 쪽이든 적힌 순서다: "조건 지우기"가 맨 끝이다.
+          줄 사이의 16px은 누르는 자리(44px)끼리 8px을 남긴다 */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-4">
+        <div className="flex gap-2">
+          {picker("sigungu_code")}
+          {picker("facility")}
+        </div>
+        <div className="order-2 flex basis-full flex-wrap gap-x-2 gap-y-4 md:order-none md:basis-auto">
+          <div role="group" aria-label="충전 속도" className="flex">
+            {speed("fast", "급속")}
+            {speed("slow", "완속")}
+          </div>
+          {restricted("false", "누구나 쓸 수 있는 곳만")}
+          {/* 화면의 링크로는 생기지 않는 값이다 (손으로 적은 주소). 걸린 조건이 보이지 않으면 풀 길도 없다 */}
+          {conditions.restricted === "true" && restricted("true", "이용이 제한된 곳만")}
+        </div>
+        {hasFilters(conditions) && (
+          <Link
+            href={findHref(withoutFilters(conditions))}
+            replace
+            scroll={false}
+            onClick={remember}
+            className={`${PILL_ROW_ACTION} order-1 ml-auto md:order-none`}
+          >
+            조건 지우기
+            <PendingMark scope="list" />
+          </Link>
+        )}
       </div>
       <div id={panelId} className={open === null ? undefined : "mt-3"}>
         {open !== null && (

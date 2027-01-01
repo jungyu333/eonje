@@ -82,6 +82,24 @@ export function withCondition(
   return next;
 }
 
+/** 필터의 이름: 검색어와 페이지를 뺀 조건이다. */
+const FILTER_KEYS = [
+  "sigungu_code",
+  "facility",
+  "speed",
+  "restricted",
+] as const satisfies readonly ConditionKey[];
+
+/** 필터가 하나라도 걸려 있는가. 검색어는 필터가 아니다. */
+export function hasFilters(conditions: Conditions): boolean {
+  return FILTER_KEYS.some((key) => conditions[key] !== undefined);
+}
+
+/** 필터를 모두 지운 조건. 검색어는 남기고 첫 페이지로 돌아간다. 검색어도 없으면 조건이 없는 것이다. */
+export function withoutFilters(conditions: Conditions): Conditions {
+  return conditions.q === undefined ? {} : { q: conditions.q };
+}
+
 /** 페이지를 옮긴 조건. 첫 페이지는 주소에 적지 않는다. */
 export function withPage(conditions: Conditions, page: number): Conditions {
   const next: Conditions = { ...conditions };
