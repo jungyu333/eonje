@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { components } from "@/api/schema";
 import { StateMessage } from "@/components/state/StateMessage";
 import { StationRow } from "@/components/station/StationRow";
+import { StripLegend } from "@/components/station/StripLegend";
 import { PRIMARY_BUTTON } from "@/components/ui/button";
 import { PENDING_GROUP, PENDING_LIST } from "@/components/ui/pending";
 import { PendingMark } from "@/components/ui/PendingMark";
@@ -94,10 +95,13 @@ function Body({ conditions, list }: { conditions: Conditions; list: StationList 
 
   return (
     <>
-      <p className="mt-4 text-caption text-secondary">
+      {/* 개수 줄은 개수만 말한다. 위의 24px이 조건과 결과를 가른다 (web-design.md 7장 "하루 띠") */}
+      <p className="mt-5 text-caption text-secondary">
         {quoted}
-        {count}곳.{list.period === null ? "" : " 띠는 오늘 하루예요."}
+        {count}곳
       </p>
+      {/* 띠를 읽는 법은 목록 위에 한 번만 적는다. 집계가 없으면 띠가 없으므로 범례도 없다 */}
+      {list.period !== null && <StripLegend dow={list.now.dow} />}
       <ul>
         {list.results.map((station) => (
           <li key={station.id}>

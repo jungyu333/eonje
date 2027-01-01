@@ -12,9 +12,18 @@ test("the legend names both ends, the missing data and the period", () => {
   render(<HeatLegend period={PERIOD} />);
 
   // THEN each of them is there to read
-  for (const text of ["한가함", "붐빔", "자료 부족", "11월 29일 ~ 12월 26일"]) {
+  for (const text of ["여유", "붐빔", "기록 부족", "11월 29일 ~ 12월 26일"]) {
     expect(screen.getByText(text)).toBeInTheDocument();
   }
+});
+
+test.each(["한가함", "자료 부족"])("the legend does not say %s", (word) => {
+  // GIVEN a word that the rest of the service does not use for this
+  // WHEN the legend is drawn
+  const { container } = render(<HeatLegend period={PERIOD} />);
+
+  // THEN it is nowhere in the legend
+  expect(container).not.toHaveTextContent(word);
 });
 
 test("the button at the end tells about the weeks of this period", () => {
@@ -30,7 +39,7 @@ test("the button at the end tells about the weeks of this period", () => {
   expect(screen.getByRole("note")).toHaveTextContent(/^지난 3주 동안/);
   expect(legend.tagName).toBe("DIV");
   expect(
-    screen.getByText("자료 부족").compareDocumentPosition(button) &
+    screen.getByText("기록 부족").compareDocumentPosition(button) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
 });

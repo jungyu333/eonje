@@ -417,7 +417,7 @@ describe("the pattern section", () => {
     // THEN neither the section nor a part of it is there, and the chargers still are
     expect(screen.queryByRole("heading", { name: "요일과 시간" })).not.toBeInTheDocument();
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
-    expect(screen.queryByText("자료 부족")).not.toBeInTheDocument();
+    expect(screen.queryByText("기록 부족")).not.toBeInTheDocument();
     expect(container.querySelector("details")).toBeNull();
     expect(container).not.toHaveTextContent("한번 자리가 차면");
     expect(screen.getByRole("heading", { level: 2, name: "충전기 5대" })).toBeInTheDocument();
@@ -451,7 +451,7 @@ describe("the pattern section", () => {
     expect(picture.querySelectorAll(".bg-hatch")).toHaveLength(167);
     expect(within(section).getByText("수요일 저녁 6시")).toBeInTheDocument();
     expect(within(section).getByText("보통 5대 중 2대가 비어 있어요")).toBeInTheDocument();
-    expect(within(section).getByText("자료 부족")).toBeInTheDocument();
+    expect(within(section).getByText("기록 부족")).toBeInTheDocument();
     expect(within(section).getByText("11월 30일 ~ 12월 27일")).toBeInTheDocument();
   });
 

@@ -91,6 +91,16 @@ function stationLinks(container: HTMLElement): (string | null)[] {
   );
 }
 
+/** The sentence that begins the legend above the rows. */
+const LEGEND = /보통 이래요/;
+
+/** No part of the legend is on the screen. */
+function expectNoLegend(): void {
+  for (const text of [LEGEND, "여유", "붐빔", "지금"]) {
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+  }
+}
+
 beforeEach(() => {
   pendingLink.pending = false;
 });
@@ -150,17 +160,51 @@ describe("stations", () => {
   });
 
   test.each<[string, Conditions, Partial<StationList>, string]>([
-    ["no search word", { speed: "fast" }, {}, "1,044곳. 띠는 오늘 하루예요."],
-    ["a search word", { q: "강남" }, {}, '"강남" 1,044곳. 띠는 오늘 하루예요.'],
-    ["no period", { speed: "fast" }, { period: null }, "1,044곳."],
-    ["a search word and no period", { q: "강남" }, { period: null }, '"강남" 1,044곳.'],
+    ["no search word", { speed: "fast" }, {}, "1,044곳"],
+    ["a search word", { q: "강남" }, {}, '"강남" 1,044곳'],
+    ["no period", { speed: "fast" }, { period: null }, "1,044곳"],
+    ["a search word and no period", { q: "강남" }, { period: null }, '"강남" 1,044곳'],
   ])("with %s the line above the rows says how many", (_case, conditions, fields, line) => {
     // GIVEN 1044 stations found
     // WHEN the results are drawn
     renderResults(conditions, listWith({ count: 1044, ...fields }));
 
-    // THEN the strips are explained only when there is a period behind them
+    // THEN the line is the number and nothing more, whether there are strips or not
     expect(screen.getByText(line)).toBeInTheDocument();
+  });
+
+  test.each([
+    [3, "수요일은 보통 이래요"],
+    [7, "일요일은 보통 이래요"],
+  ])("with a period the legend names the day %i of the answer", (dow, sentence) => {
+    // GIVEN an answer made on that day of the week
+    // WHEN the results are drawn
+    renderResults({ q: "강남" }, listWith({ now: { dow, hour: 14 } }));
+
+    // THEN the legend is there once, whatever the calendar of this machine says
+    expect(screen.getByText(LEGEND)).toHaveTextContent(sentence);
+  });
+
+  test("without a period there is no legend", () => {
+    // GIVEN stations before anything was aggregated
+    // WHEN the results are drawn
+    renderResults({ q: "강남" }, listWith({ period: null }));
+
+    // THEN nothing explains strips that are not there
+    expectNoLegend();
+  });
+
+  test("the count comes first, then the legend, then the rows", () => {
+    // GIVEN a list of stations
+    // WHEN the results are drawn
+    renderResults({ q: "강남" }, listWith({ count: 1044 }));
+
+    // THEN the legend is read before the strips it explains
+    const count = screen.getByText('"강남" 1,044곳');
+    const legend = screen.getByText(LEGEND);
+    const row = screen.getByRole("link", { name: /충전소 ME000001/ });
+    expect(count.compareDocumentPosition(legend) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(legend.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   test("the current hour of the answer is outlined in the strip", () => {
@@ -168,8 +212,11 @@ describe("stations", () => {
     // WHEN the results are drawn
     const container = renderResults({ q: "강남" }, listWith({ now: { dow: 6, hour: 9 } }));
 
-    // THEN the outlined cell is that hour, whatever the clock of this machine says
-    const outlined = Array.from(container.querySelectorAll<HTMLElement>("i.outline-now"));
+    // THEN the outlined cell of the strip is that hour, whatever the clock of this machine says
+    // (the sample in the legend is outlined too, but it is no hour)
+    const outlined = Array.from(
+      container.querySelectorAll<HTMLElement>("i[data-hour].outline-now"),
+    );
     expect(outlined.map((cell) => cell.dataset.hour)).toEqual(["9"]);
   });
 
@@ -238,7 +285,7 @@ describe("nothing found", () => {
     // THEN nothing is left of the list
     expect(stationLinks(container)).toEqual([]);
     expect(screen.queryByRole("navigation", { name: "페이지" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/\d곳\./)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\d곳/)).not.toBeInTheDocument();
   });
 
   test.each<[string, Conditions, string]>([
@@ -280,6 +327,36 @@ describe("a page past the end", () => {
       "/?q=%EA%B0%95%EB%82%A8",
     );
     expect(screen.queryByRole("navigation", { name: "페이지" })).not.toBeInTheDocument();
+  });
+});
+
+describe("explaining the strips", () => {
+  test.each<[string, StationList]>([
+    ["nothing found", NOTHING_FOUND],
+    ["a page past the end", PAST_THE_END],
+  ])("with %s there is no legend", (_case, list) => {
+    // GIVEN an answer without rows, although there is a period
+    expect(list.period).not.toBeNull();
+
+    // WHEN the results are drawn
+    renderResults({ q: "강남" }, list);
+
+    // THEN nothing explains strips that are not there
+    expectNoLegend();
+  });
+
+  test.each<[string, StationList]>([
+    ["stations", listWith()],
+    ["stations and no period", listWith({ period: null })],
+    ["nothing found", NOTHING_FOUND],
+    ["a page past the end", PAST_THE_END],
+  ])("with %s the strips are not called today's", (_case, list) => {
+    // GIVEN any answer
+    // WHEN the results are drawn
+    const container = renderResults({ q: "강남" }, list);
+
+    // THEN nobody takes the usual day for what happens today
+    expect(container).not.toHaveTextContent("띠는 오늘 하루예요");
   });
 });
 
