@@ -86,7 +86,8 @@ web/          # Next (TypeScript, App Router). Calls the API only; no business l
               #   src/recents/ (recently viewed stations in localStorage: list functions, store, hook),
               #   src/env.ts, src/styles/tokens.css (every colour, size and spacing value), src/theme/ (light and
               #   dark), src/components/ (shell/: header, header search, bottom tabs, menu; find/: search box,
-              #   filter bar, option list, pager, the two find views; station/: row, day strip and the detail
+              #   filter bar, option list, pager, the two find views; station/: row, day strip, the legends (the
+              #   scale in LevelScale is shared by the find legend line and the heatmap legend) and the detail
               #   screen's parts and levels.ts (heatmap colour classes); my/: recent rows, theme switch; state/; ui/),
               #   src/fonts/ (SUIT),
               #   tests/ (Vitest; mirrors src/, imports through `@/`; setup.ts).
@@ -240,6 +241,12 @@ docs/         # design.md, requirements.md, web-design.md (screens, colors, type
   where they hold "which list is open" (`FilterBar`, `DistrictFinder`) or read the address (`HeaderSearch`: the
   header has no search box on `/`, where the screen has its own). A selected filter uses the inverse colours, not the main
   colour; the search box shows focus as a thin border on the pill, one of two exceptions to the 3px focus ring (the heatmap is the other).
+  Filter pills differ by what they do (`PILL` toggles, `PILL_PICKER` opens a list, `PILL_PAIR_ITEM` is one of two,
+  in `components/ui/button.ts`). A pill shows 36px (`h-control-sm`) and is pressed at 44px through `after:`, so
+  rows of pills keep 16px between them, and the joined pair puts its border on each item, not on the wrapper.
+  A link that disappears when pressed ("조건 지우기") cannot move focus in its own click, because it only goes
+  away when the next screen arrives: `FilterBar` remembers the pressed element and moves focus after the render
+  that removed it.
   A sentence that contains the search word must not attach a particle that depends on the final consonant
   (`"강남"에 맞는 ...`, never `"강남"로 ...`). An option with `label: null` is not listed.
 - **No `loading.tsx` wraps a screen** (design.md section 9, "상세 화면"). A fallback that is sent first fixes the
